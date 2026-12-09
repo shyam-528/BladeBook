@@ -1,0 +1,11 @@
+packages:
+  - "apps/*"
+
+# Native packages whose install scripts are not needed in this project.
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
+
+minimumReleaseAgeExclude:
+  - eslint-config-prettier@10.2.0
+  - vite@8.4.2

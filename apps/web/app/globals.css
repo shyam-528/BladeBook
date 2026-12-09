@@ -1,0 +1,260 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+  HoneyGlow design tokens.
+
+  The five brand colours are fixed by docs/SPEC.md §9. Do not introduce other
+  brand colours: tints are color-mix() variants of these five values.
+  Contrast rules: Ink text on Brass; Cream text on Ink or Oxblood; Brass is
+  never small text on Cream (≈2.5:1).
+*/
+@theme {
+  /* Palette (SPEC §9) */
+  --color-ink: #17140f;
+  --color-cream: #f5f0e6;
+  --color-brass: #b8935a;
+  --color-oxblood: #7a2e26;
+  --color-slate: #5c574e;
+
+  /*
+    8 px spacing grid (docs/UX-JOURNEYS.md §1.3). Tailwind's numeric scale
+    keeps its 4 px half-step; layout uses even steps: 4, 8, 12, 16, 24, 32,
+    48, 64. Named tokens below cover the recurring layout measures.
+  */
+  --spacing: 0.25rem;
+  --spacing-gutter: 1rem; /* 16 px page gutter at 360 px */
+  --spacing-gutter-md: 1.5rem; /* 24 px from 768 px */
+  --spacing-gutter-lg: 2rem; /* 32 px from 1200 px */
+  --spacing-section: 3rem; /* 48 px between page sections */
+  --spacing-touch: 2.75rem; /* 44 px minimum touch target */
+  --spacing-touch-lg: 3rem; /* 48 px primary action */
+  --spacing-bottom-bar: 4rem; /* 64 px mobile bottom bar, before safe area */
+
+  /* Layout widths */
+  --container-content: 75rem; /* 1200 px storefront */
+  --container-booking: 35rem; /* 560 px booking flow */
+
+  /* Shape: 6 px corners (SPEC §9) */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 12px;
+
+  /* Typography scale (docs/UX-JOURNEYS.md §1.2) */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-small: 0.875rem;
+  --text-small--line-height: 1.25rem;
+  --text-label: 0.9375rem;
+  --text-label--line-height: 1.25rem;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5rem;
+  --text-h3: 1.125rem;
+  --text-h3--line-height: 1.5rem;
+  --text-h2: 1.625rem;
+  --text-h2--line-height: 1.875rem;
+  --text-h1: 2rem;
+  --text-h1--line-height: 2.25rem;
+  --text-display: 3rem;
+  --text-display--line-height: 3.25rem;
+
+  /* Motion (docs/UX-JOURNEYS.md §1.4). Respects reduced motion globally below. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.3, 0, 0, 1);
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --animate-fade-in: fade-in var(--duration-base) var(--ease-standard);
+  --animate-fade-out: fade-out var(--duration-fast) var(--ease-standard);
+  --animate-slide-up: slide-up var(--duration-base) var(--ease-standard);
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes fade-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@theme inline {
+  /*
+    Fonts are loaded with next/font in app/layout.tsx. Noto Sans Tamil is the
+    fallback for Tamil text in both the body and heading stacks (shop
+    languages: Tamil and English).
+  */
+  --font-sans: var(--font-dm-sans), var(--font-noto-tamil), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-dm-serif), var(--font-noto-tamil), Georgia, "Times New Roman", serif;
+  --font-tamil: var(--font-noto-tamil), "Noto Sans Tamil", sans-serif;
+
+  /* Semantic colours, mapped onto the palette in :root below. */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-on-dark: var(--ring-on-dark);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+  --radius: 6px;
+
+  /* Light theme: Cream page, Ink text. */
+  --background: var(--color-cream);
+  --foreground: var(--color-ink);
+  --card: var(--color-cream);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-cream);
+  --popover-foreground: var(--color-ink);
+
+  /* Brass fill always carries Ink text (6.4:1). */
+  --primary: var(--color-brass);
+  --primary-foreground: var(--color-ink);
+
+  /* Ink fill carries Cream text (16:1). */
+  --secondary: var(--color-ink);
+  --secondary-foreground: var(--color-cream);
+
+  /* Tints, never new brand colours. */
+  --muted: color-mix(in srgb, var(--color-ink) 4%, var(--color-cream));
+  --muted-foreground: var(--color-slate); /* 6.3:1 on Cream */
+  --accent: color-mix(in srgb, var(--color-brass) 18%, var(--color-cream));
+  --accent-foreground: var(--color-ink);
+
+  --destructive: var(--color-oxblood);
+  --destructive-foreground: var(--color-cream); /* 8.2:1 on Oxblood */
+
+  /* Decorative card hairlines (Ink/12%); form controls use --input (Slate). */
+  --border: color-mix(in srgb, var(--color-ink) 12%, transparent);
+  --input: var(--color-slate);
+  --ring: var(--color-ink);
+  --ring-on-dark: var(--color-brass);
+
+  --chart-1: var(--color-brass);
+  --chart-2: var(--color-oxblood);
+  --chart-3: var(--color-slate);
+  --chart-4: var(--color-ink);
+  --chart-5: color-mix(in srgb, var(--color-brass) 55%, var(--color-cream));
+
+  --sidebar: var(--color-cream);
+  --sidebar-foreground: var(--color-ink);
+  --sidebar-primary: var(--color-brass);
+  --sidebar-primary-foreground: var(--color-ink);
+  --sidebar-accent: var(--muted);
+  --sidebar-accent-foreground: var(--color-ink);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-size: 1rem;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-heading;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* 2 px Ink ring, 2 px offset on light surfaces (WCAG 2.1 AA focus visible). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* On Ink/Oxblood surfaces the ring switches to Brass. */
+  .surface-dark :focus-visible,
+  [data-surface="dark"] :focus-visible {
+    outline-color: var(--ring-on-dark);
+  }
+
+  [lang="ta"] {
+    font-family: var(--font-tamil);
+  }
+
+  ::selection {
+    background-color: var(--color-brass);
+    color: var(--color-ink);
+  }
+}
+
+/* Motion is progressive enhancement only. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

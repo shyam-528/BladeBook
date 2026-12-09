@@ -1,0 +1,346 @@
+-- Database verification for the Phase 1 schema.
+-- Run against a freshly reset local database:
+--   Get-Content -Raw supabase/tests/rls_and_constraints.sql |
+--     docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
+-- Everything happens in one transaction and is rolled back.
+
+\set ON_ERROR_STOP on
+
+begin;
+
+-- Fixtures -------------------------------------------------------------------
+insert into auth.users (
+  id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at
+) values (
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  '00000000-0000-0000-0000-000000000000',
+  'authenticated', 'authenticated', 'customer-one@example.test', '', now(),
+  '{"provider":"email","providers":["email"]}', '{}', now(), now()
+);
+
+insert into public.customers (id, auth_user_id, full_name, mobile) values
+  ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Customer One', '+919000000001'),
+  ('22222222-2222-4222-8222-222222222222', null, 'Customer Two', '+919000000002');
+
+insert into public.staff (id, role_id, display_name)
+values ('33333333-3333-4333-8333-333333333333', (select id from public.roles where code = 'barber'), 'Barber One');
+
+insert into public.services (id, slug, name, price_paise, duration_minutes, is_published)
+values ('44444444-4444-4444-8444-444444444444', 'haircut', 'Haircut', 30000, 25, true);
+
+insert into public.services (id, slug, name, price_paise, duration_minutes, is_published)
+values ('45454545-4545-4545-8545-454545454545', 'draft-service', 'Draft service', 10000, 15, false);
+
+-- (a) overlapping appointments for the same barber are rejected --------------
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('55555555-5555-4555-8555-555555555555', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2027-01-10 10:00+05:30', '2027-01-10 10:30+05:30', 25);
+
+do $$
+begin
+  begin
+    insert into public.appointments (customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+    values ('22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333', 'held',
+            '2027-01-10 10:15+05:30', '2027-01-10 10:45+05:30', 25);
+    raise exception 'FAIL: overlapping appointment was accepted';
+  exception when exclusion_violation then
+    raise notice 'PASS: overlapping appointment rejected by no_double_booking';
+  end;
+end;
+$$;
+
+-- (b) non-overlapping appointments are accepted ------------------------------
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('66666666-6666-4666-8666-666666666666', '22222222-2222-4222-8222-222222222222',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2027-01-10 10:30+05:30', '2027-01-10 11:00+05:30', 25);
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.appointments;
+  if n <> 2 then
+    raise exception 'FAIL: expected 2 appointments, found %', n;
+  end if;
+  raise notice 'PASS: non-overlapping appointment accepted';
+end;
+$$;
+
+-- (c) invalid status transitions are rejected --------------------------------
+do $$
+begin
+  begin
+    update public.appointments set status = 'in_service'
+    where id = '55555555-5555-4555-8555-555555555555';
+    raise exception 'FAIL: held -> in_service was accepted';
+  exception when others then
+    if sqlerrm like 'invalid appointment status transition%' then
+      raise notice 'PASS: invalid transition rejected (%)', sqlerrm;
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+update public.appointments set status = 'confirmed'
+where id = '55555555-5555-4555-8555-555555555555';
+\echo 'PASS: held -> confirmed accepted'
+
+-- (d) RLS -------------------------------------------------------------------
+set local role anon;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.services;
+  if n <> 1 then
+    raise exception 'FAIL: anon saw % services, expected only the published one', n;
+  end if;
+
+  select count(*) into n from public.staff;
+  if n <> 1 then
+    raise exception 'FAIL: anon saw % staff rows', n;
+  end if;
+
+  begin
+    perform 1 from public.payments limit 1;
+    raise exception 'FAIL: anon could read payments';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon denied on private table payments';
+  end;
+
+  begin
+    perform 1 from public.customers limit 1;
+    raise exception 'FAIL: anon could read customers';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon denied on private table customers';
+  end;
+
+  raise notice 'PASS: anon sees only published catalogue rows';
+end;
+$$;
+
+reset role;
+
+-- A signed-in customer sees only their own rows.
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.appointments;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % appointments, expected 1', n;
+  end if;
+
+  select count(*) into n from public.customers;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % customer rows, expected 1', n;
+  end if;
+
+  select count(*) into n from public.payments;
+  if n <> 0 then
+    raise exception 'FAIL: customer saw % payment rows, expected 0', n;
+  end if;
+
+  raise notice 'PASS: customer RLS isolates own rows';
+end;
+$$;
+
+reset role;
+
+-- (e) a customer can only cancel, and cancelling frees the slot --------------
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+begin
+  begin
+    update public.appointments set status = 'checked_in'
+    where id = '55555555-5555-4555-8555-555555555555';
+    raise exception 'FAIL: customer could force a check-in';
+  exception when others then
+    if sqlerrm like 'customers may only cancel%' then
+      raise notice 'PASS: customer cannot change appointment progress';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+update public.appointments set status = 'cancelled'
+where id = '55555555-5555-4555-8555-555555555555';
+
+do $$
+declare
+  ts timestamptz;
+begin
+  select cancelled_at into ts from public.appointments
+  where id = '55555555-5555-4555-8555-555555555555';
+  if ts is null then
+    raise exception 'FAIL: cancelled_at was not stamped';
+  end if;
+  raise notice 'PASS: customer cancelled own appointment';
+end;
+$$;
+
+reset role;
+
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('77777777-7777-4777-8777-777777777777', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2027-01-10 09:55+05:30', '2027-01-10 10:20+05:30', 20);
+\echo 'PASS: cancelled appointment no longer blocks its old slot'
+
+-- (f) append-only tables reject update and delete ---------------------------
+insert into public.loyalty_ledger (customer_id, kind, points, reason)
+values ('11111111-1111-4111-8111-111111111111', 'adjust', 5, 'verification row');
+
+do $$
+begin
+  begin
+    update public.loyalty_ledger set points = 6
+    where customer_id = '11111111-1111-4111-8111-111111111111';
+    raise exception 'FAIL: loyalty_ledger update was accepted';
+  exception when others then
+    if sqlstate = '23001' then
+      raise notice 'PASS: loyalty_ledger is append-only';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+insert into public.audit_log (action) values ('verification');
+
+do $$
+begin
+  begin
+    delete from public.audit_log where action = 'verification';
+    raise exception 'FAIL: audit_log delete was accepted';
+  exception when others then
+    if sqlstate = '23001' then
+      raise notice 'PASS: audit_log is append-only';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+-- (g) staff role separation: owner sees everything, barber only their own ----
+insert into auth.users (
+  id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at
+) values
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'owner@example.test', '', now(),
+   '{"provider":"email","providers":["email"]}', '{}', now(), now()),
+  ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'barber@example.test', '', now(),
+   '{"provider":"email","providers":["email"]}', '{}', now(), now());
+
+update public.staff
+set auth_user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+where id = '33333333-3333-4333-8333-333333333333';
+
+insert into public.staff (id, auth_user_id, role_id, display_name) values
+  ('88888888-8888-4888-8888-888888888888', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   (select id from public.roles where code = 'owner'), 'Owner One'),
+  ('99999999-9999-4999-8999-999999999999', null,
+   (select id from public.roles where code = 'barber'), 'Barber Two');
+
+insert into public.customers (id, full_name, mobile)
+values ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'Customer Three', '+919000000003');
+
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        '99999999-9999-4999-8999-999999999999', 'held',
+        '2027-01-10 12:00+05:30', '2027-01-10 12:30+05:30', 25);
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.appointments;
+  if n <> 4 then
+    raise exception 'FAIL: owner saw % appointments, expected 4', n;
+  end if;
+
+  select count(*) into n from public.customers;
+  if n <> 3 then
+    raise exception 'FAIL: owner saw % customers, expected 3', n;
+  end if;
+
+  select count(*) into n from public.audit_log;
+  if n < 1 then
+    raise exception 'FAIL: owner could not read audit_log';
+  end if;
+
+  raise notice 'PASS: owner sees all rows';
+end;
+$$;
+
+reset role;
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.appointments;
+  if n <> 3 then
+    raise exception 'FAIL: barber saw % appointments, expected 3', n;
+  end if;
+
+  select count(*) into n from public.customers;
+  if n <> 2 then
+    raise exception 'FAIL: barber saw % customers, expected 2', n;
+  end if;
+
+  select count(*) into n from public.audit_log;
+  if n <> 0 then
+    raise exception 'FAIL: barber saw % audit rows, expected 0', n;
+  end if;
+
+  raise notice 'PASS: barber sees own schedule only';
+end;
+$$;
+
+reset role;
+
+rollback;
