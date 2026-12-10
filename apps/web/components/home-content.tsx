@@ -1,7 +1,14 @@
-import { Info } from "lucide-react";
+import { Suspense } from "react";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { t } from "@/lib/messages";
+import { BarbersSection, BarbersSkeleton } from "@/components/home/barbers";
+import { FindUsSection } from "@/components/home/find-us";
+import { GalleryTeaser } from "@/components/home/gallery-teaser";
+import { HomeHero } from "@/components/home/home-hero";
+import {
+  PopularServicesSection,
+  PopularServicesSkeleton,
+} from "@/components/home/popular-services";
+import { ReviewsSection } from "@/components/home/reviews";
 
 export interface HomeContentProps {
   /**
@@ -12,51 +19,33 @@ export interface HomeContentProps {
 }
 
 /**
- * Storefront content for the home page. Missing shop facts are shown as a
- * clearly marked placeholder outside production only; the page passes the
- * real NODE_ENV.
+ * Storefront home page, in the order from docs/SPEC.md §9: hero with the two
+ * ways in, popular services, barbers, gallery, reviews, then location, hours
+ * and contact.
+ *
+ * Data-driven sections read Supabase inside their own Suspense boundary, so
+ * the hero and the contact block render immediately while services and
+ * barbers stream in with skeletons. Missing shop content is never invented:
+ * it is a labelled placeholder in development and hidden in production.
  */
 export function HomeContent({ nodeEnv }: HomeContentProps) {
-  const showDevPlaceholder = nodeEnv !== "production";
-
   return (
-    <main
-      id="main-content"
-      className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-8 px-gutter py-12 sm:px-gutter-md sm:py-16"
-    >
-      <header className="flex flex-col items-start gap-3">
-        <p className="text-caption font-medium tracking-[0.2em] text-muted-foreground uppercase">
-          {t("home.eyebrow")}
-        </p>
-        <h1 className="font-heading text-h1 text-foreground sm:text-display">{t("home.title")}</h1>
-        <p className="max-w-prose text-body text-muted-foreground">{t("home.intro")}</p>
-      </header>
+    <main id="main-content" className="flex flex-1 flex-col">
+      <HomeHero nodeEnv={nodeEnv} />
 
-      {showDevPlaceholder ? (
-        <Alert variant="notice" className="grid-cols-[auto_1fr] items-start">
-          <Info aria-hidden="true" />
-          <AlertDescription>{t("home.placeholder")}</AlertDescription>
-        </Alert>
-      ) : null}
+      <div className="mx-auto flex w-full max-w-content flex-col gap-12 px-gutter py-12 sm:px-gutter-md sm:py-16 lg:gap-16 lg:px-gutter-lg">
+        <Suspense fallback={<PopularServicesSkeleton />}>
+          <PopularServicesSection />
+        </Suspense>
 
-      <section
-        aria-labelledby="shop-contact-heading"
-        className="flex flex-col gap-2 border-t border-border pt-6"
-      >
-        <h2 id="shop-contact-heading" className="font-sans text-label font-medium text-foreground">
-          {t("home.contactLabel")}
-        </h2>
-        <address className="flex flex-col gap-1 text-small text-muted-foreground not-italic">
-          <span>{t("home.address")}</span>
-          <a
-            href="tel:+919538329732"
-            className="w-fit underline underline-offset-4 hover:decoration-2"
-          >
-            {t("home.phoneDisplay")}
-          </a>
-          <span>{t("home.hours")}</span>
-        </address>
-      </section>
+        <Suspense fallback={<BarbersSkeleton />}>
+          <BarbersSection />
+        </Suspense>
+
+        <GalleryTeaser nodeEnv={nodeEnv} />
+        <ReviewsSection nodeEnv={nodeEnv} />
+        <FindUsSection nodeEnv={nodeEnv} />
+      </div>
     </main>
   );
 }

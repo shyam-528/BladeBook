@@ -22,7 +22,7 @@ type LeafPaths<T> = {
   [K in keyof T & string]: T[K] extends string ? K : `${K}.${LeafPaths<T[K]>}`;
 }[keyof T & string];
 
-/** Dotted key of every message, e.g. "home.title" or "states.error.retry". */
+/** Dotted key of every message, e.g. "home.hero.title" or "states.error.retry". */
 export type MessageKey = LeafPaths<Messages>;
 
 export type MessageValues = Record<string, string | number>;

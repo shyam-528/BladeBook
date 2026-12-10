@@ -12,7 +12,9 @@ const REMOTE_DATABASE_URL = "postgresql://postgres:secret@db.example.com:5432/po
 
 describe("seed guard", () => {
   it("allows the default local Supabase URL", () => {
-    expect(() => assertSeedAllowed({ env: {}, databaseUrl: DEFAULT_LOCAL_DATABASE_URL })).not.toThrow();
+    expect(() =>
+      assertSeedAllowed({ env: {}, databaseUrl: DEFAULT_LOCAL_DATABASE_URL }),
+    ).not.toThrow();
     expect(isLocalDatabaseUrl(DEFAULT_LOCAL_DATABASE_URL)).toBe(true);
   });
 
@@ -62,7 +64,9 @@ describe("seed guard", () => {
 
   it("refuses missing, malformed or non-postgres URLs", () => {
     expect(() => assertSeedAllowed({ env: {}, databaseUrl: "" })).toThrow(/no target database URL/);
-    expect(() => assertSeedAllowed({ env: {}, databaseUrl: "not a url" })).toThrow(/not a valid URL/);
+    expect(() => assertSeedAllowed({ env: {}, databaseUrl: "not a url" })).toThrow(
+      /not a valid URL/,
+    );
     expect(() =>
       assertSeedAllowed({ env: {}, databaseUrl: "https://127.0.0.1:54322/postgres" }),
     ).toThrow(/expected a postgres URL/);

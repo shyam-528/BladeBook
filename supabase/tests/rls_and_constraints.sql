@@ -572,4 +572,189 @@ begin
 end;
 $$;
 
+-- (j) cancelled, expired and completed appointments do not block a slot ------
+-- A held appointment blocks the slot...
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-01 10:00+00', '2030-01-01 10:35+00', 30);
+
+do $$
+begin
+  begin
+    insert into public.appointments (customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+    values ('11111111-1111-4111-8111-111111111111', '33333333-3333-4333-8333-333333333333', 'held',
+            '2030-01-01 10:00+00', '2030-01-01 10:35+00', 30);
+    raise exception 'FAIL: overlapping held appointment was accepted';
+  exception when exclusion_violation then
+    raise notice 'PASS: held appointment blocks its slot';
+  end;
+end;
+$$;
+
+-- ...a cancelled one does not.
+update public.appointments set status = 'cancelled'
+where id = 'a0000000-0000-4000-8000-000000000001';
+
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-01 10:00+00', '2030-01-01 10:35+00', 30);
+\echo 'PASS: cancelled appointment no longer blocks its slot'
+
+-- Same for an expired hold (held -> expired is the allowed side exit).
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000003', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-01 11:00+00', '2030-01-01 11:35+00', 30);
+
+do $$
+begin
+  begin
+    insert into public.appointments (customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+    values ('11111111-1111-4111-8111-111111111111', '33333333-3333-4333-8333-333333333333', 'held',
+            '2030-01-01 11:00+00', '2030-01-01 11:35+00', 30);
+    raise exception 'FAIL: overlapping held appointment was accepted while the hold was live';
+  exception when exclusion_violation then
+    raise notice 'PASS: held appointment blocks its slot before expiring';
+  end;
+end;
+$$;
+
+update public.appointments set status = 'expired'
+where id = 'a0000000-0000-4000-8000-000000000003';
+
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000004', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-01 11:00+00', '2030-01-01 11:35+00', 30);
+\echo 'PASS: expired hold no longer blocks its slot'
+
+-- A completed appointment does not block either (not in the predicate).
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000005', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-01 12:00+00', '2030-01-01 12:35+00', 30);
+
+update public.appointments set status = 'confirmed'
+where id = 'a0000000-0000-4000-8000-000000000005';
+update public.appointments set status = 'checked_in'
+where id = 'a0000000-0000-4000-8000-000000000005';
+update public.appointments set status = 'in_service'
+where id = 'a0000000-0000-4000-8000-000000000005';
+update public.appointments set status = 'completed'
+where id = 'a0000000-0000-4000-8000-000000000005';
+
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000006', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-01 12:00+00', '2030-01-01 12:35+00', 30);
+\echo 'PASS: completed appointment no longer blocks its slot'
+
+-- (k) blocked_until includes the clean-up buffer -----------------------------
+-- 10:00-10:35 = 30 minutes of service plus a 5 minute buffer.
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000007', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-02 10:00+00', '2030-01-02 10:35+00', 30);
+
+do $$
+begin
+  begin
+    insert into public.appointments (customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+    values ('11111111-1111-4111-8111-111111111111', '33333333-3333-4333-8333-333333333333', 'held',
+            '2030-01-02 10:32+00', '2030-01-02 11:02+00', 25);
+    raise exception 'FAIL: appointment overlapping only the clean-up buffer was accepted';
+  exception when exclusion_violation then
+    raise notice 'PASS: clean-up buffer blocks a start at 10:32 inside 10:00-10:35';
+  end;
+end;
+$$;
+
+insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+values ('a0000000-0000-4000-8000-000000000008', '11111111-1111-4111-8111-111111111111',
+        '33333333-3333-4333-8333-333333333333', 'held',
+        '2030-01-02 10:35+00', '2030-01-02 11:00+00', 25);
+\echo 'PASS: appointment starting exactly at blocked_until is accepted'
+
+-- The range trigger rejects blocked_until shorter than the service itself.
+do $$
+begin
+  begin
+    insert into public.appointments (customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
+    values ('11111111-1111-4111-8111-111111111111', '33333333-3333-4333-8333-333333333333', 'held',
+            '2030-01-02 13:00+00', '2030-01-02 13:25+00', 30);
+    raise exception 'FAIL: blocked_until shorter than duration_minutes was accepted';
+  exception when others then
+    if sqlerrm like 'blocked_until must cover the full service duration%' then
+      raise notice 'PASS: validate-range trigger rejects blocked_until < starts_at + duration_minutes';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+-- (l) append-only ledgers reject update and delete ---------------------------
+insert into public.loyalty_ledger (customer_id, kind, points, reason)
+values ('11111111-1111-4111-8111-111111111111', 'adjust', 5, 'booking invariants verification');
+
+do $$
+begin
+  begin
+    update public.loyalty_ledger set points = 6
+    where reason = 'booking invariants verification';
+    raise exception 'FAIL: loyalty_ledger update was accepted';
+  exception when others then
+    if sqlstate = '23001' then
+      raise notice 'PASS: loyalty_ledger update rejected (append-only)';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    delete from public.loyalty_ledger
+    where reason = 'booking invariants verification';
+    raise exception 'FAIL: loyalty_ledger delete was accepted';
+  exception when others then
+    if sqlstate = '23001' then
+      raise notice 'PASS: loyalty_ledger delete rejected (append-only)';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+insert into public.audit_log (action) values ('booking invariants verification');
+
+do $$
+begin
+  begin
+    update public.audit_log set action = 'tampered'
+    where action = 'booking invariants verification';
+    raise exception 'FAIL: audit_log update was accepted';
+  exception when others then
+    if sqlstate = '23001' then
+      raise notice 'PASS: audit_log update rejected (append-only)';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    delete from public.audit_log
+    where action = 'booking invariants verification';
+    raise exception 'FAIL: audit_log delete was accepted';
+  exception when others then
+    if sqlstate = '23001' then
+      raise notice 'PASS: audit_log delete rejected (append-only)';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
 rollback;

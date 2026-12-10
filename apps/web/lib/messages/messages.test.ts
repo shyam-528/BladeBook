@@ -5,7 +5,7 @@ import { t, translate, type MessageKey } from "./index";
 
 describe("message catalogue", () => {
   it("returns a message by dotted key", () => {
-    expect(t("home.title")).toBe("HoneyGlow");
+    expect(t("home.hero.title")).toBe("Haircuts and beard trims.");
   });
 
   it("fills placeholder values", () => {

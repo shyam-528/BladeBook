@@ -7,8 +7,7 @@
  */
 
 /** Default target: the local Supabase database (supabase/config.toml, [db] port). */
-export const DEFAULT_LOCAL_DATABASE_URL =
-  "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+export const DEFAULT_LOCAL_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
 
 /** Hostnames that can only mean "this machine". */
 export const LOCAL_DATABASE_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -55,9 +54,7 @@ export function parseDatabaseUrl(databaseUrl) {
   }
 
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
-    throw new SeedGuardError(
-      `refusing to seed: expected a postgres URL, got "${url.protocol}"`,
-    );
+    throw new SeedGuardError(`refusing to seed: expected a postgres URL, got "${url.protocol}"`);
   }
 
   return url;

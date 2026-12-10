@@ -1,0 +1,461 @@
+import Image from "next/image";
+import Link from "next/link";
+import { io } from "next/cache";
+
+import { barberInitials } from "@/components/home/barbers";
+import { DevPlaceholder } from "@/components/dev-placeholder";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  getPublicBarberDirectory,
+  type BarberDirectory,
+  type BarberProfile,
+  type BarberSkill,
+  type HolidaySummary,
+  type WorkingDay,
+  type WorkingHoursRange,
+} from "@/lib/data/staff";
+import type { DataResult } from "@/lib/data/catalogue";
+import { t } from "@/lib/messages";
+import { shop } from "@/lib/shop";
+
+/**
+ * Barbers page content (docs/SPEC.md §9: photo, skills, working days, next
+ * free slot). Everything is server-rendered from anon-key reads; the next
+ * free slot stays an honest placeholder until the availability engine exists
+ * (Phase 3) and is never estimated in the browser.
+ */
+
+const WEEKDAY_KEYS = [
+  "common.weekdays.sun",
+  "common.weekdays.mon",
+  "common.weekdays.tue",
+  "common.weekdays.wed",
+  "common.weekdays.thu",
+  "common.weekdays.fri",
+  "common.weekdays.sat",
+] as const;
+
+/** Full English weekday names, used only to parse the shop fact "Tuesday". */
+const WEEKDAY_NAMES = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
+
+/** Monday-first index, so lists read "Mon, Wed-Sun". */
+function weekdayOrderIndex(weekday: number): number {
+  return (weekday + 6) % 7;
+}
+
+function weekdayShortLabel(weekday: number): string {
+  const key = WEEKDAY_KEYS[weekday];
+
+  return key ? t(key) : "";
+}
+
+/** 0-6 for a weekday name such as "Tuesday"; null when the shop fact is blank or unknown. */
+export function weekdayFromName(name: string): number | null {
+  const index = WEEKDAY_NAMES.indexOf(name.trim().toLowerCase() as (typeof WEEKDAY_NAMES)[number]);
+
+  return index === -1 ? null : index;
+}
+
+/** "09:00" -> "9:00 AM"; invalid input is returned unchanged, never guessed. */
+export function formatTime(value: string): string {
+  const [hoursPart = "", minutesPart = ""] = value.split(":");
+  const hours = Number.parseInt(hoursPart, 10);
+  const minutes = Number.parseInt(minutesPart, 10);
+
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return value;
+  }
+
+  const period = hours >= 12 ? t("common.time.pm") : t("common.time.am");
+  const displayHour = hours % 12 === 0 ? 12 : hours % 12;
+
+  return `${displayHour}:${String(minutes).padStart(2, "0")} ${period}`;
+}
+
+export function formatTimeRange(range: WorkingHoursRange): string {
+  return `${formatTime(range.opensAt)} – ${formatTime(range.closesAt)}`;
+}
+
+/** Compresses weekdays into Monday-first runs: [1,3,4,5,6,0] -> "Mon, Wed–Sun". */
+export function formatWeekdayRun(weekdays: number[]): string {
+  const ordered = [...new Set(weekdays)].sort(
+    (a, b) => weekdayOrderIndex(a) - weekdayOrderIndex(b),
+  );
+  const runs: { start: number; end: number }[] = [];
+
+  for (const weekday of ordered) {
+    const previous = runs[runs.length - 1];
+
+    if (previous && weekdayOrderIndex(weekday) === weekdayOrderIndex(previous.end) + 1) {
+      previous.end = weekday;
+    } else {
+      runs.push({ start: weekday, end: weekday });
+    }
+  }
+
+  return runs
+    .map((run) =>
+      run.start === run.end
+        ? weekdayShortLabel(run.start)
+        : `${weekdayShortLabel(run.start)}–${weekdayShortLabel(run.end)}`,
+    )
+    .join(", ");
+}
+
+export type WorkingDaysGroup = {
+  weekdays: number[];
+  ranges: WorkingHoursRange[];
+};
+
+/** Groups days that share the same hours, so one line covers "Mon, Wed–Sun". */
+export function groupDaysByHours(days: WorkingDay[]): WorkingDaysGroup[] {
+  const groups = new Map<string, WorkingDaysGroup>();
+
+  for (const day of days) {
+    if (day.ranges.length === 0) {
+      continue;
+    }
+
+    const key = day.ranges.map((range) => `${range.opensAt}-${range.closesAt}`).join("|");
+    const group = groups.get(key);
+
+    if (group) {
+      group.weekdays.push(day.weekday);
+    } else {
+      groups.set(key, { weekdays: [day.weekday], ranges: day.ranges });
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      weekdays: [...group.weekdays].sort((a, b) => weekdayOrderIndex(a) - weekdayOrderIndex(b)),
+    }))
+    .sort((a, b) => weekdayOrderIndex(a.weekdays[0] ?? 0) - weekdayOrderIndex(b.weekdays[0] ?? 0));
+}
+
+/** Today's date in the shop timezone as "YYYY-MM-DD" (holidays are date-only). */
+export function todayInKolkata(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+
+  return `${value("year")}-${value("month")}-${value("day")}`;
+}
+
+/** Closed holidays from today onward, earliest first. */
+export function upcomingClosedHolidays(
+  holidays: HolidaySummary[],
+  today: string,
+): HolidaySummary[] {
+  return holidays
+    .filter((holiday) => holiday.isClosed && holiday.date >= today)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** "2026-12-25" -> "25 Dec"; the raw value is shown if it cannot be parsed. */
+export function formatHolidayDate(date: string): string {
+  const parsed = new Date(`${date}T00:00:00Z`);
+
+  if (Number.isNaN(parsed.getTime())) {
+    return date;
+  }
+
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(parsed);
+}
+
+/** Server wrapper: reads the public directory, then hands the result to the view. */
+export async function BarbersSection({ nodeEnv }: { nodeEnv: string | undefined }) {
+  const result = await getPublicBarberDirectory();
+
+  // The holiday list depends on today's date. io() keeps that read out of the
+  // static shell during prerendering (Next cacheComponents), so the build never
+  // freezes one build day as "today".
+  await io();
+
+  return <BarbersView result={result} nodeEnv={nodeEnv} />;
+}
+
+export type BarbersViewProps = {
+  result: DataResult<BarberDirectory>;
+  /** NODE_ENV of the running process, for development-only placeholders. */
+  nodeEnv: string | undefined;
+  /** ISO date in Asia/Kolkata; injectable so holiday tests are deterministic. */
+  today?: string;
+};
+
+export function BarbersView({ result, nodeEnv, today = todayInKolkata() }: BarbersViewProps) {
+  if (result.status === "error") {
+    return (
+      <ErrorState
+        title={t("barbers.errorTitle")}
+        description={t("barbers.errorDescription")}
+        action={
+          <Button asChild variant="outline" size="sm">
+            {/* Same route: a navigation re-runs the server read. */}
+            <Link href="/barbers">{t("common.retry")}</Link>
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (result.data.barbers.length === 0) {
+    return (
+      <EmptyState
+        title={t("barbers.emptyTitle")}
+        description={t("barbers.emptyDescription")}
+        action={
+          <Button asChild variant="outline" size="sm">
+            <a href={shop.phoneHref}>{t("site.actions.callShop")}</a>
+          </Button>
+        }
+      />
+    );
+  }
+
+  return (
+    <section aria-label={t("barbers.list.heading")} className="flex flex-col gap-8">
+      <UpcomingClosures holidays={result.data.holidays} today={today} />
+      <ul className="grid gap-6 lg:grid-cols-2">
+        {result.data.barbers.map((barber) => (
+          <li key={barber.id}>
+            <BarberCard barber={barber} nodeEnv={nodeEnv} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function UpcomingClosures({
+  holidays,
+  today,
+}: {
+  holidays: HolidaySummary[] | null;
+  today: string;
+}) {
+  if (holidays === null) {
+    return null;
+  }
+
+  const upcoming = upcomingClosedHolidays(holidays, today);
+
+  if (upcoming.length === 0) {
+    return null;
+  }
+
+  return (
+    <section
+      aria-labelledby="barbers-closures-heading"
+      className="flex flex-col gap-2 rounded-lg border border-border bg-muted px-4 py-4 sm:px-6"
+    >
+      <h2 id="barbers-closures-heading" className="font-heading text-h3 text-foreground">
+        {t("barbers.holidays.heading")}
+      </h2>
+      <ul className="flex flex-col gap-1">
+        {upcoming.map((holiday) => (
+          <li key={holiday.date} className="text-small text-muted-foreground">
+            <span className="font-medium text-foreground">{formatHolidayDate(holiday.date)}</span> ·{" "}
+            {holiday.name}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function BarberCard({ barber, nodeEnv }: { barber: BarberProfile; nodeEnv: string | undefined }) {
+  return (
+    <Card className="h-full gap-5 px-4 py-5 sm:px-6">
+      <div className="flex items-start gap-4">
+        <BarberPhoto barber={barber} nodeEnv={nodeEnv} />
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="font-sans text-h3 font-bold text-foreground">{barber.displayName}</h2>
+          {barber.title ? <p className="text-small text-muted-foreground">{barber.title}</p> : null}
+        </div>
+      </div>
+
+      {barber.bio ? (
+        <p className="max-w-prose text-small text-muted-foreground">{barber.bio}</p>
+      ) : null}
+
+      <dl className="flex flex-col gap-4">
+        <BarberSkills skills={barber.skills} nodeEnv={nodeEnv} />
+        <BarberWorkingDays workingDays={barber.workingDays} nodeEnv={nodeEnv} />
+        <div className="flex flex-col gap-1">
+          <dt className="text-label font-medium text-foreground">{t("barbers.nextFree.label")}</dt>
+          <dd className="flex flex-col gap-1 text-small text-muted-foreground">
+            <span className="font-medium text-foreground">{t("barbers.nextFree.comingSoon")}</span>
+            <span>{t("barbers.nextFree.description")}</span>
+          </dd>
+        </div>
+      </dl>
+
+      <div>
+        <Button asChild size="sm" variant="outline">
+          <Link href="/book">{t("barbers.bookWith", { name: barber.displayName })}</Link>
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Real photo when the owner supplied one (next/image), a labelled placeholder in
+ * development, and the initials avatar in production - never a stock photo.
+ */
+function BarberPhoto({ barber, nodeEnv }: { barber: BarberProfile; nodeEnv: string | undefined }) {
+  if (barber.photoUrl) {
+    return (
+      <Image
+        src={barber.photoUrl}
+        alt={t("barbers.photoAlt", { name: barber.displayName })}
+        width={80}
+        height={80}
+        className="size-16 shrink-0 rounded-full object-cover sm:size-20"
+      />
+    );
+  }
+
+  if (nodeEnv !== "production") {
+    return (
+      <DevPlaceholder
+        label={t("barbers.photoPlaceholder")}
+        nodeEnv={nodeEnv}
+        className="min-h-16 max-w-44 items-center justify-center px-3 text-center"
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-hidden="true"
+      className="flex size-16 shrink-0 items-center justify-center rounded-full bg-ink font-heading text-h3 text-cream sm:size-20"
+    >
+      {barberInitials(barber.displayName)}
+    </div>
+  );
+}
+
+function BarberSkills({
+  skills,
+  nodeEnv,
+}: {
+  skills: BarberSkill[] | null;
+  nodeEnv: string | undefined;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <dt className="text-label font-medium text-foreground">{t("barbers.skills.label")}</dt>
+      <dd className="text-small text-muted-foreground">
+        {skills === null ? (
+          <>
+            <DevPlaceholder label={t("barbers.skills.placeholder")} nodeEnv={nodeEnv} />
+            {nodeEnv === "production" ? <p>{t("barbers.skills.unavailable")}</p> : null}
+          </>
+        ) : skills.length === 0 ? (
+          <DevPlaceholder label={t("barbers.skills.emptyPlaceholder")} nodeEnv={nodeEnv} />
+        ) : (
+          skills.map((skill) => skill.name).join(" · ")
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function BarberWorkingDays({
+  workingDays,
+  nodeEnv,
+}: {
+  workingDays: WorkingDay[] | null;
+  nodeEnv: string | undefined;
+}) {
+  // The shop is closed one day a week, so a barber's hours that day are not
+  // real working days. The fact comes from docs/SHOP.md via lib/shop.
+  const closedWeekday = weekdayFromName(shop.closedDay);
+  const openDays =
+    workingDays === null ? [] : workingDays.filter((day) => day.weekday !== closedWeekday);
+  const groups = groupDaysByHours(openDays);
+
+  return (
+    <div className="flex flex-col gap-1">
+      <dt className="text-label font-medium text-foreground">{t("barbers.workingDays.label")}</dt>
+      <dd className="flex flex-col gap-1 text-small text-muted-foreground">
+        {workingDays === null ? (
+          <>
+            <DevPlaceholder label={t("barbers.workingDays.placeholder")} nodeEnv={nodeEnv} />
+            {nodeEnv === "production" ? <p>{t("barbers.workingDays.unavailable")}</p> : null}
+          </>
+        ) : workingDays.length === 0 ? (
+          <DevPlaceholder label={t("barbers.workingDays.emptyPlaceholder")} nodeEnv={nodeEnv} />
+        ) : (
+          <>
+            {groups.map((group) => (
+              <p key={group.ranges.map((range) => `${range.opensAt}-${range.closesAt}`).join("|")}>
+                <span className="font-medium text-foreground">
+                  {formatWeekdayRun(group.weekdays)}
+                </span>{" "}
+                · {group.ranges.map(formatTimeRange).join(", ")}
+              </p>
+            ))}
+            <p>{t("barbers.workingDays.closedDayNote")}</p>
+          </>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+/** Loading fallback: cards shaped like the real ones, with a text status. */
+export function BarbersSkeleton() {
+  return (
+    <section
+      aria-busy="true"
+      aria-label={t("barbers.list.heading")}
+      className="flex flex-col gap-6"
+    >
+      <p role="status" className="sr-only">
+        {t("barbers.loading")}
+      </p>
+      <div className="grid gap-6 lg:grid-cols-2">
+        {[0, 1].map((card) => (
+          <div
+            key={card}
+            className="flex flex-col gap-4 rounded-lg border border-border px-4 py-5 sm:px-6"
+          >
+            <div className="flex items-center gap-4">
+              <Skeleton className="size-16 shrink-0 rounded-full" />
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            </div>
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-3/4" />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
