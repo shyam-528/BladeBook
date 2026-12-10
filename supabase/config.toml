@@ -21,6 +21,8 @@ enabled = false
 enabled = true
 
 [db.seed]
+# Deliberately off: supabase/seed.sql is guarded and must only run through
+# `pnpm db:seed` (scripts/seed.mjs), which checks the environment first.
 enabled = false
 
 [realtime]

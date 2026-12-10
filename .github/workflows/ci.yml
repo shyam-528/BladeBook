@@ -95,6 +95,11 @@ jobs:
           docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < supabase/tests/rls_and_constraints.sql
 
+      - name: Independent Phase 1 acceptance checks
+        run: |
+          docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/tests/phase1_acceptance_verify.sql
+
       - name: Stop local Supabase
         if: always()
         run: supabase stop --no-backup

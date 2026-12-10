@@ -32,6 +32,12 @@ values ('44444444-4444-4444-8444-444444444444', 'haircut', 'Haircut', 30000, 25,
 insert into public.services (id, slug, name, price_paise, duration_minutes, is_published)
 values ('45454545-4545-4545-8545-454545454545', 'draft-service', 'Draft service', 10000, 15, false);
 
+insert into public.working_hours (staff_id, weekday, opens_at, closes_at, is_active) values
+  (null, 1, '09:00', '18:00', true),
+  (null, 2, '09:00', '18:00', false);
+
+insert into public.holidays (holiday_date, name) values ('2027-01-15', 'Verification holiday');
+
 -- (a) overlapping appointments for the same barber are rejected --------------
 insert into public.appointments (id, customer_id, staff_id, status, starts_at, blocked_until, duration_minutes)
 values ('55555555-5555-4555-8555-555555555555', '11111111-1111-4111-8111-111111111111',
@@ -102,10 +108,27 @@ begin
     raise exception 'FAIL: anon saw % services, expected only the published one', n;
   end if;
 
-  select count(*) into n from public.staff;
+  select count(*) into n from public.working_hours;
   if n <> 1 then
-    raise exception 'FAIL: anon saw % staff rows', n;
+    raise exception 'FAIL: anon saw % working hours, expected only the active one', n;
   end if;
+
+  select count(*) into n from public.holidays;
+  if n <> 1 then
+    raise exception 'FAIL: anon saw % holiday rows', n;
+  end if;
+
+  select count(*) into n from public.staff_public;
+  if n <> 1 then
+    raise exception 'FAIL: anon saw % public staff rows', n;
+  end if;
+
+  begin
+    perform 1 from public.staff limit 1;
+    raise exception 'FAIL: anon could read the staff base table';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon reads public staff info only through staff_public';
+  end;
 
   begin
     perform 1 from public.payments limit 1;
@@ -155,7 +178,41 @@ begin
     raise exception 'FAIL: customer saw % payment rows, expected 0', n;
   end if;
 
-  raise notice 'PASS: customer RLS isolates own rows';
+  -- Signed-in customers keep the public storefront.
+  select count(*) into n from public.services;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % services, expected only the published one', n;
+  end if;
+
+  select count(*) into n from public.working_hours;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % working hours, expected only the active one', n;
+  end if;
+
+  select count(*) into n from public.holidays;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % holiday rows', n;
+  end if;
+
+  select count(*) into n from public.staff_public;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % public staff rows', n;
+  end if;
+
+  -- ...but never the staff base table's contact columns.
+  select count(*) into n from public.staff;
+  if n <> 0 then
+    raise exception 'FAIL: customer saw % staff base rows', n;
+  end if;
+
+  begin
+    perform mobile from public.staff_public limit 1;
+    raise exception 'FAIL: staff_public exposed a mobile column';
+  exception when undefined_column then
+    raise notice 'PASS: staff_public has no contact columns';
+  end;
+
+  raise notice 'PASS: customer RLS isolates own rows and keeps public catalogue';
 end;
 $$;
 
@@ -179,6 +236,54 @@ begin
   exception when others then
     if sqlerrm like 'customers may only cancel%' then
       raise notice 'PASS: customer cannot change appointment progress';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    update public.appointments set notes = 'tampered'
+    where id = '55555555-5555-4555-8555-555555555555';
+    raise exception 'FAIL: customer changed notes';
+  exception when others then
+    if sqlerrm like 'customers may only cancel%' then
+      raise notice 'PASS: customer cannot change notes';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    update public.appointments set manage_token = gen_random_uuid()
+    where id = '55555555-5555-4555-8555-555555555555';
+    raise exception 'FAIL: customer changed manage_token';
+  exception when others then
+    if sqlerrm like 'customers may only cancel%' then
+      raise notice 'PASS: customer cannot change manage_token';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    update public.appointments set cancelled_at = now()
+    where id = '55555555-5555-4555-8555-555555555555';
+    raise exception 'FAIL: customer set cancelled_at';
+  exception when others then
+    if sqlerrm like 'customers may only cancel%' then
+      raise notice 'PASS: customer cannot set cancelled_at';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    update public.appointments set cancel_reason = 'not cancelling'
+    where id = '55555555-5555-4555-8555-555555555555';
+    raise exception 'FAIL: customer set cancel_reason without cancelling';
+  exception when others then
+    if sqlerrm like 'cancel_reason may only be set when cancelling%' then
+      raise notice 'PASS: customer cannot set cancel_reason without cancelling';
     else
       raise;
     end if;
@@ -257,6 +362,9 @@ insert into auth.users (
    '{"provider":"email","providers":["email"]}', '{}', now(), now()),
   ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'barber@example.test', '', now(),
+   '{"provider":"email","providers":["email"]}', '{}', now(), now()),
+  ('abababab-abab-4bab-8bab-abababababab', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'receptionist@example.test', '', now(),
    '{"provider":"email","providers":["email"]}', '{}', now(), now());
 
 update public.staff
@@ -267,7 +375,9 @@ insert into public.staff (id, auth_user_id, role_id, display_name) values
   ('88888888-8888-4888-8888-888888888888', 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
    (select id from public.roles where code = 'owner'), 'Owner One'),
   ('99999999-9999-4999-8999-999999999999', null,
-   (select id from public.roles where code = 'barber'), 'Barber Two');
+   (select id from public.roles where code = 'barber'), 'Barber Two'),
+  ('acacacac-acac-4cac-8cac-acacacacacac', 'abababab-abab-4bab-8bab-abababababab',
+   (select id from public.roles where code = 'receptionist'), 'Receptionist One');
 
 insert into public.customers (id, full_name, mobile)
 values ('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'Customer Three', '+919000000003');
@@ -341,6 +451,125 @@ begin
 end;
 $$;
 
+-- (h) a barber may progress status but never change money/customer fields -----
+do $$
+begin
+  begin
+    update public.appointments set price_paise = 1
+    where id = '77777777-7777-4777-8777-777777777777';
+    raise exception 'FAIL: barber changed price_paise';
+  exception when others then
+    if sqlerrm like 'barbers may only update appointment status and progress%' then
+      raise notice 'PASS: barber cannot change price_paise';
+    else
+      raise;
+    end if;
+  end;
+
+  begin
+    update public.appointments set customer_id = '22222222-2222-4222-8222-222222222222'
+    where id = '77777777-7777-4777-8777-777777777777';
+    raise exception 'FAIL: barber changed customer_id';
+  exception when others then
+    if sqlerrm like 'barbers may only update appointment status and progress%' then
+      raise notice 'PASS: barber cannot change customer_id';
+    else
+      raise;
+    end if;
+  end;
+end;
+$$;
+
+update public.appointments set status = 'confirmed'
+where id = '77777777-7777-4777-8777-777777777777';
+\echo 'PASS: barber progressed their own appointment held -> confirmed'
+
 reset role;
+
+-- (i) money records cannot be hard-deleted, even by staff --------------------
+insert into public.payments (id, appointment_id, customer_id, amount_paise, idempotency_key)
+values ('f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0', null,
+        '11111111-1111-4111-8111-111111111111', 5000, 'verification-payment');
+
+insert into public.refunds (id, payment_id, amount_paise, idempotency_key)
+values ('f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1', 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0',
+        5000, 'verification-refund');
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"abababab-abab-4bab-8bab-abababababab","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+begin
+  begin
+    delete from public.payments where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+    raise exception 'FAIL: receptionist deleted a payment';
+  exception when insufficient_privilege then
+    raise notice 'PASS: receptionist cannot delete payments';
+  end;
+
+  begin
+    delete from public.refunds where id = 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1';
+    raise exception 'FAIL: receptionist deleted a refund';
+  exception when insufficient_privilege then
+    raise notice 'PASS: receptionist cannot delete refunds';
+  end;
+
+  update public.payments set status = 'captured'
+  where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+  if not found then
+    raise exception 'FAIL: receptionist could not update a payment';
+  end if;
+  raise notice 'PASS: receptionist can still update payments';
+
+  delete from public.appointments where id = '77777777-7777-4777-8777-777777777777';
+  if found then
+    raise exception 'FAIL: receptionist deleted an appointment';
+  end if;
+  raise notice 'PASS: receptionist cannot delete appointments';
+end;
+$$;
+
+reset role;
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+begin
+  begin
+    delete from public.payments where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+    raise exception 'FAIL: owner deleted a payment';
+  exception when insufficient_privilege then
+    raise notice 'PASS: owner cannot delete payments either';
+  end;
+end;
+$$;
+
+delete from public.appointments where id = '77777777-7777-4777-8777-777777777777';
+
+reset role;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.appointments
+  where id = '77777777-7777-4777-8777-777777777777';
+  if n <> 0 then
+    raise exception 'FAIL: owner could not delete an appointment';
+  end if;
+  raise notice 'PASS: owner keeps appointment delete';
+end;
+$$;
 
 rollback;

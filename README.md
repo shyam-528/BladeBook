@@ -71,6 +71,7 @@ global install:
 | --- | --- |
 | `pnpm db:start` | Start the local Supabase stack (database, Auth, REST, Studio) |
 | `pnpm db:reset` | Recreate the database and apply every migration from scratch |
+| `pnpm db:seed` | Load the synthetic demo data into the local database (refuses in production) |
 | `pnpm db:status` | Show local URLs and keys |
 | `pnpm db:stop` | Stop the local stack |
 
@@ -79,18 +80,57 @@ Local endpoints after `pnpm db:start`: API <http://127.0.0.1:54321>, database
 <http://127.0.0.1:54323>.
 
 Migrations live in `supabase/migrations/` and are applied in filename order.
-`supabase/config.toml` holds the local project configuration. Seeding is
-disabled until the seed task lands.
+`supabase/config.toml` holds the local project configuration.
 
-To verify the constraints and row-level security against a running database:
+### Demo seed data
+
+`supabase/seed.sql` fills a local database with obviously synthetic data:
+Demo owner/receptionist/barber staff, `Test Customer N` customers, HoneyGlow's
+real two-service menu (Haircut ₹200 / 30 min, Beard trim ₹120 / 20 min), shop
+hours with the Tuesday weekly off, sample appointments in different statuses,
+a waitlist entry, a walk-in, a demo coupon and disabled automation rule and
+message-template samples. No reviews, ratings or statistics are seeded.
+
+Every row is identifiable as demo: names start with `Demo`/`Test`, emails use
+the reserved `example.test` domain, phones are zero placeholders, and a
+`demo_seed` row in `settings` marks the database.
+
+```powershell
+pnpm db:reset
+pnpm db:seed
+```
+
+The seed is local-only by design:
+
+- `[db.seed]` stays disabled in `supabase/config.toml`, so `supabase db reset`
+  never runs the file implicitly.
+- The runner (`scripts/seed.mjs`) refuses to run when `NODE_ENV=production` or
+  when `SEED_DATABASE_URL` (optional; defaults to the local Supabase URL) does
+  not point at `localhost`/`127.0.0.1`.
+- `supabase/seed.sql` itself refuses to run unless the runner has set
+  `app.seed_allowed = 'local'` in the same psql session, so running the SQL
+  directly against a hosted database writes nothing.
+
+The guard is unit-tested in `apps/web/lib/domain/seed-guard.test.ts` as part of
+`pnpm test`.
+
+To verify the constraints and row-level security against a running database
+(run them on a freshly reset database, before seeding, because they count exact
+rows):
 
 ```powershell
 Get-Content -Raw supabase/tests/rls_and_constraints.sql |
   docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
+Get-Content -Raw supabase/tests/phase1_acceptance_verify.sql |
+  docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
 ```
 
-PowerShell may display psql `NOTICE` lines as `NativeCommandError`; the test
-prints `PASS` for each check and ends with `ROLLBACK`.
+Both suites run in one transaction and roll back. `rls_and_constraints.sql`
+checks the schema guarantees and role separation; `phase1_acceptance_verify.sql`
+is an independent Phase 1 verification. CI runs both after `supabase db reset`.
+
+PowerShell may display psql `NOTICE` lines as `NativeCommandError`; each test
+prints `PASS` for every check and ends with `ROLLBACK`.
 
 ## Environment variables
 
@@ -110,6 +150,7 @@ WHATSAPP_APP_SECRET
 RESEND_API_KEY
 JOB_RUNNER_SECRET
 PLAYWRIGHT_BASE_URL
+SEED_DATABASE_URL
 ```
 
 Only `PLAYWRIGHT_BASE_URL` (optional) is used so far; the rest are reserved for

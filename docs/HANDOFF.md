@@ -1,6 +1,6 @@
 # Handoff: continue BladeBook on another machine
 
-Last updated: 2026-12-09. Phase 1 is in progress; tasks T1-T4 are done, T5-T8 remain.
+Last updated: 2026-12-10. Phase 1 is complete (T1-T8 done, all acceptance checks verified); waiting for developer approval before Phase 2.
 
 ## 1. What is already built
 
@@ -14,7 +14,7 @@ Last updated: 2026-12-09. Phase 1 is in progress; tasks T1-T4 are done, T5-T8 re
 | Database | `supabase/`: 30 tables, RLS on all, `no_double_booking` exclusion constraint, status-flow triggers, settings defaults, SQL verification suite |
 | CI | `.github/workflows/ci.yml`: lint, typecheck, test, build, Playwright, database migration job |
 
-Remaining Phase 1 work: T5 seed data (blocked in production), T6 ER diagram, T7 tester verification, T8 reviewer pass.
+Phase 1 is finished: tester verification passed every acceptance check and the reviewer's should-fix items were fixed. Remaining: developer approval, then Phase 2 (public website).
 
 ## 2. Moving the project to another PC
 
@@ -24,19 +24,18 @@ The folder is the project. Either copy/sync it (it currently lives inside OneDri
 - Never copy secrets through git. `.env.local` is ignored; recreate it on the new machine.
 - Do not run both machines on the same OneDrive folder at the same time.
 
-### Push to GitHub (run by you - agents never push in this project)
+### GitHub repository
 
-The folder is not a git repository yet. On the current machine:
+Already pushed: https://github.com/shyam-528/BladeBook (`main` tracks `origin/main`). For later changes, commit and push from the project folder:
 
 ```powershell
-git init
 git add .
 git status            # confirm .env.local is NOT listed
-git commit -m "Phase 1: foundation, design system and database schema"
-git branch -M main
-git remote add origin https://github.com/<your-user>/<your-repo>.git
-git push -u origin main
+git commit -m "describe the change"
+git push
 ```
+
+Agents never push in this project - the developer does.
 
 `.gitignore` already excludes `node_modules/`, `.next/`, `.env.*` (except `.env.example`), coverage, Playwright output and Supabase temp files. The repository can be private or public - nothing secret is committed.
 
@@ -53,8 +52,8 @@ Install once:
 Then:
 
 ```powershell
-git clone https://github.com/<your-user>/<your-repo>.git
-cd <your-repo>
+git clone https://github.com/shyam-528/BladeBook.git
+cd BladeBook
 pnpm install
 
 # Environment: copy .env.example to .env.local, then fill local Supabase values
@@ -76,7 +75,7 @@ If Docker is not installed, the app still runs, but the database and its tests d
 
 Start OpenCode in the project folder and paste:
 
-> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md first. Continue Phase 1 with T5: synthetic seed data (clearly fake, blocked in production), then T6 ER diagram, T7 tester verification and T8 reviewer. Keep one writing subagent at a time and stop for approval at the end of the phase.
+> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md first. Phase 1 is complete and awaiting approval. If I approve it, start Phase 2 (public website) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.
 
 `docs/PROGRESS.md` is the live status file; `docs/PHASES.md` has the phase acceptance checks; `docs/SPEC.md` is the full specification.
 

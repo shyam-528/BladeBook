@@ -10,3 +10,14 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - Tamil translation of interface text (keep text in a message catalogue now, translate later) - Phase 2+.
 - Hosted Supabase project; Phase 1 develops against the local Supabase stack (Docker).
 - Initialize the git repository and push to GitHub so CI runs (developer step).
+
+## Deferred from the Phase 1 review (T8)
+
+- Append-only triggers on loyalty_ledger/audit_log block UPDATE/DELETE but not TRUNCATE; add a BEFORE TRUNCATE trigger as defence in depth - later.
+- Audit actor history: audit_log.actor_staff_id is ON DELETE SET NULL and actor_auth_user_id has no FK (arguably on purpose). Decide RESTRICT or a denormalised actor name in Phase 6.
+- delivery_events.provider_event_id is nullable unique, so events without a provider id are not deduplicated; the Phase 5 webhook handler must require a provider event id or dedupe on another key.
+- No idempotency key on appointment creation: the exclusion constraint prevents double-booking, but a retried confirm cannot return the original booking - Phase 3.
+- Coupon redemption has no linkage from appointments/payments, so redemption_count cannot be derived - Phase 7.
+- Future customer-facing RLS: own payments, own walk-in position, waitlist insert, public staff_services and published feedback - Phases 2-4.
+- DPDP deletion: appointments.customer_id is ON DELETE RESTRICT, so "delete my data" needs an anonymise/retention decision - Phase 6/8.
+- consents_state_dates does not require granted_at when granted; minor schema polish.
