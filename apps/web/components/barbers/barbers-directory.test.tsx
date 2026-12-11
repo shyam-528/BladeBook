@@ -143,6 +143,36 @@ describe("Barbers view", () => {
     expect(screen.getByText(t("barbers.workingDays.emptyPlaceholder"))).toBeInTheDocument();
   });
 
+  it("hides an empty skills line in production instead of a bare label", () => {
+    const { container } = render(
+      <BarbersView
+        result={{ status: "ok", data: directoryWith({ barbers: [{ ...barber, skills: [] }] }) }}
+        nodeEnv="production"
+      />,
+    );
+
+    expect(screen.queryByText(t("barbers.skills.label"))).not.toBeInTheDocument();
+    expect(screen.queryByText(t("barbers.skills.emptyPlaceholder"))).not.toBeInTheDocument();
+    expect(
+      [...container.querySelectorAll("dd")].filter((dd) => dd.textContent?.trim() === ""),
+    ).toHaveLength(0);
+  });
+
+  it("hides an empty working days line in production instead of a bare label", () => {
+    render(
+      <BarbersView
+        result={{
+          status: "ok",
+          data: directoryWith({ barbers: [{ ...barber, workingDays: [] }] }),
+        }}
+        nodeEnv="production"
+      />,
+    );
+
+    expect(screen.queryByText(t("barbers.workingDays.label"))).not.toBeInTheDocument();
+    expect(screen.queryByText(t("barbers.workingDays.emptyPlaceholder"))).not.toBeInTheDocument();
+  });
+
   it("lists upcoming closed holidays only", () => {
     const holidays: HolidaySummary[] = [
       { date: "2099-12-25", name: "Christmas", isClosed: true },

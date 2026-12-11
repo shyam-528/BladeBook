@@ -30,7 +30,7 @@ export interface HomeContentProps {
  */
 export function HomeContent({ nodeEnv }: HomeContentProps) {
   return (
-    <main id="main-content" className="flex flex-1 flex-col">
+    <main id="main-content" tabIndex={-1} className="flex flex-1 flex-col">
       <HomeHero nodeEnv={nodeEnv} />
 
       <div className="mx-auto flex w-full max-w-content flex-col gap-12 px-gutter py-12 sm:px-gutter-md sm:py-16 lg:gap-16 lg:px-gutter-lg">

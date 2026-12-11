@@ -19,13 +19,13 @@ export function SiteFooter() {
             <span>{shop.address}</span>
             <a
               href={shop.phoneHref}
-              className="w-fit underline-offset-4 hover:text-cream hover:underline"
+              className="inline-flex min-h-touch w-fit items-center underline-offset-4 hover:text-cream hover:underline"
             >
               {shop.phoneDisplay}
             </a>
             <a
               href={shop.whatsappHref}
-              className="w-fit underline-offset-4 hover:text-cream hover:underline"
+              className="inline-flex min-h-touch w-fit items-center underline-offset-4 hover:text-cream hover:underline"
             >
               {t("site.actions.whatsapp")}
             </a>
@@ -44,7 +44,7 @@ export function SiteFooter() {
               <li key={link.href}>
                 <Link
                   href={link.href}
-                  className="text-small text-cream/80 underline-offset-4 hover:text-cream hover:underline"
+                  className="inline-flex min-h-touch min-w-touch items-center text-small text-cream/80 underline-offset-4 hover:text-cream hover:underline"
                 >
                   {t(link.labelKey)}
                 </Link>
@@ -62,7 +62,7 @@ export function SiteFooter() {
               <li key={link.href}>
                 <Link
                   href={link.href}
-                  className="text-small text-cream/80 underline-offset-4 hover:text-cream hover:underline"
+                  className="inline-flex min-h-touch min-w-touch items-center text-small text-cream/80 underline-offset-4 hover:text-cream hover:underline"
                 >
                   {t(link.labelKey)}
                 </Link>

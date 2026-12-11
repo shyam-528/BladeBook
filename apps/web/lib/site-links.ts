@@ -8,8 +8,7 @@ export type SiteLink = {
 
 /**
  * Primary storefront routes shared by the header, footer and mobile bar.
- * The Services, Barbers, Gallery and Contact pages arrive in later Phase 2
- * tasks; until then their links resolve through Next's not-found page.
+ * Each href is a real page under app/(site).
  */
 export const siteNavLinks = [
   { href: "/", labelKey: "site.nav.home" },
@@ -19,11 +18,11 @@ export const siteNavLinks = [
   { href: "/contact", labelKey: "site.nav.contact" },
 ] as const satisfies readonly SiteLink[];
 
-/** Policy pages. Approved policy text is still missing, so each route shows
- * an honest "being updated" page instead of invented legal copy. */
+/** Policy pages. Each route shows a clearly marked draft until the owner
+ * and legal review approve the text (docs/UX-JOURNEYS.md §3.5). */
 export const policyLinks = [
-  { href: "/policies/privacy", labelKey: "site.policies.privacy" },
-  { href: "/policies/cancellation", labelKey: "site.policies.cancellation" },
-  { href: "/policies/refund", labelKey: "site.policies.refund" },
-  { href: "/policies/terms", labelKey: "site.policies.terms" },
+  { href: "/policies/privacy", labelKey: "site.policies.privacy.title" },
+  { href: "/policies/cancellation", labelKey: "site.policies.cancellation.title" },
+  { href: "/policies/refund", labelKey: "site.policies.refund.title" },
+  { href: "/policies/terms", labelKey: "site.policies.terms.title" },
 ] as const satisfies readonly SiteLink[];

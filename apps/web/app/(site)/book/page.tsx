@@ -1,9 +1,17 @@
 import { Phone } from "lucide-react";
+import type { Metadata } from "next";
 
 import { DevPlaceholder } from "@/components/dev-placeholder";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/messages";
+import { pageMetadata } from "@/lib/seo";
 import { shop } from "@/lib/shop";
+
+export const metadata: Metadata = pageMetadata({
+  title: t("site.book.meta.title"),
+  description: t("site.book.meta.description"),
+  path: "/book",
+});
 
 /**
  * Placeholder for the booking entry point until the booking engine lands in
@@ -13,6 +21,7 @@ export default function BookPage() {
   return (
     <main
       id="main-content"
+      tabIndex={-1}
       className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-gutter py-12 sm:px-gutter-md sm:py-16"
     >
       <header className="flex flex-col gap-3">

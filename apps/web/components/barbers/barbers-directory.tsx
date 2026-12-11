@@ -365,6 +365,13 @@ function BarberSkills({
   skills: BarberSkill[] | null;
   nodeEnv: string | undefined;
 }) {
+  // An empty list has no value to show, and the placeholder is null in
+  // production; hide the whole line (label included) until configured
+  // (docs/UX-JOURNEYS.md §8.2). A failed read (null) keeps its note.
+  if (skills !== null && skills.length === 0 && nodeEnv === "production") {
+    return null;
+  }
+
   return (
     <div className="flex flex-col gap-1">
       <dt className="text-label font-medium text-foreground">{t("barbers.skills.label")}</dt>
@@ -391,6 +398,12 @@ function BarberWorkingDays({
   workingDays: WorkingDay[] | null;
   nodeEnv: string | undefined;
 }) {
+  // Same rule as skills: nothing to show means no label and no empty value in
+  // production (docs/UX-JOURNEYS.md §8.2).
+  if (workingDays !== null && workingDays.length === 0 && nodeEnv === "production") {
+    return null;
+  }
+
   // The shop is closed one day a week, so a barber's hours that day are not
   // real working days. The fact comes from docs/SHOP.md via lib/shop.
   const closedWeekday = weekdayFromName(shop.closedDay);

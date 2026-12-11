@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { HomeContent } from "@/components/home-content";
 import { t } from "@/lib/messages";
-import Home from "./page";
+import Home, { metadata } from "./page";
 
 describe("Home page", () => {
   it("renders exactly one h1 with the hero title", () => {
@@ -48,6 +48,37 @@ describe("Home page", () => {
       "href",
       "tel:+919538329732",
     );
+  });
+
+  it("has its own title and description for search results", () => {
+    expect(metadata.title).toBe(t("home.meta.title"));
+    expect(metadata.description).toBe(t("home.meta.description"));
+  });
+
+  it("publishes HairSalon structured data with the verified shop facts", () => {
+    render(<Home />);
+
+    const script = document.querySelector('script[type="application/ld+json"]');
+
+    expect(script).not.toBeNull();
+
+    const data = JSON.parse(script?.textContent ?? "{}");
+
+    expect(data).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "HairSalon",
+      name: "HoneyGlow",
+      telephone: "+919538329732",
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "CNR School opposite",
+        addressLocality: "Walajapet",
+        addressRegion: "Ranipet",
+      },
+    });
+    expect(data.aggregateRating).toBeUndefined();
+    expect(data.review).toBeUndefined();
+    expect(data.priceRange).toBeUndefined();
   });
 
   it("shows the development placeholders outside production", () => {

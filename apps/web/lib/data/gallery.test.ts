@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  galleryTags,
-  getPublishedGallery,
-  groupGalleryByTag,
-  type GalleryItem,
-} from "./gallery";
+import { galleryTags, getPublishedGallery, groupGalleryByTag, type GalleryItem } from "./gallery";
 
 /** Test-only fixtures; they are never rendered as shop content. */
 const tagged: GalleryItem = {

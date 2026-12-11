@@ -1,23 +1,32 @@
 # Progress
 
-Current phase: Phase 2 - Public website (in progress)
+Current phase: Phase 2 - Public website - COMPLETE, waiting for developer approval
 
-## Phase 1 - COMPLETE (approved by the developer)
+## Phase 1 - COMPLETE (approved)
 
 - T1-T8 done and verified: UX journeys and wireframes, repo scaffold with CI and health endpoint, design tokens and base components, 30-table schema with RLS and the no_double_booking constraint, guarded synthetic seed data, ER diagram, tester verification, reviewer pass with fix rounds.
-- Post-approval: three extra database tests added to supabase/tests/rls_and_constraints.sql - cancelled/expired/completed appointments release their slot, blocked_until enforces the clean-up buffer, loyalty_ledger and audit_log reject update/delete. All PASS.
-- Final checks at approval: pnpm lint, pnpm typecheck, pnpm test (50 tests), pnpm build - all green.
+- Post-approval: three extra database tests (slot release on cancel/expire/complete, buffer via blocked_until, append-only ledger).
 
-## Phase 2 - Public website (in progress)
+## Phase 2 - COMPLETE (awaiting approval)
 
-Plan: T1 layout shell, T2 Home, T3 Services, T4 Barbers, T5 Gallery, T6 Contact and policies, T7 local SEO, T8 tester + reviewer.
 Acceptance: works from 360 px to desktop, Lighthouse targets met, no invented content.
 
-- T1: Public layout shell - done. Header, footer, fixed mobile bottom bar, policy placeholders, 66 tests.
-- T2: Home page - done. DB-fed services and barbers via an anon-key-only server client, hero, gallery/reviews placeholders hidden in production, map/hours/contact, 94 tests and 9 e2e.
-- T3: Services page - done. DB-fed catalogue with category grouping, book links (/book?service=slug), 107 tests and 12 e2e.
-- T4: Barbers page - done. Directory from staff_public with photo placeholders, skills, working days (Tuesday off), holidays and a next-free-slot placeholder; 138 tests and 16 e2e. Follow-up: anon access to staff_services (skills) fixed by a backend migration round.
-- T5: Gallery page - in progress (frontend).
+- T1: Layout shell - header, footer, fixed mobile bottom bar, policy placeholders.
+- T2: Home - DB-fed services and barbers, hero, placeholders hidden in production, map/hours/contact.
+- T3: Services - DB-fed catalogue, category grouping, book links.
+- T4: Barbers - staff_public directory, skills, working days, holidays, next-free-slot placeholder; follow-up migration for public staff_services read.
+- T5: Gallery - consent note, honest empty state, no invented photos.
+- T6: Contact and policy pages - call/WhatsApp/directions, real drafts with owner/legal markers.
+- T7: Local SEO - metadata template, HairSalon JSON-LD (real facts only), sitemap, robots, single-source NAP.
+- T8a: Tester verification - Lighthouse mobile Perf 90-100, A11y 96-100, SEO 100, LCP <= 1.1 s; no overflow at 360/768/1280; no invented content. Fix round: contrast 6.44:1, 44 px touch targets, production policy markers, /barbers CLS.
+- T8b: Reviewer pass - no blockers; should-fix fixes (empty labels hidden in production, shop facts single-sourced, staff_services anon-access tests added).
+- Final lead checks: pnpm lint PASS, pnpm typecheck PASS, pnpm test PASS (217 tests), pnpm build PASS.
+
+Known caveats: one throttled /barbers CLS sample 0.105 (median 0); gallery empty and in the sitemap; policy text needs owner/legal input; who is bookable in the staff directory is undecided.
+
+## Next
+
+- Developer approval of Phase 2, then Phase 3 (booking engine) after `/phase 3`.
 
 ## Notes
 

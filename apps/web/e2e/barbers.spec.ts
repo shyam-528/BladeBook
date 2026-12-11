@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
 
+/** Minimal shape of a PerformanceObserver "layout-shift" entry. */
+type LayoutShiftEntry = PerformanceEntry & { value: number; hadRecentInput: boolean };
+
 test("barbers page loads with a single h1", async ({ page }) => {
   await page.goto("/barbers");
 
@@ -24,6 +27,28 @@ test("barbers page resolves its directory region", async ({ page }) => {
   } else {
     await expect(emptyState).toBeHidden();
   }
+});
+
+test("streams the directory without shifting the layout", async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as unknown as { __cls: number };
+    state.__cls = 0;
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as LayoutShiftEntry[]) {
+        if (!entry.hadRecentInput) {
+          state.__cls += entry.value;
+        }
+      }
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+
+  await page.goto("/barbers");
+  await expect(page.getByText("Loading barbers")).toBeHidden();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  const cls = await page.evaluate(() => (window as unknown as { __cls?: number }).__cls ?? 0);
+
+  expect(cls, "cumulative layout shift on /barbers").toBeLessThan(0.02);
 });
 
 test.describe("at 360 px", () => {

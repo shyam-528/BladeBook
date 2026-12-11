@@ -21,7 +21,10 @@ export function SiteHeader({ nodeEnv }: SiteHeaderProps) {
     <header className="border-b border-border bg-background">
       <div className="mx-auto flex h-14 w-full max-w-content items-center justify-between gap-4 px-gutter sm:px-gutter-md lg:h-18 lg:px-gutter-lg">
         <div className="flex min-w-0 items-center gap-2">
-          <Link href="/" className="font-heading text-h3 text-foreground lg:text-h2">
+          <Link
+            href="/"
+            className="inline-flex min-h-touch items-center font-heading text-h3 text-foreground lg:text-h2"
+          >
             {shop.name}
           </Link>
           <DevPlaceholder label={t("site.header.logoPlaceholder")} nodeEnv={nodeEnv} />
@@ -33,7 +36,7 @@ export function SiteHeader({ nodeEnv }: SiteHeaderProps) {
               <li key={link.href}>
                 <Link
                   href={link.href}
-                  className="rounded-sm text-label text-foreground underline-offset-4 hover:underline"
+                  className="inline-flex min-h-touch min-w-touch items-center rounded-sm text-label text-foreground underline-offset-4 hover:underline"
                 >
                   {t(link.labelKey)}
                 </Link>

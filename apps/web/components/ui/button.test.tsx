@@ -27,6 +27,22 @@ describe("Button", () => {
     );
   });
 
+  it.each(["default", "sm", "lg", "icon"] as const)(
+    "keeps Ink text on Brass for the primary button at size %s",
+    (size) => {
+      render(
+        <Button size={size} aria-label="Primary action">
+          Book
+        </Button>,
+      );
+
+      const className = screen.getByRole("button", { name: "Primary action" }).className;
+
+      expect(className).toContain("bg-primary");
+      expect(className).toContain("text-primary-foreground");
+    },
+  );
+
   it("renders its child as a link when asChild is set", () => {
     render(
       <Button asChild variant="outline">

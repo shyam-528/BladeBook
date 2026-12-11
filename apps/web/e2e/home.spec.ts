@@ -58,6 +58,29 @@ test("home page renders the storefront chrome", async ({ page }) => {
   await expect(page.getByRole("contentinfo")).toBeVisible();
 });
 
+test("home page publishes HairSalon structured data", async ({ page }) => {
+  await page.goto("/");
+
+  const script = page.locator('script[type="application/ld+json"]');
+
+  await expect(script).toHaveCount(1);
+
+  const data = JSON.parse((await script.textContent()) ?? "{}");
+
+  expect(data["@type"]).toBe("HairSalon");
+  expect(data.name).toBe("HoneyGlow");
+  expect(data.telephone).toBe("+919538329732");
+  expect(data.address.addressLocality).toBe("Walajapet");
+  expect(data.openingHoursSpecification).toHaveLength(6);
+
+  // No invented ratings, reviews, price ranges or images.
+  expect(data.aggregateRating).toBeUndefined();
+  expect(data.review).toBeUndefined();
+  expect(data.priceRange).toBeUndefined();
+  expect(data.image).toBeUndefined();
+  expect(data.geo).toBeUndefined();
+});
+
 test.describe("at 360 px", () => {
   test.use({ viewport: { width: 360, height: 800 } });
 

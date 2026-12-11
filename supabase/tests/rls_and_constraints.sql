@@ -757,4 +757,204 @@ begin
 end;
 $$;
 
+-- (m) staff_services public read: mapping key only, public rows only ----------
+-- One visible mapping plus three that must stay hidden, each hidden for exactly
+-- one reason: inactive staff, unpublished service, inactive service.
+insert into public.staff (id, role_id, display_name, is_active)
+values ('b0b0b0b0-b0b0-4b0b-8b0b-b0b0b0b0b0b0',
+        (select id from public.roles where code = 'barber'), 'Hidden Barber', false);
+
+insert into public.services (id, slug, name, price_paise, duration_minutes, is_published, is_active)
+values ('c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0', 'inactive-service', 'Inactive service',
+        15000, 20, true, false);
+
+insert into public.staff_services (staff_id, service_id) values
+  -- visible: active staff x published, active service
+  ('33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'),
+  -- hidden: staff member is inactive
+  ('b0b0b0b0-b0b0-4b0b-8b0b-b0b0b0b0b0b0', '44444444-4444-4444-8444-444444444444'),
+  -- hidden: service is not published
+  ('33333333-3333-4333-8333-333333333333', '45454545-4545-4545-8545-454545454545'),
+  -- hidden: service is not active
+  ('33333333-3333-4333-8333-333333333333', 'c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0');
+
+set local role anon;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n
+  from (select staff_id, service_id from public.staff_services) mappings;
+  if n <> 1 then
+    raise exception 'FAIL: anon saw % staff_services mappings, expected 1', n;
+  end if;
+
+  if not exists (
+    select 1 from public.staff_services
+    where staff_id = '33333333-3333-4333-8333-333333333333'
+      and service_id = '44444444-4444-4444-8444-444444444444'
+  ) then
+    raise exception 'FAIL: anon did not see the public mapping';
+  end if;
+
+  if exists (
+    select 1 from public.staff_services
+    where staff_id = 'b0b0b0b0-b0b0-4b0b-8b0b-b0b0b0b0b0b0'
+  ) then
+    raise exception 'FAIL: anon saw a mapping for an inactive staff member';
+  end if;
+
+  if exists (
+    select 1 from public.staff_services
+    where service_id = '45454545-4545-4545-8545-454545454545'
+  ) then
+    raise exception 'FAIL: anon saw a mapping for an unpublished service';
+  end if;
+
+  if exists (
+    select 1 from public.staff_services
+    where service_id = 'c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0'
+  ) then
+    raise exception 'FAIL: anon saw a mapping for an inactive service';
+  end if;
+
+  raise notice 'PASS: anon sees only active staff x published+active service mappings';
+
+  begin
+    perform created_at from public.staff_services limit 1;
+    raise exception 'FAIL: anon could read staff_services.created_at';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon cannot read staff_services.created_at';
+  end;
+
+  begin
+    insert into public.staff_services (staff_id, service_id)
+    values ('33333333-3333-4333-8333-333333333333', 'c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0');
+    raise exception 'FAIL: anon inserted a staff_services mapping';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon cannot insert staff_services mappings';
+  end;
+
+  begin
+    update public.staff_services set service_id = '44444444-4444-4444-8444-444444444444'
+    where staff_id = '33333333-3333-4333-8333-333333333333';
+    raise exception 'FAIL: anon updated a staff_services mapping';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon cannot update staff_services mappings';
+  end;
+
+  begin
+    delete from public.staff_services
+    where staff_id = '33333333-3333-4333-8333-333333333333';
+    raise exception 'FAIL: anon deleted a staff_services mapping';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon cannot delete staff_services mappings';
+  end;
+end;
+$$;
+
+reset role;
+
+-- A signed-in customer gets the same public rows and columns as anon.
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n
+  from (select staff_id, service_id from public.staff_services) mappings;
+  if n <> 1 then
+    raise exception 'FAIL: customer saw % staff_services mappings, expected 1', n;
+  end if;
+  raise notice 'PASS: customer sees only public staff_services mappings';
+
+  begin
+    perform created_at from public.staff_services limit 1;
+    raise exception 'FAIL: customer could read staff_services.created_at';
+  exception when insufficient_privilege then
+    raise notice 'PASS: customer cannot read staff_services.created_at';
+  end;
+end;
+$$;
+
+reset role;
+
+-- Owner, barber and receptionist keep their staff-facing access.
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n
+  from (select staff_id, service_id from public.staff_services) mappings;
+  if n <> 4 then
+    raise exception 'FAIL: owner saw % staff_services mappings, expected 4', n;
+  end if;
+  raise notice 'PASS: owner still sees all staff_services mappings';
+end;
+$$;
+
+reset role;
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n
+  from (select staff_id, service_id from public.staff_services) mappings;
+  if n <> 3 then
+    raise exception 'FAIL: barber saw % staff_services mappings, expected own 3', n;
+  end if;
+  raise notice 'PASS: barber still sees own staff_services mappings';
+end;
+$$;
+
+reset role;
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"abababab-abab-4bab-8bab-abababababab","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n
+  from (select staff_id, service_id from public.staff_services) mappings;
+  if n <> 4 then
+    raise exception 'FAIL: receptionist saw % staff_services mappings, expected 4', n;
+  end if;
+  raise notice 'PASS: receptionist still sees all staff_services mappings';
+end;
+$$;
+
+reset role;
+
 rollback;

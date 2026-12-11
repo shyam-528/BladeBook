@@ -3,6 +3,8 @@ import { DM_Sans, DM_Serif_Display, Noto_Sans_Tamil } from "next/font/google";
 
 import { SkipLink } from "@/components/skip-link";
 import { t } from "@/lib/messages";
+import { siteUrl, TITLE_TEMPLATE } from "@/lib/seo";
+import { shop } from "@/lib/shop";
 import "./globals.css";
 
 const dmSans = DM_Sans({
@@ -28,8 +30,26 @@ const notoSansTamil = Noto_Sans_Tamil({
 });
 
 export const metadata: Metadata = {
-  title: t("meta.title"),
+  metadataBase: new URL(siteUrl()),
+  applicationName: shop.name,
+  title: {
+    default: t("meta.title"),
+    template: TITLE_TEMPLATE,
+  },
   description: t("meta.description"),
+  openGraph: {
+    type: "website",
+    siteName: shop.name,
+    locale: "en_IN",
+    title: t("meta.title"),
+    description: t("meta.description"),
+    url: "/",
+  },
+  twitter: {
+    card: "summary",
+    title: t("meta.title"),
+    description: t("meta.description"),
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

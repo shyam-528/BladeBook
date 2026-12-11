@@ -21,3 +21,10 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - Future customer-facing RLS: own payments, own walk-in position, waitlist insert, public staff_services and published feedback - Phases 2-4.
 - DPDP deletion: appointments.customer_id is ON DELETE RESTRICT, so "delete my data" needs an anonymise/retention decision - Phase 6/8.
 - consents_state_dates does not require granted_at when granted; minor schema polish.
+
+## Deferred from Phase 2 verification (T8a)
+
+- Public Barbers directory lists every active staff row, including seeded Demo Owner/Demo Receptionist. Deciding who is bookable probably needs an explicit flag on staff (a role filter would hide owner-barbers) - Phase 3, together with "any barber" assignment.
+- Policy drafts contain owner/legal placeholders; production hides the markers and shows "policy being updated", but the real rules (late cancellation, no-show, refund timing, retention, liability) need owner/legal input.
+- Gallery is listed in the sitemap while empty; revisit when gallery content exists.
+- No Open Graph image until real shop photos exist.

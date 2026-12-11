@@ -1,6 +1,6 @@
 # Handoff: continue BladeBook on another machine
 
-Last updated: 2026-12-10. Phase 1 is complete (T1-T8 done, all acceptance checks verified); waiting for developer approval before Phase 2.
+Last updated: 2026-12-11. Phase 1 approved; Phase 2 (public website) complete and awaiting approval. Next: Phase 3 (booking engine).
 
 ## 1. What is already built
 
@@ -14,7 +14,7 @@ Last updated: 2026-12-10. Phase 1 is complete (T1-T8 done, all acceptance checks
 | Database | `supabase/`: 30 tables, RLS on all, `no_double_booking` exclusion constraint, status-flow triggers, settings defaults, SQL verification suite |
 | CI | `.github/workflows/ci.yml`: lint, typecheck, test, build, Playwright, database migration job |
 
-Phase 1 is finished: tester verification passed every acceptance check and the reviewer's should-fix items were fixed. Remaining: developer approval, then Phase 2 (public website).
+Phase 2 is finished: the storefront (home, services, barbers, gallery, contact, policies, SEO) is built and verified (Lighthouse mobile Perf 90-100, A11y 96-100, SEO 100). Remaining: developer approval, then Phase 3 (booking engine).
 
 ## 2. Moving the project to another PC
 
@@ -75,7 +75,7 @@ If Docker is not installed, the app still runs, but the database and its tests d
 
 Start OpenCode in the project folder and paste:
 
-> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md first. Phase 1 is complete and awaiting approval. If I approve it, start Phase 2 (public website) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.
+> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md first. Phase 2 is complete and awaiting approval. If I approve it, start Phase 3 (booking engine) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.
 
 `docs/PROGRESS.md` is the live status file; `docs/PHASES.md` has the phase acceptance checks; `docs/SPEC.md` is the full specification.
 

@@ -41,6 +41,7 @@ export default function ComponentGalleryPage() {
   return (
     <main
       id="main-content"
+      tabIndex={-1}
       className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-8 px-gutter py-12 sm:px-gutter-md sm:py-16"
     >
       <header className="flex flex-col gap-2">
