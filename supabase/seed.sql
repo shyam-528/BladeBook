@@ -41,16 +41,21 @@ begin;
 -- roles (owner, receptionist, barber) are reference data already inserted by
 -- migration 20261209090100_people.sql; the demo staff reference them.
 
-insert into public.staff (id, role_id, display_name, title, mobile, email, sort_order) values
+-- is_bookable: only Demo Barber A takes appointments. The demo owner and
+-- receptionist are active staff but must not appear in the public Barbers
+-- directory (an owner may cut hair, so this is a flag, not a role check).
+insert into public.staff
+  (id, role_id, display_name, title, mobile, email, sort_order, is_bookable)
+values
   ('d0000000-0000-4000-8000-000000000001',
    (select id from public.roles where code = 'owner'),
-   'Demo Owner', 'Owner', '+910000000001', 'demo.owner@example.test', 0),
+   'Demo Owner', 'Owner', '+910000000001', 'demo.owner@example.test', 0, false),
   ('d0000000-0000-4000-8000-000000000002',
    (select id from public.roles where code = 'receptionist'),
-   'Demo Receptionist', 'Receptionist', '+910000000002', 'demo.receptionist@example.test', 1),
+   'Demo Receptionist', 'Receptionist', '+910000000002', 'demo.receptionist@example.test', 1, false),
   ('d0000000-0000-4000-8000-000000000003',
    (select id from public.roles where code = 'barber'),
-   'Demo Barber A', 'Barber', '+910000000003', 'demo.barber.a@example.test', 2);
+   'Demo Barber A', 'Barber', '+910000000003', 'demo.barber.a@example.test', 2, true);
 
 insert into public.customers (id, full_name, mobile, email, notes) values
   ('d0000000-0000-4000-8000-000000000011', 'Test Customer 1', '+910000000011',

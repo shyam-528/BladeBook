@@ -254,12 +254,12 @@ begin
   end;
 
   begin
-    update public.appointments set manage_token = gen_random_uuid()
+    update public.appointments set manage_token_hash = repeat('1', 64)
     where id = '55555555-5555-4555-8555-555555555555';
-    raise exception 'FAIL: customer changed manage_token';
+    raise exception 'FAIL: customer changed manage_token_hash';
   exception when others then
     if sqlerrm like 'customers may only cancel%' then
-      raise notice 'PASS: customer cannot change manage_token';
+      raise notice 'PASS: customer cannot change manage_token_hash';
     else
       raise;
     end if;
@@ -952,6 +952,161 @@ begin
     raise exception 'FAIL: receptionist saw % staff_services mappings, expected 4', n;
   end if;
   raise notice 'PASS: receptionist still sees all staff_services mappings';
+end;
+$$;
+
+reset role;
+
+-- (n) staff_public lists only active, bookable staff --------------------------
+-- Three fixtures: active+bookable must be listed; active but not bookable and
+-- bookable but inactive must both stay hidden from anon.
+insert into public.staff (id, role_id, display_name, is_active, is_bookable)
+values
+  ('b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1',
+   (select id from public.roles where code = 'barber'), 'Bookable Barber', true, true),
+  ('b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2',
+   (select id from public.roles where code = 'owner'), 'Active Non-bookable Owner', true, false),
+  ('b3b3b3b3-b3b3-43b3-83b3-b3b3b3b3b3b3',
+   (select id from public.roles where code = 'barber'), 'Bookable but Inactive Barber', false, true);
+
+do $$
+begin
+  if not exists (
+    select 1 from public.staff
+    where id = 'b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2' and is_active and not is_bookable
+  ) then
+    raise exception 'FAIL: the non-bookable fixture is not active on the base table';
+  end if;
+  raise notice 'PASS: non-bookable staff row is active on the private base table';
+end;
+$$;
+
+set local role anon;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n
+  from public.staff_public
+  where id in (
+    'b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1',
+    'b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2',
+    'b3b3b3b3-b3b3-43b3-83b3-b3b3b3b3b3b3'
+  );
+  if n <> 1 then
+    raise exception 'FAIL: anon saw % of the staff fixtures, expected only the bookable one', n;
+  end if;
+
+  if not exists (
+    select 1 from public.staff_public
+    where id = 'b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1'
+  ) then
+    raise exception 'FAIL: anon did not see the active, bookable barber';
+  end if;
+
+  if exists (
+    select 1 from public.staff_public
+    where id = 'b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2'
+  ) then
+    raise exception 'FAIL: anon saw an active staff member who is not bookable';
+  end if;
+
+  if exists (
+    select 1 from public.staff_public
+    where id = 'b3b3b3b3-b3b3-43b3-83b3-b3b3b3b3b3b3'
+  ) then
+    raise exception 'FAIL: anon saw an inactive staff member who is bookable';
+  end if;
+
+  raise notice 'PASS: staff_public lists only active, bookable staff';
+end;
+$$;
+
+reset role;
+
+-- (o) OTP and rate-limit storage is service-role only -------------------------
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'appointments' and column_name = 'manage_token'
+  ) then
+    raise exception 'FAIL: appointments.manage_token still exists';
+  end if;
+
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'appointments'
+      and column_name = 'manage_token_hash'
+  ) then
+    raise exception 'FAIL: appointments.manage_token_hash is missing';
+  end if;
+
+  raise notice 'PASS: manage tokens are stored in manage_token_hash only';
+end;
+$$;
+
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from public.settings
+  where key in (
+    'otp_ttl_minutes', 'otp_max_attempts', 'otp_rate_limit_per_hour', 'booking_rate_limit_per_hour'
+  );
+  if n <> 4 then
+    raise exception 'FAIL: expected the 4 OTP/rate-limit settings, found %', n;
+  end if;
+  raise notice 'PASS: OTP and rate-limit settings defaults exist';
+end;
+$$;
+
+set local role anon;
+
+do $$
+begin
+  begin
+    perform 1 from public.otp_codes limit 1;
+    raise exception 'FAIL: anon could read otp_codes';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon denied on otp_codes';
+  end;
+
+  begin
+    perform 1 from public.rate_limit_events limit 1;
+    raise exception 'FAIL: anon could read rate_limit_events';
+  exception when insufficient_privilege then
+    raise notice 'PASS: anon denied on rate_limit_events';
+  end;
+end;
+$$;
+
+reset role;
+
+select set_config(
+  'request.jwt.claims',
+  '{"sub":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","role":"authenticated"}',
+  true
+);
+
+set local role authenticated;
+
+do $$
+begin
+  begin
+    perform 1 from public.otp_codes limit 1;
+    raise exception 'FAIL: authenticated could read otp_codes';
+  exception when insufficient_privilege then
+    raise notice 'PASS: authenticated denied on otp_codes';
+  end;
+
+  begin
+    insert into public.rate_limit_events (action, bucket_key) values ('x', 'y');
+    raise exception 'FAIL: authenticated could write rate_limit_events';
+  exception when insufficient_privilege then
+    raise notice 'PASS: authenticated denied on rate_limit_events';
+  end;
 end;
 $$;
 

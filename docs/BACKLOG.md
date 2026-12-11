@@ -24,7 +24,15 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 
 ## Deferred from Phase 2 verification (T8a)
 
-- Public Barbers directory lists every active staff row, including seeded Demo Owner/Demo Receptionist. Deciding who is bookable probably needs an explicit flag on staff (a role filter would hide owner-barbers) - Phase 3, together with "any barber" assignment.
+- ~~Deciding who is bookable in the public staff directory~~ - resolved 2026-12-11 with `staff.is_bookable` (an owner may also cut hair, so a role filter was rejected).
 - Policy drafts contain owner/legal placeholders; production hides the markers and shows "policy being updated", but the real rules (late cancellation, no-show, refund timing, retention, liability) need owner/legal input.
-- Gallery is listed in the sitemap while empty; revisit when gallery content exists.
+- ~~Gallery listed in the sitemap while empty~~ - fixed 2026-12-11: /gallery is excluded until items exist.
 - No Open Graph image until real shop photos exist.
+
+## Deferred from Phase 3 (booking engine)
+
+- Purge old otp_codes and rate_limit_events rows - needs the Phase 5 job runner.
+- incrementOtpAttempts is optimistic: concurrent wrong guesses can undercount by one (bounded by rate limits) - revisit in Phase 5.
+- `server-only` package: the admin client guard is a runtime throw; add the package later for a build-time guarantee.
+- Confirm currently requires `mobile` in the body and defaults the customer name to "Customer"; revisit when the T9 booking UI is built.
+- Rate limiting trusts X-Forwarded-For; the hosting proxy must overwrite it (Phase 8).

@@ -11,7 +11,6 @@ test("sitemap.xml lists the public routes and nothing private", async ({ request
   for (const path of [
     "/services",
     "/barbers",
-    "/gallery",
     "/contact",
     "/book",
     "/policies/privacy",
@@ -22,6 +21,9 @@ test("sitemap.xml lists the public routes and nothing private", async ({ request
     expect(body).toContain(path);
   }
 
+  // The gallery has no published photos in this environment, so it is not
+  // advertised (docs/UX-JOURNEYS.md §3.4).
+  expect(body).not.toContain("/gallery");
   expect(body).not.toContain("/dev");
   expect(body).not.toContain("/api");
 });
