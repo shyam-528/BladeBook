@@ -339,6 +339,38 @@ describe("refunds and provider details", () => {
     expect(second.status === "ok" ? second.data.refund.id : null).toBe(REFUND.id);
   });
 
+  it("adopts a refund already stored under the provider's refund id", async () => {
+    const EXISTING = {
+      id: "d0000000-0000-4000-8000-000000000092",
+      payment_id: ROW.id,
+      provider_refund_id: "rfnd_2",
+      amount_paise: 10000,
+      reason: "provider_webhook",
+      status: "processed",
+      idempotency_key: "provider:rfnd_2",
+      processed_at: "2026-12-15T10:06:00.000Z",
+      created_at: "2026-12-15T10:06:00.000Z",
+      updated_at: "2026-12-15T10:06:00.000Z",
+    };
+    const from = vi.fn()
+      .mockReturnValueOnce(thenableQuery({ data: null, error: { code: "23505" } }))
+      .mockReturnValueOnce(thenableQuery({ data: null, error: null }))
+      .mockReturnValueOnce(thenableQuery({ data: EXISTING, error: null }));
+
+    useClient({ from });
+
+    const result = await insertRefund({
+      paymentId: ROW.id,
+      providerRefundId: "rfnd_2",
+      amountPaise: 10000,
+      status: "processed",
+      idempotencyKey: `refund:${ROW.id}`,
+    });
+
+    expect(result.status === "ok" ? result.data.inserted : null).toBe(false);
+    expect(result.status === "ok" ? result.data.refund.id : null).toBe(EXISTING.id);
+  });
+
   it("updates provider details without touching the status", async () => {
     const query = thenableQuery({ data: null, error: null });
     useClient({ from: vi.fn(() => query) });

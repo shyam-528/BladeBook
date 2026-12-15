@@ -328,10 +328,20 @@ export class FakePaymentProvider implements PaymentProvider {
   }
 
   verifyWebhookSignature(input: WebhookSignatureInput): boolean {
+    // Fail closed like the Razorpay adapter: an empty secret must never make
+    // an HMAC with the empty key count as valid.
+    if (this.webhookSecret.length === 0) {
+      return false;
+    }
+
     return safeEqualHex(hmacSha256Hex(input.rawBody, this.webhookSecret), input.signature);
   }
 
   verifyPaymentLinkCallback(input: PaymentLinkCallbackInput): boolean {
+    if (this.keySecret.length === 0) {
+      return false;
+    }
+
     const payload = [
       input.paymentLinkId,
       input.paymentLinkReferenceId,

@@ -36,3 +36,10 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - `server-only` package: the admin client guard is a runtime throw; add the package later for a build-time guarantee.
 - Confirm currently requires `mobile` in the body and defaults the customer name to "Customer"; revisit when the T9 booking UI is built.
 - Rate limiting trusts X-Forwarded-For; the hosting proxy must overwrite it (Phase 8).
+
+## Deferred from Phase 4 (payments)
+
+- `payment.failed` is terminal in the domain, but Razorpay documents a later `payment.captured` for the same payment; decide whether `failed` should be non-terminal (product decision).
+- Real Razorpay test-mode verification once test keys exist (all current tests use the deterministic fake provider).
+- Partial refund accumulation; currently refunds are full-amount only.
+- Payment status transitions are guarded in the app only, not by a DB trigger.

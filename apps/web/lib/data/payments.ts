@@ -502,6 +502,33 @@ export async function findRefundByIdempotencyKey(
   }
 }
 
+/** The refund row for one provider refund id (`rfnd_...`), or null. */
+export async function findRefundByProviderRefundId(
+  providerRefundId: string,
+): Promise<DataResult<RefundRecord | null>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("refunds")
+      .select(REFUND_COLUMNS)
+      .eq("provider_refund_id", providerRefundId)
+      .maybeSingle();
+
+    if (error) {
+      return FAILED;
+    }
+
+    return ok(data ? mapRefund(data as RefundRow) : null);
+  } catch {
+    return FAILED;
+  }
+}
+
 /** Every refund of one payment, newest first. */
 export async function listRefundsByPayment(
   paymentId: string,
@@ -573,6 +600,16 @@ export async function insertRefund(
 
       if (existing.status === "ok" && existing.data !== null) {
         return ok({ refund: existing.data, inserted: false });
+      }
+
+      // Another writer (the refund webhook) may have stored the same provider
+      // refund under its own key first; adopt that row instead of failing.
+      if (input.providerRefundId !== undefined && input.providerRefundId !== null) {
+        const byProvider = await findRefundByProviderRefundId(input.providerRefundId);
+
+        if (byProvider.status === "ok" && byProvider.data !== null) {
+          return ok({ refund: byProvider.data, inserted: false });
+        }
       }
     }
 

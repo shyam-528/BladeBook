@@ -217,6 +217,36 @@ describe("FakePaymentProvider", () => {
     expect(fake.verifyWebhookSignature({ rawBody, signature })).toBe(false);
   });
 
+  it("fails closed when the webhook or key secret is empty", () => {
+    const noSecrets = new FakePaymentProvider({ webhookSecret: "", keySecret: "" });
+    const rawBody = "{}";
+
+    // Even a signature computed with the empty key is rejected.
+    expect(
+      noSecrets.verifyWebhookSignature({
+        rawBody,
+        signature: signFakeWebhookBody(rawBody, ""),
+      }),
+    ).toBe(false);
+    expect(
+      noSecrets.verifyPaymentLinkCallback({
+        paymentLinkId: "plink_1",
+        paymentLinkReferenceId: "ref_1",
+        paymentLinkStatus: "paid",
+        paymentId: "pay_1",
+        signature: signFakePaymentLinkCallback(
+          {
+            paymentLinkId: "plink_1",
+            paymentLinkReferenceId: "ref_1",
+            paymentLinkStatus: "paid",
+            paymentId: "pay_1",
+          },
+          "",
+        ),
+      }),
+    ).toBe(false);
+  });
+
   it("honours an overridden webhook secret", () => {
     const fake = new FakePaymentProvider({ webhookSecret: "custom-fake-secret" });
     const rawBody = "{}";

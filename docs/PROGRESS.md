@@ -13,7 +13,12 @@ Assumptions: no Razorpay test keys are configured yet, so a deterministic fake p
 
 - T1: Payment domain and provider abstraction - done. Pure amount/transition/refund/receipt rules; PaymentProvider interface; deterministic fake; REST Razorpay adapter with HMAC signature checks (raw body, constant-time); provider selection fails closed in production without keys; 813 tests.
 - T2: Payment flows and payment links - done. payments data layer (single guarded status writer), idempotent initiation with provider links, held-until-paid confirm (deposit via A8 or prepay; default pay-at-shop confirms as before), payment API + read-only callback check, migration `20261215100000_payment_links_policy.sql`; 870 tests.
-- T3: Razorpay webhook - in progress (backend).
+- T3: Razorpay webhook - done. Raw-body signature verification (forged/tampered -> 401, no writes), event de-dup via webhook_events, payment.captured/payment_link.paid settlement with late-payment auto-refund, payment.failed, refund.created/processed/failed, A12/A13 outbox rows (rules seeded disabled), migration `20261215110000_payment_automation_reference.sql`, SQL suite `phase4_t3_webhooks.sql`; 912 tests.
+
+## Paused after T3 (developer request)
+
+Remaining Phase 4 tasks: T4 refunds/receipts, T5 daily reconciliation, T6 tester + reviewer, final checks.
+Open question for the developer: `payment.failed -> payment.captured` for the same payment (documented by Razorpay) is ignored by the domain because `failed` is terminal - should `failed` become non-terminal? Recorded in docs/BACKLOG.md.
 
 ## Previous phases
 

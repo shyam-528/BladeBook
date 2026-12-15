@@ -835,6 +835,22 @@ async function refundPayment(
   }
 
   if (existing.data !== null) {
+    // A previous attempt stored the refund but may have died before the
+    // payment transition. Finish it; the optimistic guard makes it a no-op
+    // when it already happened.
+    if (existing.data.status === "processed") {
+      const transitioned = await transitionPaymentStatus({
+        id: payment.id,
+        to: "refunded",
+        nowIso: now.toISOString(),
+        providerStatus: "refunded",
+      });
+
+      if (transitioned.status === "error") {
+        return refundFailed();
+      }
+    }
+
     return {
       status: "ok",
       data: {
