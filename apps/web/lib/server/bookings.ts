@@ -1,5 +1,5 @@
 import { localDateKey } from "@/lib/domain/assignment";
-import { decideDeposit, NO_DEPOSIT, type DepositDecision } from "@/lib/domain/policies";
+import { countUpcomingBookings } from "@/lib/domain/policies";
 import {
   cancelAppointment,
   confirmAppointment,
@@ -12,21 +12,30 @@ import {
   getBookingSettings,
   insertAuditLog,
   listAppointmentServices,
-  listNoShowStartsAt,
+  listUpcomingAppointments,
   rescheduleAppointment,
   upsertConsent,
   type AppointmentRecord,
   type CustomerDetails,
 } from "@/lib/data/booking";
+import { alternativesForAppointment } from "@/lib/server/appointment-alternatives";
 import {
   alternativesFor,
   buildAvailability,
   type AvailabilityResponse,
 } from "@/lib/server/availability";
 import { loadBookingContext } from "@/lib/server/booking-context";
+import { depositForCustomer } from "@/lib/server/deposit";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { verifyManageToken } from "@/lib/server/manage-token";
 import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
+import {
+  resumePaymentForAppointment,
+  startPaymentForHeldAppointment,
+  type PaymentSummary,
+} from "@/lib/server/payments";
+import { offerFreedSlot } from "@/lib/server/queue";
+import { requireSession } from "@/lib/server/session";
 import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/validation";
 
 /**
@@ -40,10 +49,13 @@ import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/valida
  * win. A retry of an already-confirmed booking returns the same details
  * without checking or consuming a second OTP.
  *
- * Reschedule and cancel are authenticated by the manage token alone (no OTP):
- * the token is compared in constant time against the stored hash. The database
- * exclusion constraint decides reschedule races; the status filter makes a
- * double cancel harmless.
+ * Reschedule and cancel use one set of rules behind two authentications: the
+ * per-booking manage token (public booking link) and the signed-in customer
+ * session (`/api/v1/me/...`). The manage token is compared in constant time
+ * against the stored hash; the session is resolved by `requireSession` and the
+ * appointment must belong to that customer (anything else is the same 404 as an
+ * unknown id). The database exclusion constraint decides reschedule races; the
+ * status filter makes a double cancel harmless.
  */
 
 const MAX_TOKEN_LENGTH = 200;
@@ -88,6 +100,13 @@ export interface BookingDetails {
   depositRequired: boolean;
   /** Deposit amount in paise when required, 0 otherwise. */
   depositPaise: number;
+  /**
+   * Present when a payment is due before the booking is confirmed (A8 deposit
+   * or the prepay policy). The appointment then stays `held` until the
+   * signature-verified webhook confirms the payment; the browser only gets the
+   * provider's hosted link.
+   */
+  payment?: PaymentSummary;
   /** Returned by confirm only; GET is already authenticated by the token. */
   manageToken?: string;
 }
@@ -143,6 +162,28 @@ export async function confirmBooking(
     return holdExpired(appointment, now);
   }
 
+  // A payment was already started for this hold (the first confirm created it).
+  // Return the same payment link without checking or consuming a second OTP:
+  // the OTP was consumed when the payment row was created.
+  const pending = await resumePaymentForAppointment(appointment, now);
+
+  if (pending.status === "error") {
+    return pending;
+  }
+
+  if (pending.data !== null) {
+    const details = await detailsFor(appointment, undefined, now);
+
+    if (details.status === "error") {
+      return details;
+    }
+
+    return {
+      status: "ok",
+      data: { ...details.data, manageToken: request.manageToken, payment: pending.data },
+    };
+  }
+
   const otp = await checkOtpCode(mobile, request.otpCode, now);
 
   if (otp.status === "error") {
@@ -156,6 +197,35 @@ export async function confirmBooking(
   }
 
   const nowIso = now.toISOString();
+
+  // SPEC §6: at most `max_upcoming_bookings_per_mobile` upcoming bookings per
+  // mobile number. The mobile is only known now (the hold started as a guest
+  // row), so this is the first place the limit can be checked. The current
+  // hold is excluded by id.
+  const [upcoming, limitSettings] = await Promise.all([
+    listUpcomingAppointments(customer.data.id, nowIso),
+    getBookingSettings(),
+  ]);
+
+  if (upcoming.status === "error" || limitSettings.status === "error") {
+    return internalError();
+  }
+
+  const limit = limitSettings.data.maxUpcomingBookingsPerMobile;
+  const upcomingCount = countUpcomingBookings(upcoming.data, now, appointment.id);
+
+  if (upcomingCount >= limit) {
+    return {
+      status: "error",
+      error: serviceError(
+        "MAX_UPCOMING_BOOKINGS",
+        `You already have ${limit} upcoming bookings for this mobile number. Manage or cancel one to book again.`,
+        409,
+        { limit, upcoming: upcomingCount },
+      ),
+    };
+  }
+
   const bookingConsent = await upsertConsent({
     customerId: customer.data.id,
     type: "booking_messages",
@@ -180,6 +250,40 @@ export async function confirmBooking(
     if (marketingConsent.status === "error") {
       return internalError();
     }
+  }
+
+  // Pay at shop is the default; a payment is only due for the A8 deposit or
+  // when the owner turned on prepayment. When it is due the appointment stays
+  // HELD (never confirmed here) until the signature-verified webhook confirms
+  // the payment (docs/SPEC.md §2 rule 6). The browser only receives the
+  // provider's hosted link.
+  const started = await startPaymentForHeldAppointment({
+    appointment,
+    customer: customer.data,
+    now,
+  });
+
+  if (started.status === "error") {
+    return started;
+  }
+
+  if (started.data !== null) {
+    // The OTP is consumed once the payment exists: a retry is answered by
+    // resumePaymentForAppointment above, without a second code.
+    await consumeOtpCode(otp.data.otpId, otp.data.maxAttempts, now);
+
+    const latest = await findAppointmentById(appointment.id);
+    const heldRow = latest.status === "ok" && latest.data !== null ? latest.data : appointment;
+    const details = await detailsFor(heldRow, customer.data, now);
+
+    if (details.status === "error") {
+      return details;
+    }
+
+    return {
+      status: "ok",
+      data: { ...details.data, manageToken: request.manageToken, payment: started.data },
+    };
   }
 
   const confirmed = await confirmAppointment(appointment.id, customer.data.id, nowIso);
@@ -257,6 +361,9 @@ export interface RescheduleResponse extends BookingDetails {
   previousStartsAt: string;
 }
 
+/** Who proved they may change this booking; recorded in the audit log. */
+type AppointmentActorRole = "customer_manage_token" | "customer_session";
+
 /**
  * POST /api/v1/bookings/[id]/reschedule, authenticated by the manage token.
  *
@@ -297,8 +404,58 @@ export async function rescheduleBooking(
     return bookingNotFound();
   }
 
-  const appointment = loaded.data;
+  return rescheduleAppointmentRow(loaded.data, startsAtMs, request, "customer_manage_token", now);
+}
 
+/**
+ * POST /api/v1/me/appointments/[id]/reschedule, authenticated by the customer
+ * session. Ownership is checked before any booking rule runs: another
+ * customer's appointment gets the same 404 as an unknown id, so the endpoint
+ * is not an existence oracle.
+ */
+export async function rescheduleMyAppointment(
+  token: string,
+  id: string,
+  request: RescheduleBookingRequest,
+  now: Date = new Date(),
+): Promise<ServiceResult<RescheduleResponse>> {
+  const session = await requireSession(token, now);
+
+  if (session.status === "error") {
+    return session;
+  }
+
+  if (!isUuid(id)) {
+    return validationError("The booking id must be a uuid.");
+  }
+
+  const startsAtMs = parseInstant(request.startsAt);
+
+  if (startsAtMs === null) {
+    return validationError("startsAt must be an ISO instant with an offset.");
+  }
+
+  const loaded = await findAppointmentById(id);
+
+  if (loaded.status === "error") {
+    return internalError();
+  }
+
+  if (loaded.data === null || loaded.data.customerId !== session.data.customer.id) {
+    return bookingNotFound();
+  }
+
+  return rescheduleAppointmentRow(loaded.data, startsAtMs, request, "customer_session", now);
+}
+
+/** The rules shared by both authentications, once ownership is proven. */
+async function rescheduleAppointmentRow(
+  appointment: AppointmentRecord,
+  startsAtMs: number,
+  request: RescheduleBookingRequest,
+  actorRole: AppointmentActorRole,
+  now: Date,
+): Promise<ServiceResult<RescheduleResponse>> {
   if (appointment.status !== "confirmed") {
     return notReschedulable();
   }
@@ -447,7 +604,7 @@ export async function rescheduleBooking(
     action: "booking.reschedule",
     entityTable: "appointments",
     entityId: appointment.id,
-    actorRole: "customer_manage_token",
+    actorRole,
     before: {
       startsAt: appointment.startsAt,
       staffId: appointment.staffId,
@@ -481,6 +638,15 @@ export async function rescheduleBooking(
   if (details.status === "error") {
     return details;
   }
+
+  // The old slot is free now. Offer it to the waitlist (A6); best effort and
+  // never allowed to turn a successful reschedule into an error.
+  await offerFreedSlot({
+    appointmentId: appointment.id,
+    freedStartsAt: appointment.startsAt,
+    freedStaffId: appointment.staffId,
+    now,
+  });
 
   return { status: "ok", data: { ...details.data, previousStartsAt: appointment.startsAt } };
 }
@@ -531,7 +697,50 @@ export async function cancelBooking(
     return bookingNotFound();
   }
 
-  const appointment = loaded.data;
+  return cancelAppointmentRow(loaded.data, request, "customer_manage_token", now);
+}
+
+/**
+ * POST /api/v1/me/appointments/[id]/cancel, authenticated by the customer
+ * session. Ownership is checked before any booking rule runs: another
+ * customer's appointment gets the same 404 as an unknown id.
+ */
+export async function cancelMyAppointment(
+  token: string,
+  id: string,
+  request: CancelBookingRequest = {},
+  now: Date = new Date(),
+): Promise<ServiceResult<CancelBookingResponse>> {
+  const session = await requireSession(token, now);
+
+  if (session.status === "error") {
+    return session;
+  }
+
+  if (!isUuid(id)) {
+    return validationError("The booking id must be a uuid.");
+  }
+
+  const loaded = await findAppointmentById(id);
+
+  if (loaded.status === "error") {
+    return internalError();
+  }
+
+  if (loaded.data === null || loaded.data.customerId !== session.data.customer.id) {
+    return bookingNotFound();
+  }
+
+  return cancelAppointmentRow(loaded.data, request, "customer_session", now);
+}
+
+/** The rules shared by both authentications, once ownership is proven. */
+async function cancelAppointmentRow(
+  appointment: AppointmentRecord,
+  request: CancelBookingRequest,
+  actorRole: AppointmentActorRole,
+  now: Date,
+): Promise<ServiceResult<CancelBookingResponse>> {
   const settings = await getBookingSettings();
 
   if (settings.status === "error") {
@@ -621,9 +830,18 @@ export async function cancelBooking(
     action: "booking.cancel",
     entityTable: "appointments",
     entityId: appointment.id,
-    actorRole: "customer_manage_token",
+    actorRole,
     before: { status: appointment.status, startsAt: appointment.startsAt },
     after: { status: "cancelled", late, reason },
+  });
+
+  // A6: the chair is free; offer it to the first matching waitlist entry. A
+  // failed offer must not undo the cancel.
+  await offerFreedSlot({
+    appointmentId: appointment.id,
+    freedStartsAt: appointment.startsAt,
+    freedStaffId: appointment.staffId,
+    now,
   });
 
   return {
@@ -755,84 +973,6 @@ async function detailsFor(
       depositPaise: deposit.depositPaise,
     },
   };
-}
-
-/**
- * A8: the deposit decision for one customer. A data failure answers "no
- * deposit" - the policy is informational until Phase 4 charges it, and a
- * broken read must not block a booking.
- */
-async function depositForCustomer(customerId: string, now: Date): Promise<DepositDecision> {
-  const settings = await getBookingSettings();
-
-  if (settings.status === "error") {
-    return NO_DEPOSIT;
-  }
-
-  const windowMs = settings.data.depositNoShowWindowDays * DAY_MS;
-  const sinceIso = new Date(now.getTime() - windowMs).toISOString();
-  const noShows = await listNoShowStartsAt(customerId, sinceIso);
-
-  if (noShows.status === "error") {
-    return NO_DEPOSIT;
-  }
-
-  return decideDeposit(
-    noShows.data,
-    {
-      depositAfterNoShows: settings.data.depositAfterNoShows,
-      noShowWindowDays: settings.data.depositNoShowWindowDays,
-      depositPaise: settings.data.depositPaise,
-    },
-    now,
-  );
-}
-
-/** Fresh alternatives for a hold that can no longer be confirmed. */
-async function alternativesForAppointment(
-  appointment: AppointmentRecord,
-  now: Date,
-): Promise<{ startsAt: string; staffId: string }[]> {
-  const services = await listAppointmentServices(appointment.id);
-
-  if (services.status === "error") {
-    return [];
-  }
-
-  const serviceId = services.data[0]?.serviceId;
-
-  if (serviceId === undefined) {
-    return [];
-  }
-
-  const startsAt = new Date(appointment.startsAt);
-  const context = await loadBookingContext(
-    serviceId,
-    new Date(startsAt.getTime() - 2 * DAY_MS),
-    new Date(startsAt.getTime() + 2 * DAY_MS),
-  );
-
-  if (context.status === "error") {
-    return [];
-  }
-
-  const localDate = localDateKey(startsAt, context.data.settings.timeZone);
-
-  if (localDate === null) {
-    return [];
-  }
-
-  const availability = buildAvailability(
-    context.data,
-    { service: serviceId, from: localDate, to: localDate, staffId: appointment.staffId },
-    now,
-  );
-
-  if (availability.status === "error") {
-    return [];
-  }
-
-  return alternativesFor(availability.data, appointment.staffId, startsAt);
 }
 
 async function holdExpired(

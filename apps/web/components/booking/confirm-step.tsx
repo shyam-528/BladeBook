@@ -1,0 +1,417 @@
+"use client";
+
+import { useState, type RefObject } from "react";
+import { ArrowLeft, Check } from "lucide-react";
+
+import { DevCodeBox } from "@/components/dev-code-box";
+import { HoldCountdown } from "@/components/booking/hold-countdown";
+import { StickyBar } from "@/components/booking/sticky-bar";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { CheckboxField } from "@/components/ui/checkbox-field";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import type { BookingDetails } from "@/lib/server/bookings";
+import type { CatalogueService } from "@/lib/server/catalogue";
+import type { HoldResponse } from "@/lib/server/holds";
+import { apiPost, type ApiFailure } from "@/lib/api-client";
+import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
+import { t } from "@/lib/messages";
+import { formatPaise } from "@/lib/money";
+import { useResendCooldown } from "@/lib/use-resend-cooldown";
+
+export interface ConfirmStepProps {
+  hold: HoldResponse;
+  service: CatalogueService;
+  staffName: string | null;
+  timeZone: string;
+  holdExpired: boolean;
+  onHoldExpire: () => void;
+  onBackToTime: () => void;
+  onBack: () => void;
+  onConfirmed: (
+    booking: BookingDetails,
+    consent: { bookingMessages: boolean; marketingMessages: boolean },
+  ) => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+type FormError = { message: string; action?: "manage" | "time" };
+
+interface OtpResponse {
+  sent: true;
+  expiresAt: string;
+  /** Development only; the API never includes it in production. */
+  devCode?: string;
+}
+
+/** Digits only: the +91 prefix is fixed, so only the national number is kept. */
+function digitsOnly(value: string, maxLength: number): string {
+  return value.replace(/\D/g, "").slice(0, maxLength);
+}
+
+function failureToOtpError(failure: ApiFailure): string {
+  switch (failure.code) {
+    case "OTP_INVALID":
+      return t("booking.confirm.errorOtpInvalid");
+    case "OTP_EXPIRED":
+      return t("booking.confirm.errorOtpExpired");
+    case "OTP_ATTEMPTS_EXCEEDED":
+      return t("booking.confirm.errorOtpAttempts");
+    case "RATE_LIMITED":
+      return t("booking.confirm.errorRateLimited");
+    case "VALIDATION_ERROR":
+      return t("booking.confirm.mobileError");
+    default:
+      return t("booking.confirm.errorUnavailable");
+  }
+}
+
+function failureToConfirmError(failure: ApiFailure): FormError {
+  switch (failure.code) {
+    case "OTP_INVALID":
+      return { message: t("booking.confirm.errorOtpInvalid") };
+    case "OTP_EXPIRED":
+      return { message: t("booking.confirm.errorOtpExpired") };
+    case "OTP_ATTEMPTS_EXCEEDED":
+      return { message: t("booking.confirm.errorOtpAttempts") };
+    case "RATE_LIMITED":
+      return { message: t("booking.confirm.errorRateLimited") };
+    case "MAX_UPCOMING_BOOKINGS": {
+      const limit =
+        typeof failure.details === "object" &&
+        failure.details !== null &&
+        typeof (failure.details as Record<string, unknown>).limit === "number"
+          ? ((failure.details as Record<string, unknown>).limit as number)
+          : null;
+
+      return {
+        message:
+          limit === null
+            ? t("booking.confirm.errorMaxUpcomingGeneric")
+            : t("booking.confirm.errorMaxUpcoming", { limit }),
+        action: "manage",
+      };
+    }
+    case "HOLD_EXPIRED":
+      return { message: t("booking.confirm.errorHoldExpired"), action: "time" };
+    case "SLOT_TAKEN":
+      return { message: t("booking.confirm.errorSlotTaken"), action: "time" };
+    case "NETWORK_ERROR":
+      return { message: t("booking.confirm.errorNetwork") };
+    case "BOOKING_UNAVAILABLE":
+      return { message: t("booking.confirm.errorUnavailable") };
+    default:
+      return { message: t("booking.confirm.errorGeneric") };
+  }
+}
+
+/**
+ * Step 3 (docs/UX-JOURNEYS.md §4.3): OTP, summary, the two separate consents
+ * and the pay-at-shop note. The OTP is verified by the confirm request - there
+ * is no separate verify endpoint - so the button stays disabled until a
+ * 6-digit code is entered and the server's answer is final.
+ */
+export function ConfirmStep({
+  hold,
+  service,
+  staffName,
+  timeZone,
+  holdExpired,
+  onHoldExpire,
+  onBackToTime,
+  onBack,
+  onConfirmed,
+  headingRef,
+}: ConfirmStepProps) {
+  const [mobile, setMobile] = useState("");
+  const [mobileError, setMobileError] = useState<string | null>(null);
+  const [fullName, setFullName] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [devCode, setDevCode] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [bookingMessages, setBookingMessages] = useState(false);
+  const [marketingMessages, setMarketingMessages] = useState(false);
+  const [error, setError] = useState<FormError | null>(null);
+  const [resendIn, startCooldown] = useResendCooldown();
+
+  const mobileValid = /^\d{10}$/.test(mobile);
+  const canConfirm = otpSent && otpCode.length === 6 && mobileValid && !confirming && !holdExpired;
+
+  async function sendCode() {
+    if (!mobileValid) {
+      setMobileError(t("booking.confirm.mobileError"));
+      return;
+    }
+
+    setMobileError(null);
+    setError(null);
+    setSending(true);
+    const result = await apiPost<OtpResponse>("/api/v1/otp", { mobile });
+    setSending(false);
+
+    if (result.ok) {
+      setOtpSent(true);
+      setDevCode(result.data.devCode ?? null);
+      setOtpCode("");
+      startCooldown();
+    } else {
+      setError({ message: failureToOtpError(result) });
+    }
+  }
+
+  async function confirmBooking() {
+    setError(null);
+    setConfirming(true);
+
+    const result = await apiPost<BookingDetails>("/api/v1/bookings", {
+      holdId: hold.id,
+      manageToken: hold.manageToken,
+      mobile,
+      otpCode,
+      ...(fullName.trim().length > 0 ? { fullName: fullName.trim() } : {}),
+      consent: { bookingMessages, marketingMessages },
+    });
+
+    setConfirming(false);
+
+    if (result.ok) {
+      onConfirmed(result.data, { bookingMessages, marketingMessages });
+      return;
+    }
+
+    const mapped = failureToConfirmError(result);
+    setError(mapped);
+
+    if (mapped.action === "time") {
+      onHoldExpire();
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <Button variant="ghost" size="sm" className="-ml-4 w-fit" onClick={onBack}>
+          <ArrowLeft aria-hidden="true" />
+          {t("booking.steps.back")}
+        </Button>
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-heading text-h1 text-foreground sm:text-display"
+        >
+          {t("booking.confirm.heading")}
+        </h2>
+      </div>
+
+      {holdExpired ? (
+        <Alert variant="destructive">
+          <AlertTitle>{t("booking.confirm.holdExpiredTitle")}</AlertTitle>
+          <AlertDescription>
+            <p>{t("booking.confirm.holdExpiredDescription")}</p>
+            <Button variant="outline" size="sm" className="mt-2" onClick={onBackToTime}>
+              {t("booking.confirm.backToTime")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <HoldCountdown expiresAt={hold.expiresAt} timeZone={timeZone} onExpire={onHoldExpire} />
+      )}
+
+      {error !== null ? (
+        <Alert variant="destructive">
+          <AlertTitle>{error.message}</AlertTitle>
+          {error.action === "manage" ? (
+            <AlertDescription>
+              <Button asChild variant="outline" size="sm" className="mt-2">
+                <a href="/my-bookings">{t("booking.confirm.manageBookings")}</a>
+              </Button>
+            </AlertDescription>
+          ) : error.action === "time" ? (
+            <AlertDescription>
+              <Button variant="outline" size="sm" className="mt-2" onClick={onBackToTime}>
+                {t("booking.confirm.backToTime")}
+              </Button>
+            </AlertDescription>
+          ) : null}
+        </Alert>
+      ) : null}
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor="booking-mobile" className="text-label font-medium text-foreground">
+          {t("booking.confirm.mobileLabel")}
+        </label>
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className="text-body text-muted-foreground">
+            +91
+          </span>
+          <Input
+            id="booking-mobile"
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel-national"
+            maxLength={10}
+            value={mobile}
+            aria-invalid={mobileError !== null}
+            aria-describedby="booking-mobile-hint booking-mobile-error"
+            placeholder={t("booking.confirm.mobilePlaceholder")}
+            onChange={(event) => {
+              setMobile(digitsOnly(event.target.value, 10));
+              setMobileError(null);
+              setOtpSent(false);
+              setDevCode(null);
+            }}
+          />
+        </div>
+        <p id="booking-mobile-hint" className="text-small text-muted-foreground">
+          {t("booking.confirm.mobileHint")}
+        </p>
+        {mobileError !== null ? (
+          <p id="booking-mobile-error" className="text-small text-destructive">
+            {mobileError}
+          </p>
+        ) : (
+          <p id="booking-mobile-error" hidden />
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={sendCode} disabled={sending || !mobileValid}>
+            {sending ? <Spinner label="" /> : null}
+            {sending ? t("booking.confirm.sendingCode") : t("booking.confirm.sendCode")}
+          </Button>
+          {otpSent ? (
+            <>
+              <span className="flex items-center gap-1 text-small text-muted-foreground">
+                <Check aria-hidden="true" className="size-4 text-foreground" />
+                {t("booking.confirm.otpSent", { mobile: `+91 ${mobile}` })}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={sendCode}
+                disabled={sending || resendIn > 0}
+              >
+                {resendIn > 0
+                  ? t("booking.confirm.resendIn", { seconds: resendIn })
+                  : t("booking.confirm.resend")}
+              </Button>
+            </>
+          ) : null}
+        </div>
+        <DevCodeBox code={devCode} />
+      </div>
+
+      {otpSent ? (
+        <div className="flex flex-col gap-2">
+          <label htmlFor="booking-otp" className="text-label font-medium text-foreground">
+            {t("booking.confirm.otpLabel")}
+          </label>
+          <Input
+            id="booking-otp"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={otpCode}
+            aria-describedby="booking-otp-hint"
+            onChange={(event) => setOtpCode(digitsOnly(event.target.value, 6))}
+            className="max-w-40 text-center tracking-[0.5em]"
+          />
+          <p id="booking-otp-hint" className="text-small text-muted-foreground">
+            {t("booking.confirm.otpHint")}
+          </p>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor="booking-name" className="text-label font-medium text-foreground">
+          {t("booking.confirm.nameLabel")}
+        </label>
+        <Input
+          id="booking-name"
+          type="text"
+          autoComplete="name"
+          maxLength={120}
+          value={fullName}
+          onChange={(event) => setFullName(event.target.value)}
+        />
+      </div>
+
+      <section aria-labelledby="summary-heading" className="flex flex-col gap-2">
+        <h3 id="summary-heading" className="font-heading text-h3 text-foreground">
+          {t("booking.confirm.summaryHeading")}
+        </h3>
+        <dl className="flex flex-col gap-1 rounded-lg border border-border px-4 py-3 text-small">
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{service.name}</dt>
+            <dd className="tabular-nums">{formatPaise(hold.pricePaise)}</dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">
+              {staffName ?? t("booking.confirm.barberFallback")}
+            </dt>
+            <dd>
+              {formatDateInZone(hold.startsAt, timeZone)} ·{" "}
+              {formatTimeInZone(hold.startsAt, timeZone)}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-muted-foreground">{t("booking.time.holdTitle")}</dt>
+            <dd className="tabular-nums">
+              {t("booking.confirm.summaryDuration", { minutes: hold.durationMinutes })}
+            </dd>
+          </div>
+        </dl>
+        <p className="text-caption text-muted-foreground">
+          {t("booking.confirm.summaryPolicy")}{" "}
+          <a href="/policies/cancellation" className="underline underline-offset-4">
+            {t("booking.confirm.policyLink")}
+          </a>
+        </p>
+      </section>
+
+      <fieldset className="flex flex-col gap-1">
+        <legend className="text-label font-medium text-foreground">
+          {t("booking.confirm.messagesHeading")}
+        </legend>
+        <CheckboxField
+          id="consent-booking"
+          label={t("booking.confirm.bookingUpdates")}
+          checked={bookingMessages}
+          onChange={(event) => setBookingMessages(event.target.checked)}
+        />
+        <CheckboxField
+          id="consent-marketing"
+          label={t("booking.confirm.marketing")}
+          checked={marketingMessages}
+          onChange={(event) => setMarketingMessages(event.target.checked)}
+        />
+        <p className="text-caption text-muted-foreground">{t("booking.confirm.consentNote")}</p>
+      </fieldset>
+
+      <section aria-labelledby="payment-heading" className="flex flex-col gap-1">
+        <h3 id="payment-heading" className="text-label font-medium text-foreground">
+          {t("booking.confirm.paymentHeading")}
+        </h3>
+        <p className="text-small text-foreground">{t("booking.confirm.payAtShop")}</p>
+        <p className="text-caption text-muted-foreground">{t("booking.confirm.paymentNote")}</p>
+      </section>
+
+      <StickyBar>
+        {!canConfirm ? (
+          <p className="text-small text-muted-foreground">{t("booking.confirm.confirmHint")}</p>
+        ) : null}
+        <Button
+          className="mt-2 w-full"
+          onClick={confirmBooking}
+          disabled={!canConfirm}
+          aria-busy={confirming}
+        >
+          {confirming ? <Spinner label="" /> : null}
+          {confirming ? t("booking.confirm.confirming") : t("booking.confirm.confirm")}
+        </Button>
+      </StickyBar>
+    </section>
+  );
+}

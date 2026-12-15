@@ -18,6 +18,17 @@ import { serviceError, type ServiceResult } from "@/lib/server/errors";
 
 export const BOOKING_ATTEMPT_ACTION = "booking_attempt";
 export const MANAGE_ATTEMPT_ACTION = "manage_attempt";
+export const QUEUE_ATTEMPT_ACTION = "queue_attempt";
+export const SESSION_ATTEMPT_ACTION = "session_attempt";
+export const ME_REQUEST_ACTION = "me_request";
+
+/**
+ * My bookings pages load a few reads per visit, so the customer bucket is much
+ * wider than the OTP-driven ones. It still stops a scripted token or endpoint
+ * brute force. Not configurable: there is deliberately no new setting (and no
+ * migration) for T6.
+ */
+export const ME_REQUESTS_PER_HOUR = 120;
 
 const HOUR_MS = 3_600_000;
 
@@ -66,6 +77,50 @@ export async function checkManageAttemptLimit(
   );
 }
 
+/** Queue and waitlist joins: their own bucket, sized like booking attempts. */
+export async function checkQueueAttemptLimit(
+  ip: string | null,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  return checkHourlyAttemptLimit(
+    QUEUE_ATTEMPT_ACTION,
+    ip,
+    "Too many queue attempts. Please try again later.",
+    now,
+  );
+}
+
+/**
+ * My bookings sign-in (POST /api/v1/me/session). Sized like the booking
+ * bucket: a wrong or expired code is an authentication failure, so it gets a
+ * security-sized budget rather than the wide read budget.
+ */
+export async function checkSessionAttemptLimit(
+  ip: string | null,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  return checkHourlyAttemptLimit(
+    SESSION_ATTEMPT_ACTION,
+    ip,
+    "Too many sign-in attempts. Please try again later.",
+    now,
+  );
+}
+
+/** Every /api/v1/me read and preference write, per IP. */
+export async function checkMeRequestLimit(
+  ip: string | null,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  return checkHourlyAttemptLimit(
+    ME_REQUEST_ACTION,
+    ip,
+    "Too many requests. Please try again later.",
+    now,
+    ME_REQUESTS_PER_HOUR,
+  );
+}
+
 /**
  * Refuses the attempt when the IP already used its hourly budget for the
  * action. Without a usable IP (plain local development) nothing is limited;
@@ -76,6 +131,7 @@ async function checkHourlyAttemptLimit(
   ip: string | null,
   message: string,
   now: Date,
+  limit?: number,
 ): Promise<ServiceResult<true>> {
   if (ip === null) {
     return { status: "ok", data: true };
@@ -94,7 +150,7 @@ async function checkHourlyAttemptLimit(
     return unavailable();
   }
 
-  if (recent.data >= settings.data.bookingRateLimitPerHour) {
+  if (recent.data >= (limit ?? settings.data.bookingRateLimitPerHour)) {
     return {
       status: "error",
       error: serviceError("RATE_LIMITED", message, 429),

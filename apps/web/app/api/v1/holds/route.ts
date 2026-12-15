@@ -1,7 +1,7 @@
 import { createHold } from "@/lib/server/holds";
 import { jsonError, jsonOk } from "@/lib/server/http";
 import { checkBookingAttemptLimit, clientIp } from "@/lib/server/rate-limit";
-import { parseCreateHoldBody } from "@/lib/server/validation";
+import { createHoldSchema, zodFieldErrors } from "@/lib/server/schemas";
 
 /**
  * POST /api/v1/holds
@@ -22,19 +22,33 @@ export async function POST(request: Request) {
     return jsonError(400, "VALIDATION_ERROR", "Request body must be valid JSON.");
   }
 
-  const parsed = parseCreateHoldBody(body);
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return jsonError(400, "VALIDATION_ERROR", "Request body must be a JSON object.");
+  }
 
-  if (!parsed.ok) {
-    return jsonError(400, "VALIDATION_ERROR", parsed.message, parsed.fields);
+  const parsed = createHoldSchema.safeParse(body);
+
+  if (!parsed.success) {
+    return jsonError(
+      400,
+      "VALIDATION_ERROR",
+      "Check the hold request body.",
+      zodFieldErrors(parsed.error),
+    );
   }
 
   const limit = await checkBookingAttemptLimit(clientIp(request));
 
   if (limit.status === "error") {
-    return jsonError(limit.error.status, limit.error.code, limit.error.message, limit.error.details);
+    return jsonError(
+      limit.error.status,
+      limit.error.code,
+      limit.error.message,
+      limit.error.details,
+    );
   }
 
-  const result = await createHold(parsed.value);
+  const result = await createHold(parsed.data);
 
   if (result.status === "error") {
     return jsonError(

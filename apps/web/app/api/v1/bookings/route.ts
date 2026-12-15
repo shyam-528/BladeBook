@@ -34,7 +34,12 @@ export async function POST(request: Request) {
   const limit = await checkBookingAttemptLimit(clientIp(request));
 
   if (limit.status === "error") {
-    return jsonError(limit.error.status, limit.error.code, limit.error.message, limit.error.details);
+    return jsonError(
+      limit.error.status,
+      limit.error.code,
+      limit.error.message,
+      limit.error.details,
+    );
   }
 
   const result = await confirmBooking(parsed.data);

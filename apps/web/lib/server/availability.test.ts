@@ -37,6 +37,9 @@ const SETTINGS = {
   depositPaise: 10000,
   depositAfterNoShows: 2,
   depositNoShowWindowDays: 90,
+  waitlistClaimMinutes: 15,
+  maxUpcomingBookingsPerMobile: 2,
+  prepayRequired: false,
 };
 
 const BARBER_A = { id: "d0000000-0000-4000-8000-000000000003", displayName: "Barber A" };

@@ -1062,6 +1062,26 @@ begin
 end;
 $$;
 
+-- (p) Phase 4 T2: payment link columns and the prepay policy default --------
+do $$
+declare
+  n integer;
+begin
+  select count(*) into n from information_schema.columns
+  where table_schema = 'public' and table_name = 'payments'
+    and column_name in ('provider_link_id', 'provider_link_url', 'provider_status');
+  if n <> 3 then
+    raise exception 'FAIL: expected the 3 payment link columns, found %', n;
+  end if;
+
+  if (select value from public.settings where key = 'prepay_required') is distinct from 'false'::jsonb then
+    raise exception 'FAIL: prepay_required default is missing or not false';
+  end if;
+
+  raise notice 'PASS: payment link columns and the prepay policy default exist';
+end;
+$$;
+
 set local role anon;
 
 do $$

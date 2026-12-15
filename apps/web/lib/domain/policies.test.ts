@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { decideDeposit, NO_DEPOSIT, type DepositPolicySettings } from "./policies";
+import {
+  countUpcomingBookings,
+  decideDeposit,
+  NO_DEPOSIT,
+  type DepositPolicySettings,
+  type UpcomingAppointment,
+} from "./policies";
 
 const NOW = new Date("2026-12-14T00:00:00.000Z");
 const DAY_MS = 86_400_000;
@@ -123,5 +129,79 @@ describe("decideDeposit", () => {
 
   it("answers no deposit for an invalid now", () => {
     expect(decideDeposit([daysAgo(1)], SETTINGS, new Date(NaN))).toEqual(NO_DEPOSIT);
+  });
+});
+
+describe("countUpcomingBookings", () => {
+  function upcoming(overrides: Partial<UpcomingAppointment> = {}): UpcomingAppointment {
+    return {
+      id: "appointment-1",
+      status: "confirmed",
+      startsAt: new Date(NOW.getTime() + DAY_MS).toISOString(),
+      holdExpiresAt: null,
+      ...overrides,
+    };
+  }
+
+  it("counts nothing for an empty list", () => {
+    expect(countUpcomingBookings([], NOW)).toBe(0);
+  });
+
+  it("counts confirmed, checked-in and in-service appointments", () => {
+    expect(
+      countUpcomingBookings(
+        [
+          upcoming(),
+          upcoming({ id: "2", status: "checked_in" }),
+          upcoming({ id: "3", status: "in_service" }),
+        ],
+        NOW,
+      ),
+    ).toBe(3);
+  });
+
+  it("counts a live hold but not an expired one", () => {
+    const live = upcoming({
+      id: "live",
+      status: "held",
+      holdExpiresAt: new Date(NOW.getTime() + 60_000).toISOString(),
+    });
+    const expired = upcoming({
+      id: "expired",
+      status: "held",
+      holdExpiresAt: new Date(NOW.getTime() - 1).toISOString(),
+    });
+    const noExpiry = upcoming({ id: "no-expiry", status: "held", holdExpiresAt: null });
+
+    expect(countUpcomingBookings([live, expired, noExpiry], NOW)).toBe(2);
+  });
+
+  it("does not count appointments that already started", () => {
+    const past = upcoming({ startsAt: new Date(NOW.getTime() - 1).toISOString() });
+    const onEdge = upcoming({ id: "edge", startsAt: NOW.toISOString() });
+
+    expect(countUpcomingBookings([past, onEdge], NOW)).toBe(1);
+  });
+
+  it("does not count cancelled, completed or no-show appointments", () => {
+    const rows = [
+      upcoming({ id: "cancelled", status: "cancelled" }),
+      upcoming({ id: "completed", status: "completed" }),
+      upcoming({ id: "no-show", status: "no_show" }),
+      upcoming({ id: "expired", status: "expired" }),
+    ];
+
+    expect(countUpcomingBookings(rows, NOW)).toBe(0);
+  });
+
+  it("excludes the appointment being confirmed", () => {
+    const rows = [upcoming({ id: "current" }), upcoming({ id: "other" })];
+
+    expect(countUpcomingBookings(rows, NOW, "current")).toBe(1);
+  });
+
+  it("ignores malformed rows and an invalid now", () => {
+    expect(countUpcomingBookings([upcoming({ startsAt: "not-a-date" })], NOW)).toBe(0);
+    expect(countUpcomingBookings([upcoming()], new Date(NaN))).toBe(0);
   });
 });

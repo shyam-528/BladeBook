@@ -1,13 +1,13 @@
 # Handoff: continue BladeBook on another machine
 
-Last updated: 2026-12-11. Phase 3 (booking engine) is in progress; T1-T4 are done.
+Last updated: 2026-12-15. Phase 3 (booking engine) is COMPLETE and awaiting developer approval. Next: Phase 4 (payments).
 
 ## 1. Current phase and task
 
 - **Phase:** 3 - Booking engine (approved).
-- **Done:** T1 slot engine, T2 availability/holds/any-barber, T3 OTP/confirm/status flow, T4 reschedule/cancel/A5/A8.
-- **In progress:** none (T5 not started, per the developer).
-- **Next:** T5 waitlist + walk-in queue, T6 API routes, T7 concurrency/edge-case tests, T8 review, T9 customer booking UI.
+- **Done:** all Phase 3 tasks - T1 slot engine, T2 availability/holds/any-barber, T3 OTP/confirm/status flow, T4 reschedule/cancel/A5/A8, T5 waitlist/walk-in queue, T6 catalogue + customer session APIs, T7 concurrency and edge-case verification (50-request test 12/12 clean), T8 review (no blockers, should-fix items fixed), T9a session reschedule/cancel, T9b customer booking UI (Book, My bookings, Queue, queue display).
+- **In progress:** none.
+- **Next:** developer approval, then Phase 4 (payments).
 
 ## 2. Half-finished work
 
@@ -44,9 +44,9 @@ pnpm test:e2e
 - `pnpm db:seed` loads synthetic demo data (blocked in production).
 - `pnpm db:reset` requires Docker Desktop.
 - `.env.local` is not committed: copy `.env.example` and fill local Supabase values from `pnpm exec supabase status`.
-- **Test status:** last full lead run 217 passing (end of Phase 2); subagent runs after that reported 425 passing at the end of T4 (not re-run by the lead). Re-run the commands above. E2E last passed with 37 tests at Phase 2 close.
+- **Test status:** final lead run at the end of Phase 3: lint, typecheck, 738 unit tests and build all pass. E2E: 45 passed, 2 conditional skips.
 - **Important:** the uncommitted Phase 3 work will not be in a fresh clone until you commit and push (agents never push):
-  `git add -A; git commit -m "Phase 3: booking engine (T1-T4)"; git push`
+  `git add -A; git commit -m "Phase 3: booking engine"; git push`
 
 ## 5. Open questions waiting on the developer/owner
 
@@ -60,4 +60,4 @@ pnpm test:e2e
 
 ## 6. First prompt for a new session
 
-> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md. Continue Phase 3 with T5 (waitlist + walk-in queue), then T6 API routes, T7 concurrency and edge-case tests, T8 review, T9 customer booking UI. Keep one writing subagent at a time and stop for approval at the end of the phase.
+> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md. Phase 3 is complete and awaiting approval. If I approve it, start Phase 4 (payments) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.

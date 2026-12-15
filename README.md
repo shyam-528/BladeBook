@@ -79,8 +79,8 @@ Local endpoints after `pnpm db:start`: API <http://127.0.0.1:54321>, database
 `127.0.0.1:54322` (user `postgres`, password `postgres`), Studio
 <http://127.0.0.1:54323>.
 
-Migrations live in `supabase/migrations/` and are applied in filename order.
-`supabase/config.toml` holds the local project configuration.
+Migrations live in `supabase/migrations/` (18 so far) and are applied in
+filename order. `supabase/config.toml` holds the local project configuration.
 
 ### Demo seed data
 
@@ -123,14 +123,52 @@ Get-Content -Raw supabase/tests/rls_and_constraints.sql |
   docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
 Get-Content -Raw supabase/tests/phase1_acceptance_verify.sql |
   docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
+Get-Content -Raw supabase/tests/phase3_t4_invariants.sql |
+  docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
+Get-Content -Raw supabase/tests/phase3_t5_queue.sql |
+  docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1
 ```
 
-Both suites run in one transaction and roll back. `rls_and_constraints.sql`
-checks the schema guarantees and role separation; `phase1_acceptance_verify.sql`
-is an independent Phase 1 verification. CI runs both after `supabase db reset`.
+All four suites run in one transaction and roll back.
+`rls_and_constraints.sql` checks the schema guarantees and role separation;
+`phase1_acceptance_verify.sql` is an independent Phase 1 verification;
+`phase3_t4_invariants.sql` covers hold expiry, reschedule, cancel and the
+no-show policy; `phase3_t5_queue.sql` covers queue idempotency, waitlist claims
+and duplicate waitlist joins. CI runs all four after `supabase db reset`.
 
 PowerShell may display psql `NOTICE` lines as `NativeCommandError`; each test
 prints `PASS` for every check and ends with `ROLLBACK`.
+
+### Phase 3 acceptance script
+
+`tests/phase3-acceptance/run.mjs` repeats the Phase 3 acceptance checks against
+the real local stack, with no mocks: 50 simultaneous holds for one slot must
+produce exactly one booking, the edge cases (lunch break, weekly off, holiday,
+buffer, closing time) and the OTP dev/prod rule. It needs the Supabase stack and
+a production build of the app:
+
+```powershell
+pnpm db:start
+pnpm db:reset
+pnpm db:seed
+pnpm build
+
+# API URL and keys from: pnpm exec supabase status -o env
+$env:NEXT_PUBLIC_SUPABASE_URL = "http://127.0.0.1:54321"
+$env:NEXT_PUBLIC_SUPABASE_ANON_KEY = "<local anon key>"
+$env:SUPABASE_SERVICE_ROLE_KEY = "<local service_role key>"
+
+$env:PORT = "3100"
+pnpm start *> prod-server.log
+
+$env:BASE_URL = "http://localhost:3100"
+$env:SERVER_LOG = "prod-server.log"   # optional; enables the OTP log checks
+node tests/phase3-acceptance/run.mjs   # or: --concurrency, --edges, --otp-prod
+```
+
+`--otp-dev` runs the development OTP check instead and needs a dev server
+(`pnpm dev`, `NODE_ENV=development`) on another port. The script cleans up its
+own holds, holiday row and rate-limit rows.
 
 ## Environment variables
 
@@ -149,13 +187,22 @@ WHATSAPP_PHONE_NUMBER_ID
 WHATSAPP_APP_SECRET
 RESEND_API_KEY
 JOB_RUNNER_SECRET
+SESSION_SECRET
 PLAYWRIGHT_BASE_URL
 SEED_DATABASE_URL
 ```
 
-Only `PLAYWRIGHT_BASE_URL` (optional) is used so far; the rest are reserved for
-the integrations added in later phases. Development uses test payment keys and a
-fake notifier. Never commit real secrets.
+Only `PLAYWRIGHT_BASE_URL` (optional), the three Supabase keys and
+`SESSION_SECRET` are used so far; the payment, messaging and job-runner values
+are reserved for the integrations added in later phases. Development uses test
+payment keys and a fake notifier. Never commit real secrets.
+
+`SESSION_SECRET` is used now: it signs the short-lived bearer token returned by
+`POST /api/v1/me/session` and checked by `/api/v1/me/*` (My bookings). Use a
+random value of at least 32 characters, keep it server-side only, and do not
+reuse it for the job runner, Razorpay or WhatsApp. When it is missing or too
+short, sign-in answers `503 SESSION_UNAVAILABLE` instead of weakening the
+signature.
 
 ## Fresh clone workflow
 

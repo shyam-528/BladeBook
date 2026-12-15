@@ -169,7 +169,7 @@ erDiagram
         integer duration_minutes
         integer price_paise
         timestamptz hold_expires_at
-        uuid manage_token UK
+        text manage_token_hash UK
         text notes
         text cancel_reason
         timestamptz checked_in_at

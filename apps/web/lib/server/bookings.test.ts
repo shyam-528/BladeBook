@@ -3,9 +3,11 @@ import { hashManageToken } from "./manage-token";
 import type { ServiceResult } from "./errors";
 import {
   cancelBooking,
+  cancelMyAppointment,
   confirmBooking,
   getBooking,
   rescheduleBooking,
+  rescheduleMyAppointment,
   type ConfirmBookingRequest,
 } from "./bookings";
 
@@ -21,16 +23,57 @@ const data = vi.hoisted(() => ({
   expireHoldRow: vi.fn(),
   getBookingSettings: vi.fn(),
   listNoShowStartsAt: vi.fn(),
+  listUpcomingAppointments: vi.fn(),
   rescheduleAppointment: vi.fn(),
   cancelAppointment: vi.fn(),
   insertAuditLog: vi.fn(),
+  insertHold: vi.fn(),
+  insertAppointmentService: vi.fn(),
+  deleteAppointment: vi.fn(),
+  expireStaleHolds: vi.fn(),
 }));
 
 vi.mock("@/lib/data/booking", () => data);
 
+const queueData = vi.hoisted(() => ({
+  listActiveQueueEntries: vi.fn(),
+  findQueueEntry: vi.fn(),
+  findActiveQueueEntryByMobile: vi.fn(),
+  insertQueueEntry: vi.fn(),
+  insertWaitlistEntry: vi.fn(),
+  findWaitlistEntry: vi.fn(),
+  listWaitlistCandidates: vi.fn(),
+  markWaitlistOffered: vi.fn(),
+  claimWaitlistOffer: vi.fn(),
+  closeWaitlistOffer: vi.fn(),
+  expireStaleWaitlistOffers: vi.fn(),
+  findActiveWaitlistEntry: vi.fn(),
+}));
+
+vi.mock("@/lib/data/queue", () => queueData);
+
 const otp = vi.hoisted(() => ({ checkOtpCode: vi.fn(), consumeOtpCode: vi.fn() }));
 
 vi.mock("@/lib/server/otp", () => otp);
+
+const session = vi.hoisted(() => ({ requireSession: vi.fn() }));
+
+vi.mock("@/lib/server/session", () => session);
+
+const deposit = vi.hoisted(() => ({ depositForCustomer: vi.fn() }));
+
+vi.mock("@/lib/server/deposit", () => deposit);
+
+const alternatives = vi.hoisted(() => ({ alternativesForAppointment: vi.fn() }));
+
+vi.mock("@/lib/server/appointment-alternatives", () => alternatives);
+
+const payments = vi.hoisted(() => ({
+  startPaymentForHeldAppointment: vi.fn(),
+  resumePaymentForAppointment: vi.fn(),
+}));
+
+vi.mock("@/lib/server/payments", () => payments);
 
 const context = vi.hoisted(() => ({ loadBookingContext: vi.fn() }));
 
@@ -50,6 +93,7 @@ const CUSTOMER_ID = "d0000000-0000-4000-8000-000000000011";
 const GUEST_ID = "d0000000-0000-4000-8000-000000000099";
 const BARBER_ID = "d0000000-0000-4000-8000-000000000003";
 const SERVICE_ID = "d0000000-0000-4000-8000-000000000021";
+const PAYMENT_ID = "d0000000-0000-4000-8000-000000000081";
 const ALTERNATIVE = { startsAt: "2026-12-14T05:00:00.000Z", staffId: BARBER_ID };
 
 /** A slot 35 minutes after NOW: inside working hours and the free window. */
@@ -66,6 +110,9 @@ const FULL_SETTINGS = {
   depositPaise: 10000,
   depositAfterNoShows: 2,
   depositNoShowWindowDays: 90,
+  waitlistClaimMinutes: 15,
+  maxUpcomingBookingsPerMobile: 2,
+  prepayRequired: false,
 };
 
 const VALID: ConfirmBookingRequest = {
@@ -128,15 +175,35 @@ beforeEach(() => {
   data.expireHoldRow.mockResolvedValue({ status: "ok", data: true });
   data.getBookingSettings.mockResolvedValue({ status: "ok", data: FULL_SETTINGS });
   data.listNoShowStartsAt.mockResolvedValue({ status: "ok", data: [] });
+  data.listUpcomingAppointments.mockResolvedValue({ status: "ok", data: [] });
   data.rescheduleAppointment.mockResolvedValue({ status: "ok", data: "ok" });
   data.cancelAppointment.mockResolvedValue({ status: "ok", data: true });
   data.insertAuditLog.mockResolvedValue({ status: "ok", data: true });
+  data.expireStaleHolds.mockResolvedValue({ status: "ok", data: 0 });
+  queueData.expireStaleWaitlistOffers.mockResolvedValue({ status: "ok", data: 0 });
+  queueData.listWaitlistCandidates.mockResolvedValue({ status: "ok", data: [] });
+  queueData.markWaitlistOffered.mockResolvedValue({ status: "ok", data: true });
   otp.checkOtpCode.mockResolvedValue({ status: "ok", data: { otpId: "otp-1", maxAttempts: 5 } });
   otp.consumeOtpCode.mockResolvedValue(true);
+  session.requireSession.mockResolvedValue({
+    status: "ok",
+    data: {
+      customer: { id: CUSTOMER_ID, fullName: "Test Customer", mobile: "+919876543210" },
+      token: { sub: CUSTOMER_ID },
+    },
+  });
   context.loadBookingContext.mockResolvedValue({
     status: "ok",
     data: { settings: FULL_SETTINGS },
   });
+  deposit.depositForCustomer.mockResolvedValue({
+    depositRequired: false,
+    depositPaise: 0,
+    noShowsInWindow: 0,
+  });
+  alternatives.alternativesForAppointment.mockResolvedValue([ALTERNATIVE]);
+  payments.resumePaymentForAppointment.mockResolvedValue({ status: "ok", data: null });
+  payments.startPaymentForHeldAppointment.mockResolvedValue({ status: "ok", data: null });
   availability.buildAvailability.mockReturnValue({
     status: "ok",
     data: {
@@ -288,20 +355,178 @@ describe("confirmBooking", () => {
     });
   });
 
+  function upcomingRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "upcoming-1",
+      status: "confirmed",
+      startsAt: "2026-12-15T05:00:00.000Z",
+      holdExpiresAt: null,
+      ...overrides,
+    };
+  }
+
+  it("refuses a booking past the per-mobile upcoming limit with 409", async () => {
+    data.listUpcomingAppointments.mockResolvedValue({
+      status: "ok",
+      data: [upcomingRow(), upcomingRow({ id: "upcoming-2" })],
+    });
+
+    const result = await confirmBooking(VALID, NOW);
+
+    expect(result.status).toBe("error");
+
+    if (result.status === "error") {
+      expect(result.error.code).toBe("MAX_UPCOMING_BOOKINGS");
+      expect(result.error.status).toBe(409);
+      expect(result.error.details).toEqual({ limit: 2, upcoming: 2 });
+    }
+
+    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
+  });
+
+  it("allows the booking that exactly reaches the limit", async () => {
+    data.listUpcomingAppointments.mockResolvedValue({
+      status: "ok",
+      data: [upcomingRow()],
+    });
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: appointment() })
+      .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
+
+    const booking = ok(await confirmBooking(VALID, NOW));
+
+    expect(booking.status).toBe("confirmed");
+    expect(data.confirmAppointment).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not count an expired hold or a started appointment against the limit", async () => {
+    data.listUpcomingAppointments.mockResolvedValue({
+      status: "ok",
+      data: [
+        upcomingRow(),
+        upcomingRow({
+          id: "expired-hold",
+          status: "held",
+          holdExpiresAt: "2026-12-13T23:00:00.000Z",
+        }),
+        upcomingRow({ id: "started", startsAt: "2026-12-13T23:00:00.000Z" }),
+      ],
+    });
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: appointment() })
+      .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
+
+    const booking = ok(await confirmBooking(VALID, NOW));
+
+    expect(booking.status).toBe("confirmed");
+  });
+
+  it("looks the limit up for the verified mobile customer", async () => {
+    await confirmBooking(VALID, NOW);
+
+    expect(data.listUpcomingAppointments).toHaveBeenCalledWith(CUSTOMER_ID, NOW.toISOString());
+    expect(data.confirmAppointment).toHaveBeenCalledWith(HOLD_ID, CUSTOMER_ID, NOW.toISOString());
+  });
+
+  it("does not count the hold being confirmed against the limit", async () => {
+    // Two rows for a limit of two: if the current hold counted, this would be
+    // refused; excluding it leaves one upcoming booking.
+    data.listUpcomingAppointments.mockResolvedValue({
+      status: "ok",
+      data: [upcomingRow({ id: HOLD_ID }), upcomingRow()],
+    });
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: appointment() })
+      .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
+
+    const booking = ok(await confirmBooking(VALID, NOW));
+
+    expect(booking.status).toBe("confirmed");
+  });
+
   it("includes the A8 deposit decision in the confirmed details", async () => {
     data.findAppointmentById.mockResolvedValue({
       status: "ok",
       data: appointment({ status: "confirmed" }),
     });
-    data.listNoShowStartsAt.mockResolvedValue({
-      status: "ok",
-      data: ["2026-11-01T05:00:00.000Z", "2026-12-01T05:00:00.000Z"],
+    deposit.depositForCustomer.mockResolvedValue({
+      depositRequired: true,
+      depositPaise: 10000,
+      noShowsInWindow: 2,
     });
 
     const booking = ok(await confirmBooking(VALID, NOW));
 
     expect(booking.depositRequired).toBe(true);
     expect(booking.depositPaise).toBe(10000);
+  });
+
+  const PAYMENT = {
+    paymentId: PAYMENT_ID,
+    appointmentId: HOLD_ID,
+    status: "created" as const,
+    amountPaise: 10000,
+    purpose: "deposit" as const,
+    providerLinkUrl: "https://fake-payments.invalid/pay/fake_plink_1",
+    providerOrderId: null,
+    expiresAt: "2026-12-14T00:05:00.000Z",
+  };
+
+  it("stays held and returns the payment link when a payment is due", async () => {
+    payments.startPaymentForHeldAppointment.mockResolvedValue({ status: "ok", data: PAYMENT });
+
+    const booking = ok(await confirmBooking(VALID, NOW));
+
+    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(otp.consumeOtpCode).toHaveBeenCalledWith("otp-1", 5, NOW);
+    expect(booking.status).toBe("held");
+    expect(booking.payment).toEqual(PAYMENT);
+    expect(payments.startPaymentForHeldAppointment).toHaveBeenCalledWith({
+      appointment: expect.objectContaining({ id: HOLD_ID }),
+      customer: expect.objectContaining({ id: CUSTOMER_ID }),
+      now: NOW,
+    });
+  });
+
+  it("confirms immediately when no payment is due (pay at shop)", async () => {
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: appointment() })
+      .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
+
+    const booking = ok(await confirmBooking(VALID, NOW));
+
+    expect(data.confirmAppointment).toHaveBeenCalledTimes(1);
+    expect(booking.status).toBe("confirmed");
+    expect(booking.payment).toBeUndefined();
+  });
+
+  it("returns the pending payment on retry without checking a second OTP", async () => {
+    payments.resumePaymentForAppointment.mockResolvedValue({ status: "ok", data: PAYMENT });
+
+    const booking = ok(await confirmBooking(VALID, NOW));
+
+    expect(otp.checkOtpCode).not.toHaveBeenCalled();
+    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(booking.status).toBe("held");
+    expect(booking.payment).toEqual(PAYMENT);
+  });
+
+  it("propagates a payment failure and leaves the OTP usable", async () => {
+    payments.startPaymentForHeldAppointment.mockResolvedValue({
+      status: "error",
+      error: {
+        code: "PAYMENT_UNAVAILABLE",
+        message: "Payment is temporarily unavailable.",
+        status: 503,
+      },
+    });
+
+    const result = await confirmBooking(VALID, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("PAYMENT_UNAVAILABLE");
+    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
   });
 });
 
@@ -333,19 +558,17 @@ describe("getBooking", () => {
       status: "ok",
       data: appointment({ customerId: CUSTOMER_ID }),
     });
-    data.listNoShowStartsAt.mockResolvedValue({
-      status: "ok",
-      data: ["2026-11-01T05:00:00.000Z", "2026-12-01T05:00:00.000Z"],
+    deposit.depositForCustomer.mockResolvedValue({
+      depositRequired: true,
+      depositPaise: 10000,
+      noShowsInWindow: 2,
     });
 
     const booking = ok(await getBooking(HOLD_ID, TOKEN, NOW));
 
     expect(booking.depositRequired).toBe(true);
     expect(booking.depositPaise).toBe(10000);
-    expect(data.listNoShowStartsAt).toHaveBeenCalledWith(
-      CUSTOMER_ID,
-      "2026-09-15T00:00:00.000Z", // now - 90 days
-    );
+    expect(deposit.depositForCustomer).toHaveBeenCalledWith(CUSTOMER_ID, NOW);
   });
 });
 
@@ -585,5 +808,195 @@ describe("cancelBooking", () => {
     const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
 
     expect(cancelled.status).toBe("cancelled");
+  });
+});
+
+describe("rescheduleMyAppointment", () => {
+  function owned(overrides: Record<string, unknown> = {}) {
+    return appointment({ status: "confirmed", customerId: CUSTOMER_ID, ...overrides });
+  }
+
+  it("moves the signed-in customer's booking with the session actor in the audit log", async () => {
+    withSlot();
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: owned() })
+      .mockResolvedValue({
+        status: "ok",
+        data: owned({ startsAt: TARGET, blockedUntil: "2026-12-14T05:35:00.000Z" }),
+      });
+
+    const moved = ok(await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW));
+
+    expect(session.requireSession).toHaveBeenCalledWith(TOKEN, NOW);
+    expect(data.rescheduleAppointment).toHaveBeenCalledWith({
+      id: HOLD_ID,
+      startsAt: TARGET,
+      blockedUntil: "2026-12-14T05:35:00.000Z",
+      staffId: BARBER_ID,
+      durationMinutes: 30,
+      pricePaise: 20000,
+    });
+    expect(data.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "booking.reschedule",
+        actorRole: "customer_session",
+        entityId: HOLD_ID,
+      }),
+    );
+    expect(moved.startsAt).toBe(TARGET);
+    expect(moved.previousStartsAt).toBe("2026-12-14T04:30:00.000Z");
+  });
+
+  it("answers another customer's booking exactly like an unknown id", async () => {
+    data.findAppointmentById.mockResolvedValue({
+      status: "ok",
+      data: owned({ customerId: GUEST_ID }),
+    });
+
+    const result = await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("BOOKING_NOT_FOUND");
+    expect(result.status === "error" ? result.error.status : null).toBe(404);
+    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+    expect(data.insertAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("passes an expired session through before reading the booking", async () => {
+    session.requireSession.mockResolvedValue({
+      status: "error",
+      error: { code: "SESSION_INVALID", message: "Please sign in again.", status: 401 },
+    });
+
+    const result = await rescheduleMyAppointment("expired", HOLD_ID, { startsAt: TARGET }, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("SESSION_INVALID");
+    expect(data.findAppointmentById).not.toHaveBeenCalled();
+  });
+
+  it("refuses after the free window with RESCHEDULE_WINDOW_CLOSED", async () => {
+    data.findAppointmentById.mockResolvedValue({
+      status: "ok",
+      data: owned({ startsAt: "2026-12-14T01:00:00.000Z" }),
+    });
+
+    const result = await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("RESCHEDULE_WINDOW_CLOSED");
+    expect(result.status === "error" ? result.error.status : null).toBe(409);
+    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+  });
+
+  it("answers a taken slot with 409 and alternatives", async () => {
+    withSlot(BARBER_ID, ["2026-12-14T06:00:00.000Z"]);
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: owned() });
+
+    const result = await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("SLOT_TAKEN");
+    expect(result.status === "error" ? result.error.details : null).toEqual({
+      alternatives: [ALTERNATIVE],
+    });
+  });
+
+  it("maps an exclusion-constraint race to 409", async () => {
+    withSlot();
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: owned() });
+    data.rescheduleAppointment.mockResolvedValue({ status: "ok", data: "conflict" });
+
+    const result = await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("SLOT_TAKEN");
+    expect(result.status === "error" ? result.error.status : null).toBe(409);
+  });
+
+  it("rejects a startsAt without an offset before touching the database", async () => {
+    const result = await rescheduleMyAppointment(
+      TOKEN,
+      HOLD_ID,
+      { startsAt: "2026-12-14T05:00:00" },
+      NOW,
+    );
+
+    expect(result.status === "error" ? result.error.code : null).toBe("VALIDATION_ERROR");
+    expect(data.findAppointmentById).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancelMyAppointment", () => {
+  function owned(overrides: Record<string, unknown> = {}) {
+    return appointment({ status: "confirmed", customerId: CUSTOMER_ID, ...overrides });
+  }
+
+  it("cancels the signed-in customer's booking with the session actor in the audit log", async () => {
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: owned() });
+
+    const cancelled = ok(await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW));
+
+    expect(session.requireSession).toHaveBeenCalledWith(TOKEN, NOW);
+    expect(data.cancelAppointment).toHaveBeenCalledWith({
+      id: HOLD_ID,
+      nowIso: NOW.toISOString(),
+      cancelReason: "customer_cancelled",
+    });
+    expect(data.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "booking.cancel",
+        actorRole: "customer_session",
+        entityId: HOLD_ID,
+      }),
+    );
+    expect(cancelled).toMatchObject({ id: HOLD_ID, status: "cancelled", late: false });
+  });
+
+  it("answers another customer's booking exactly like an unknown id", async () => {
+    data.findAppointmentById.mockResolvedValue({
+      status: "ok",
+      data: owned({ customerId: GUEST_ID }),
+    });
+
+    const result = await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("BOOKING_NOT_FOUND");
+    expect(result.status === "error" ? result.error.status : null).toBe(404);
+    expect(data.cancelAppointment).not.toHaveBeenCalled();
+    expect(data.insertAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("passes an expired session through before reading the booking", async () => {
+    session.requireSession.mockResolvedValue({
+      status: "error",
+      error: { code: "SESSION_INVALID", message: "Please sign in again.", status: 401 },
+    });
+
+    const result = await cancelMyAppointment("expired", HOLD_ID, {}, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("SESSION_INVALID");
+    expect(data.findAppointmentById).not.toHaveBeenCalled();
+  });
+
+  it("still cancels after the free window but flags it late", async () => {
+    data.findAppointmentById.mockResolvedValue({
+      status: "ok",
+      data: owned({ startsAt: "2026-12-14T01:30:00.000Z" }),
+    });
+
+    const cancelled = ok(await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW));
+
+    expect(cancelled.late).toBe(true);
+    expect(data.cancelAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({ cancelReason: "customer_cancelled_late" }),
+    );
+  });
+
+  it("is idempotent: cancelling twice succeeds without a second update", async () => {
+    data.findAppointmentById.mockResolvedValue({
+      status: "ok",
+      data: owned({ status: "cancelled", cancelledAt: "2026-12-13T20:00:00.000Z" }),
+    });
+
+    const cancelled = ok(await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW));
+
+    expect(cancelled.status).toBe("cancelled");
+    expect(data.cancelAppointment).not.toHaveBeenCalled();
   });
 });

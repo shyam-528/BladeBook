@@ -38,6 +38,7 @@ const SETTINGS = {
   bookAheadDays: 30,
   minNoticeMinutes: 30,
   holdMinutes: 5,
+  prepayRequired: false,
 };
 
 const BARBER_A = { id: "d0000000-0000-4000-8000-000000000003", displayName: "Barber A" };
@@ -199,6 +200,40 @@ describe("createHold", () => {
       expect(result.error.code).toBe("SLOT_TAKEN");
       expect(result.error.status).toBe(409);
     }
+  });
+
+  it("retries a transient insert failure and answers 409 when the slot is taken meanwhile", async () => {
+    data.insertHold
+      .mockResolvedValueOnce({ status: "transient" })
+      .mockResolvedValueOnce({ status: "conflict" });
+
+    const result = await createHold(
+      { serviceId: "haircut", startsAt: STARTS_AT, staffId: BARBER_A.id },
+      NOW,
+    );
+
+    expect(data.insertHold).toHaveBeenCalledTimes(2);
+    expect(result.status === "error" ? result.error.code : null).toBe("SLOT_TAKEN");
+    expect(result.status === "error" ? result.error.status : null).toBe(409);
+  });
+
+  it("answers 503 BOOKING_UNAVAILABLE when transient failures persist", async () => {
+    data.insertHold.mockResolvedValue({ status: "transient" });
+
+    const result = await createHold({ serviceId: "haircut", startsAt: STARTS_AT }, NOW);
+
+    expect(data.insertHold).toHaveBeenCalledTimes(3);
+    expect(result.status === "error" ? result.error.code : null).toBe("BOOKING_UNAVAILABLE");
+    expect(result.status === "error" ? result.error.status : null).toBe(503);
+  });
+
+  it("retries a failed availability read once the database answers again", async () => {
+    data.listBusyAppointments.mockResolvedValueOnce({ status: "error" });
+
+    const hold = ok(await createHold({ serviceId: "haircut", startsAt: STARTS_AT }, NOW));
+
+    expect(hold.id).toBe(HOLD_ID);
+    expect(data.listBusyAppointments).toHaveBeenCalledTimes(2);
   });
 
   it("releases abandoned holds before generating slots", async () => {

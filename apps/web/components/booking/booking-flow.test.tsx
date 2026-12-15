@@ -1,0 +1,404 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { AvailabilityResponse } from "@/lib/server/availability";
+import type { BookingDetails } from "@/lib/server/bookings";
+import type { CatalogueService, StaffMember } from "@/lib/server/catalogue";
+import type { HoldResponse } from "@/lib/server/holds";
+import { BookingFlow } from "./booking-flow";
+
+const timeZone = "Asia/Kolkata";
+// Tuesday: the shop's weekly off, so the flow opens on Wednesday.
+const today = "2026-12-15";
+
+const haircut: CatalogueService = {
+  id: "d0000000-0000-4000-8000-000000000021",
+  slug: "haircut",
+  name: "Haircut",
+  description: null,
+  category: null,
+  pricePaise: 20000,
+  durationMinutes: 30,
+  bufferMinutes: 5,
+};
+
+const beardTrim: CatalogueService = {
+  id: "d0000000-0000-4000-8000-000000000022",
+  slug: "beard-trim",
+  name: "Beard trim",
+  description: null,
+  category: null,
+  pricePaise: 12000,
+  durationMinutes: 20,
+  bufferMinutes: 5,
+};
+
+const barberA: StaffMember = {
+  id: "a0000000-0000-4000-8000-000000000001",
+  displayName: "Barber A",
+  title: null,
+  bio: null,
+  photoUrl: null,
+  serviceIds: [haircut.id, beardTrim.id],
+};
+
+const slotStartsAt = "2026-12-16T04:30:00.000Z"; // 10:00 AM in Kolkata
+
+const availability: AvailabilityResponse = {
+  service: {
+    id: haircut.id,
+    slug: haircut.slug,
+    name: haircut.name,
+    pricePaise: haircut.pricePaise,
+    durationMinutes: haircut.durationMinutes,
+    bufferMinutes: haircut.bufferMinutes,
+  },
+  from: "2026-12-16",
+  to: "2026-12-16",
+  timeZone,
+  barbers: [{ staffId: barberA.id, displayName: barberA.displayName, slots: [slotStartsAt] }],
+  anyBarber: [{ startsAt: slotStartsAt, staffId: barberA.id }],
+};
+
+const holdId = "f0000000-0000-4000-8000-000000000001";
+
+function holdResponse(expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()): HoldResponse {
+  return {
+    id: holdId,
+    staffId: barberA.id,
+    startsAt: slotStartsAt,
+    blockedUntil: "2026-12-16T05:05:00.000Z",
+    expiresAt,
+    pricePaise: 20000,
+    durationMinutes: 30,
+    manageToken: "manage-token-123",
+  };
+}
+
+const booking: BookingDetails = {
+  id: holdId,
+  status: "confirmed",
+  startsAt: slotStartsAt,
+  blockedUntil: "2026-12-16T05:05:00.000Z",
+  holdExpiresAt: null,
+  staffId: barberA.id,
+  staffName: "Barber A",
+  pricePaise: 20000,
+  durationMinutes: 30,
+  services: [{ name: "Haircut", pricePaise: 20000, durationMinutes: 30, quantity: 1 }],
+  customer: { fullName: "Customer", mobile: "9876543210" },
+  depositRequired: false,
+  depositPaise: 0,
+  manageToken: "manage-token-123",
+};
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+type Route = (url: string, init?: RequestInit) => Response | Promise<Response>;
+type Routes = Record<string, Route>;
+
+interface Deferred {
+  holdExpiresAt?: string;
+  availabilityError?: boolean;
+  otpDevCode?: string | null;
+  bookingError?: { status: number; code: string; message: string; details?: unknown };
+}
+
+function mockFetch(options: Deferred = {}) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const routes: Routes = {
+    "/api/v1/availability": () =>
+      options.availabilityError
+        ? json({ error: { code: "BOOKING_UNAVAILABLE", message: "Unavailable." } }, 503)
+        : json({ data: availability }),
+    "/api/v1/holds": (url, init) =>
+      init?.method === "DELETE"
+        ? json({ data: { id: holdId, status: "expired" } })
+        : json({ data: holdResponse(options.holdExpiresAt) }, 201),
+    "/api/v1/otp": () =>
+      json(
+        {
+          data: {
+            sent: true,
+            expiresAt: "2026-12-16T04:40:00.000Z",
+            ...(options.otpDevCode === null ? {} : { devCode: options.otpDevCode ?? "123456" }),
+          },
+        },
+        201,
+      ),
+    "/api/v1/bookings": () =>
+      options.bookingError
+        ? json(
+            {
+              error: {
+                code: options.bookingError.code,
+                message: options.bookingError.message,
+                ...(options.bookingError.details === undefined
+                  ? {}
+                  : { details: options.bookingError.details }),
+              },
+            },
+            options.bookingError.status,
+          )
+        : json({ data: booking }, 201),
+  };
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const key = Object.keys(routes).find((prefix) => url.startsWith(prefix));
+
+    if (key === undefined) {
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+
+    calls.push({ url, init });
+
+    return routes[key]!(url, init);
+  });
+
+  vi.stubGlobal("fetch", fetchMock);
+
+  return { calls, fetchMock };
+}
+
+function renderFlow(props: Partial<Parameters<typeof BookingFlow>[0]> = {}) {
+  return render(
+    <BookingFlow
+      services={[haircut, beardTrim]}
+      staff={[barberA]}
+      timeZone={timeZone}
+      today={today}
+      {...props}
+    />,
+  );
+}
+
+async function goToTimeStep() {
+  fireEvent.click(screen.getByRole("radio", { name: /^Haircut,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { level: 2, name: "Barber and time" });
+}
+
+async function goToConfirmStep() {
+  await goToTimeStep();
+  fireEvent.click(await screen.findByRole("button", { name: "10:00 AM, available" }));
+  await screen.findByRole("timer");
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByRole("heading", { level: 2, name: "Confirm" });
+
+  fireEvent.change(screen.getByLabelText("Mobile number"), {
+    target: { value: "9876543210" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  await screen.findByLabelText("One-time code");
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Booking flow", () => {
+  it("preselects a valid ?service= slug and ignores an unknown one", () => {
+    const { unmount } = renderFlow({ preselectedSlug: "haircut" });
+
+    expect(screen.getByRole("radio", { name: /^Haircut,/ })).toBeChecked();
+
+    unmount();
+    renderFlow({ preselectedSlug: "not-a-service" });
+
+    expect(screen.getByRole("radio", { name: /^Haircut,/ })).not.toBeChecked();
+  });
+
+  it("moves to the time step and focuses its heading", async () => {
+    const { calls } = mockFetch();
+    renderFlow();
+
+    await goToTimeStep();
+
+    expect(screen.getByRole("heading", { level: 2, name: "Barber and time" })).toHaveFocus();
+
+    const availabilityCall = calls.find((call) => call.url.startsWith("/api/v1/availability"));
+
+    expect(availabilityCall?.url).toContain(`service=${haircut.id}`);
+    expect(availabilityCall?.url).toContain("date=2026-12-16");
+  });
+
+  it("shows the server slots and holds one with a countdown", async () => {
+    const { calls } = mockFetch();
+    renderFlow();
+    await goToTimeStep();
+
+    fireEvent.click(await screen.findByRole("button", { name: "10:00 AM, available" }));
+
+    const timer = await screen.findByRole("timer");
+
+    expect(timer).toHaveTextContent(/^0[45]:\d{2}$/);
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+
+    const holdCall = calls.find(
+      (call) => call.url === "/api/v1/holds" && call.init?.method === "POST",
+    );
+    const body = JSON.parse(String(holdCall?.init?.body));
+
+    expect(body).toEqual({ serviceId: haircut.id, startsAt: slotStartsAt, anyBarber: true });
+  });
+
+  it("shows an expired hold state and disables Continue", async () => {
+    mockFetch({ holdExpiresAt: new Date(Date.now() - 1000).toISOString() });
+    renderFlow();
+    await goToTimeStep();
+
+    fireEvent.click(await screen.findByRole("button", { name: "10:00 AM, available" }));
+
+    expect(await screen.findByText("Your hold expired")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pick another time" })).toBeInTheDocument();
+  });
+
+  it("shows the dev OTP box only when the API returns a dev code", async () => {
+    mockFetch();
+    renderFlow();
+    await goToConfirmStep();
+
+    expect(screen.getByText("[DEV] Your code")).toBeInTheDocument();
+    expect(screen.getByText(/The code is 123456/)).toBeInTheDocument();
+  });
+
+  it("never shows a dev box when the API returns no dev code", async () => {
+    mockFetch({ otpDevCode: null });
+    renderFlow();
+    await goToConfirmStep();
+
+    expect(screen.queryByText("[DEV] Your code")).not.toBeInTheDocument();
+  });
+
+  it("keeps the two consents separate and unticked by default", async () => {
+    mockFetch();
+    renderFlow();
+    await goToConfirmStep();
+
+    const updates = screen.getByRole("checkbox", { name: "WhatsApp booking updates" });
+    const marketing = screen.getByRole("checkbox", {
+      name: "Offers and rebooking messages (optional)",
+    });
+
+    expect(updates).not.toBeChecked();
+    expect(marketing).not.toBeChecked();
+
+    fireEvent.click(marketing);
+
+    expect(marketing).toBeChecked();
+    expect(updates).not.toBeChecked();
+  });
+
+  it("confirms with the entered consent and shows the server confirmation", async () => {
+    const { calls } = mockFetch();
+    renderFlow();
+    await goToConfirmStep();
+
+    fireEvent.change(screen.getByLabelText("One-time code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "WhatsApp booking updates" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm booking" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Booking confirmed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(holdId)).toBeInTheDocument();
+    expect(screen.getAllByText("₹200").length).toBeGreaterThan(0);
+
+    const confirmCall = calls.find(
+      (call) => call.url === "/api/v1/bookings" && call.init?.method === "POST",
+    );
+    const body = JSON.parse(String(confirmCall?.init?.body));
+
+    expect(body).toMatchObject({
+      holdId,
+      manageToken: "manage-token-123",
+      mobile: "9876543210",
+      otpCode: "123456",
+      consent: { bookingMessages: true, marketingMessages: false },
+    });
+  });
+
+  it("shows a specific confirm error when the upcoming limit is reached", async () => {
+    mockFetch({
+      bookingError: {
+        status: 409,
+        code: "MAX_UPCOMING_BOOKINGS",
+        message: "Limit reached.",
+        details: { limit: 2, upcoming: 2 },
+      },
+    });
+    renderFlow();
+    await goToConfirmStep();
+
+    fireEvent.change(screen.getByLabelText("One-time code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm booking" }));
+
+    expect(
+      await screen.findByText("You already have 2 upcoming bookings. Manage one to book again."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Manage bookings" })).toHaveAttribute(
+      "href",
+      "/my-bookings",
+    );
+  });
+
+  it("shows an availability error with a retry that reloads the slots", async () => {
+    let failing = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+
+      if (url.startsWith("/api/v1/availability")) {
+        return failing
+          ? json({ error: { code: "BOOKING_UNAVAILABLE", message: "Unavailable." } }, 503)
+          : json({ data: availability });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderFlow();
+    await goToTimeStep();
+
+    expect(await screen.findByText("Times could not load")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM), available$/ }),
+    ).not.toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("button", { name: "10:00 AM, available" })).toBeInTheDocument();
+  });
+
+  it("shows an honest empty state when the catalogue is empty", () => {
+    mockFetch();
+    renderFlow({ services: [] });
+
+    expect(
+      screen.getByRole("heading", { name: "Booking is unavailable right now" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Call the shop" })).toHaveAttribute(
+      "href",
+      "tel:+919538329732",
+    );
+  });
+
+  it("shows the error state when the server catalogue read failed", () => {
+    mockFetch();
+    renderFlow({ services: [], staff: [], catalogueError: true });
+
+    expect(screen.getByRole("heading", { name: "Services could not load" })).toBeInTheDocument();
+  });
+});

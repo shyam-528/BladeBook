@@ -1,3 +1,4 @@
+import { UPCOMING_BOOKING_STATUSES } from "@/lib/domain/policies";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -34,6 +35,10 @@ export const SETTINGS_DEFAULTS = {
   depositPaise: 10000,
   depositAfterNoShows: 2,
   depositNoShowWindowDays: 90,
+  waitlistClaimMinutes: 15,
+  maxUpcomingBookingsPerMobile: 2,
+  /** Collect the full price before confirming; off means "pay at shop". */
+  prepayRequired: false,
 } as const;
 
 /** Reserved mobile for the placeholder customer of anonymous holds. */
@@ -101,15 +106,16 @@ export interface BookingSettings {
   depositAfterNoShows: number;
   /** No-show lookback window in days. */
   depositNoShowWindowDays: number;
+  /** How long a waitlist offer holds the freed slot (developer decision: 15). */
+  waitlistClaimMinutes: number;
+  /** Upcoming bookings one mobile number may have at once (SPEC §6: 2). */
+  maxUpcomingBookingsPerMobile: number;
+  /** Collect the full price before confirming (settings `prepay_required`). */
+  prepayRequired: boolean;
 }
 
 /** The statuses that occupy a chair (SPEC §5 exclusion constraint predicate). */
-export const ACTIVE_APPOINTMENT_STATUSES = [
-  "held",
-  "confirmed",
-  "checked_in",
-  "in_service",
-] as const;
+export const ACTIVE_APPOINTMENT_STATUSES = UPCOMING_BOOKING_STATUSES;
 
 type ServiceRow = {
   id: string;
@@ -458,6 +464,19 @@ export async function getBookingSettings(): Promise<DataResult<BookingSettings>>
           SETTINGS_DEFAULTS.depositNoShowWindowDays,
         ),
       ),
+      waitlistClaimMinutes: Math.max(
+        1,
+        numberSetting(settings, "waitlist_claim_minutes", SETTINGS_DEFAULTS.waitlistClaimMinutes),
+      ),
+      maxUpcomingBookingsPerMobile: Math.max(
+        1,
+        numberSetting(
+          settings,
+          "max_upcoming_bookings_per_mobile",
+          SETTINGS_DEFAULTS.maxUpcomingBookingsPerMobile,
+        ),
+      ),
+      prepayRequired: settings.get("prepay_required") === true,
     });
   } catch {
     return FAILED;
@@ -513,7 +532,69 @@ export type InsertHoldOutcome =
   | { status: "ok"; id: string }
   | { status: "conflict" }
   | { status: "token_collision" }
+  /** The database was busy (deadlock, timeout, pool exhausted): try again. */
+  | { status: "transient" }
   | { status: "error" };
+
+const DB_ATTEMPTS = 3;
+
+/**
+ * SQLSTATEs and PostgREST codes that mean "the database was busy", never
+ * "the request is wrong": a deadlock victim (40P01), a serialization failure
+ * (40001), a statement timeout (57014), a lock that could not be taken
+ * (55P03), a connection problem (08xxx, 53300) or PostgREST's pool-acquisition
+ * timeout (PGRST003). Each is safe to retry: the failed statement rolled back.
+ */
+const TRANSIENT_DB_CODES = new Set([
+  "40P01",
+  "40001",
+  "57014",
+  "55P03",
+  "53300",
+  "57P03",
+  "08000",
+  "08003",
+  "08006",
+  "PGRST003",
+]);
+
+const TRANSIENT_DB_MESSAGE =
+  /timed out acquiring connection|statement timeout|deadlock detected|could not serialize|connection (?:refused|reset|closed)/i;
+
+/** True when a PostgREST/Postgres error is a transient capacity failure. */
+export function isTransientDbError(error: {
+  code?: string | null;
+  message?: string | null;
+}): boolean {
+  if (error.code !== undefined && error.code !== null && TRANSIENT_DB_CODES.has(error.code)) {
+    return true;
+  }
+
+  return TRANSIENT_DB_MESSAGE.test(error.message ?? "");
+}
+
+/** True when a thrown fetch/socket error is worth one more attempt. */
+function isTransientThrownError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? `${error.name}: ${error.message} ${String(error.cause ?? "")}`
+      : String(error);
+
+  return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|network|connection/i.test(
+    message,
+  );
+}
+
+/** Short jittered backoff: lets the winning transaction commit, stays snappy. */
+function retryDelayMs(attempt: number): number {
+  const base = 25 * 2 ** attempt;
+
+  return base + Math.floor(Math.random() * base);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /** Inserts the held appointment. The exclusion constraint is the concurrency guard. */
 export async function insertHold(row: HoldRowInput): Promise<InsertHoldOutcome> {
@@ -523,25 +604,29 @@ export async function insertHold(row: HoldRowInput): Promise<InsertHoldOutcome> 
     return { status: "error" };
   }
 
-  try {
-    const { data, error } = await admin
-      .from("appointments")
-      .insert({
-        customer_id: row.customerId,
-        staff_id: row.staffId,
-        status: "held",
-        source: "online",
-        starts_at: row.startsAt,
-        blocked_until: row.blockedUntil,
-        duration_minutes: row.durationMinutes,
-        price_paise: row.pricePaise,
-        hold_expires_at: row.holdExpiresAt,
-        manage_token_hash: row.manageTokenHash,
-      })
-      .select("id")
-      .single();
+  for (let attempt = 0; attempt < DB_ATTEMPTS; attempt += 1) {
+    try {
+      const { data, error } = await admin
+        .from("appointments")
+        .insert({
+          customer_id: row.customerId,
+          staff_id: row.staffId,
+          status: "held",
+          source: "online",
+          starts_at: row.startsAt,
+          blocked_until: row.blockedUntil,
+          duration_minutes: row.durationMinutes,
+          price_paise: row.pricePaise,
+          hold_expires_at: row.holdExpiresAt,
+          manage_token_hash: row.manageTokenHash,
+        })
+        .select("id")
+        .single();
 
-    if (error) {
+      if (!error) {
+        return { status: "ok", id: (data as { id: string }).id };
+      }
+
       // 23P01: exclusion constraint (no_double_booking) - another request won.
       if (error.code === "23P01") {
         return { status: "conflict" };
@@ -550,14 +635,29 @@ export async function insertHold(row: HoldRowInput): Promise<InsertHoldOutcome> 
       if (error.code === "23505") {
         return { status: "token_collision" };
       }
+      if (isTransientDbError(error)) {
+        if (attempt < DB_ATTEMPTS - 1) {
+          await sleep(retryDelayMs(attempt));
+          continue;
+        }
+
+        return { status: "transient" };
+      }
 
       return { status: "error" };
-    }
+    } catch (error) {
+      const transient = isTransientThrownError(error);
 
-    return { status: "ok", id: (data as { id: string }).id };
-  } catch {
-    return { status: "error" };
+      if (transient && attempt < DB_ATTEMPTS - 1) {
+        await sleep(retryDelayMs(attempt));
+        continue;
+      }
+
+      return { status: transient ? "transient" : "error" };
+    }
   }
+
+  return { status: "transient" };
 }
 
 export interface AppointmentServiceInput {
@@ -578,20 +678,43 @@ export async function insertAppointmentService(
     return FAILED;
   }
 
-  try {
-    const { error } = await admin.from("appointment_services").insert({
-      appointment_id: input.appointmentId,
-      service_id: input.serviceId,
-      service_name: input.serviceName,
-      price_paise: input.pricePaise,
-      duration_minutes: input.durationMinutes,
-      quantity: 1,
-    });
+  for (let attempt = 0; attempt < DB_ATTEMPTS; attempt += 1) {
+    try {
+      const { error } = await admin.from("appointment_services").insert({
+        appointment_id: input.appointmentId,
+        service_id: input.serviceId,
+        service_name: input.serviceName,
+        price_paise: input.pricePaise,
+        duration_minutes: input.durationMinutes,
+        quantity: 1,
+      });
 
-    return error ? FAILED : ok(true);
-  } catch {
-    return FAILED;
+      if (!error) {
+        return ok(true);
+      }
+
+      // 23505: a retried attempt already wrote the snapshot; it exists.
+      if (error.code === "23505") {
+        return ok(true);
+      }
+
+      if (isTransientDbError(error) && attempt < DB_ATTEMPTS - 1) {
+        await sleep(retryDelayMs(attempt));
+        continue;
+      }
+
+      return FAILED;
+    } catch (error) {
+      if (isTransientThrownError(error) && attempt < DB_ATTEMPTS - 1) {
+        await sleep(retryDelayMs(attempt));
+        continue;
+      }
+
+      return FAILED;
+    }
   }
+
+  return FAILED;
 }
 
 /** Best-effort cleanup when a hold could only be half-written. */
@@ -693,52 +816,66 @@ export async function ensureGuestCustomer(): Promise<DataResult<string>> {
     return FAILED;
   }
 
-  try {
-    const existing = await admin
-      .from("customers")
-      .select("id")
-      .eq("mobile", GUEST_HOLD_MOBILE)
-      .maybeSingle();
-
-    if (existing.error) {
-      return FAILED;
+  for (let attempt = 0; attempt < DB_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) {
+      await sleep(retryDelayMs(attempt - 1));
     }
 
-    if (existing.data) {
-      return ok((existing.data as { id: string }).id);
-    }
-
-    const created = await admin
-      .from("customers")
-      .insert({
-        full_name: GUEST_HOLD_NAME,
-        mobile: GUEST_HOLD_MOBILE,
-        notes: "System placeholder for anonymous online holds; replaced on confirmation.",
-      })
-      .select("id")
-      .single();
-
-    if (!created.error) {
-      return ok((created.data as { id: string }).id);
-    }
-
-    // Another request created it between the select and the insert.
-    if (created.error.code === "23505") {
-      const again = await admin
+    try {
+      const existing = await admin
         .from("customers")
         .select("id")
         .eq("mobile", GUEST_HOLD_MOBILE)
         .maybeSingle();
 
-      if (!again.error && again.data) {
-        return ok((again.data as { id: string }).id);
+      if (existing.error) {
+        if (isTransientDbError(existing.error)) continue;
+        return FAILED;
       }
-    }
 
-    return FAILED;
-  } catch {
-    return FAILED;
+      if (existing.data) {
+        return ok((existing.data as { id: string }).id);
+      }
+
+      const created = await admin
+        .from("customers")
+        .insert({
+          full_name: GUEST_HOLD_NAME,
+          mobile: GUEST_HOLD_MOBILE,
+          notes: "System placeholder for anonymous online holds; replaced on confirmation.",
+        })
+        .select("id")
+        .single();
+
+      if (!created.error) {
+        return ok((created.data as { id: string }).id);
+      }
+
+      // Another request created it between the select and the insert.
+      if (created.error.code === "23505") {
+        const again = await admin
+          .from("customers")
+          .select("id")
+          .eq("mobile", GUEST_HOLD_MOBILE)
+          .maybeSingle();
+
+        if (!again.error && again.data) {
+          return ok((again.data as { id: string }).id);
+        }
+
+        if (again.error && isTransientDbError(again.error)) continue;
+      }
+
+      if (isTransientDbError(created.error)) continue;
+
+      return FAILED;
+    } catch (error) {
+      if (isTransientThrownError(error)) continue;
+      return FAILED;
+    }
   }
+
+  return FAILED;
 }
 
 // ---------------------------------------------------------------------------
@@ -993,11 +1130,16 @@ export async function createCustomer(input: {
  * held -> confirmed, replacing the placeholder customer with the verified one
  * and clearing the hold expiry. The status filter and hold-expiry check make
  * this the single atomic claim: exactly one concurrent request can win.
+ *
+ * When `manageTokenHash` is given, the new manage token is written in the same
+ * statement: a confirmed booking either has both the new status and the token,
+ * or neither. That is what makes a waitlist claim recoverable.
  */
 export async function confirmAppointment(
   id: string,
   customerId: string,
   nowIso: string,
+  manageTokenHash?: string,
 ): Promise<DataResult<boolean>> {
   const admin = getSupabaseAdminClient();
 
@@ -1006,9 +1148,19 @@ export async function confirmAppointment(
   }
 
   try {
+    const update: Record<string, unknown> = {
+      status: "confirmed",
+      customer_id: customerId,
+      hold_expires_at: null,
+    };
+
+    if (manageTokenHash !== undefined) {
+      update.manage_token_hash = manageTokenHash;
+    }
+
     const { data, error } = await admin
       .from("appointments")
-      .update({ status: "confirmed", customer_id: customerId, hold_expires_at: null })
+      .update(update)
       .eq("id", id)
       .eq("status", "held")
       .gt("hold_expires_at", nowIso)
@@ -1024,13 +1176,181 @@ export async function confirmAppointment(
   }
 }
 
-/** One consent row per customer and type; later answers replace earlier ones. */
-export async function upsertConsent(input: {
+// ---------------------------------------------------------------------------
+// Payment support (Phase 4 T2)
+// ---------------------------------------------------------------------------
+
+/**
+ * Points a held appointment at the OTP-verified customer without confirming it.
+ * Used when a payment is due: the row stays `held` (still blocking the chair)
+ * until the verified webhook confirms the payment.
+ */
+export async function attachCustomerToHold(
+  id: string,
+  customerId: string,
+): Promise<DataResult<boolean>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("appointments")
+      .update({ customer_id: customerId })
+      .eq("id", id)
+      .eq("status", "held")
+      .select("id");
+
+    if (error) {
+      return FAILED;
+    }
+
+    return ok(((data ?? []) as { id: string }[]).length === 1);
+  } catch {
+    return FAILED;
+  }
+}
+
+/**
+ * Extends a live hold to at least `minExpiresAt` (the payment window) and
+ * returns the expiry that is now in force. A hold that is already longer is
+ * left alone. Returns null when the row is no longer held (confirmed or
+ * expired by a concurrent request).
+ */
+export async function extendHoldForPayment(
+  id: string,
+  minExpiresAt: string,
+): Promise<DataResult<string | null>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const extended = await admin
+      .from("appointments")
+      .update({ hold_expires_at: minExpiresAt })
+      .eq("id", id)
+      .eq("status", "held")
+      .lt("hold_expires_at", minExpiresAt)
+      .select("hold_expires_at");
+
+    if (extended.error) {
+      return FAILED;
+    }
+
+    if (((extended.data ?? []) as { hold_expires_at: string }[]).length === 1) {
+      return ok(minExpiresAt);
+    }
+
+    const current = await admin
+      .from("appointments")
+      .select("status, hold_expires_at")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (current.error) {
+      return FAILED;
+    }
+
+    if (!current.data) {
+      return ok(null);
+    }
+
+    const row = current.data as { status: string; hold_expires_at: string | null };
+
+    if (row.status !== "held") {
+      return ok(null);
+    }
+
+    return ok(row.hold_expires_at ?? minExpiresAt);
+  } catch {
+    return FAILED;
+  }
+}
+
+/**
+ * held -> confirmed after the verified payment, without the hold-expiry filter:
+ * a payment that arrives after the hold lapsed is still honoured when the slot
+ * is free. The exclusion constraint is the re-check - if the chair was taken
+ * meanwhile the update fails with 23P01 and the caller refunds.
+ */
+export async function confirmAppointmentAfterPayment(
+  id: string,
+  customerId: string,
+): Promise<DataResult<"ok" | "conflict" | "not_found">> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("appointments")
+      .update({ status: "confirmed", customer_id: customerId, hold_expires_at: null })
+      .eq("id", id)
+      .eq("status", "held")
+      .select("id");
+
+    if (error) {
+      return error.code === "23P01" ? ok("conflict") : FAILED;
+    }
+
+    return ok(((data ?? []) as { id: string }[]).length === 1 ? "ok" : "not_found");
+  } catch {
+    return FAILED;
+  }
+}
+
+/** Active appointments overlapping one range for a barber, excluding one row. */
+export async function findOverlappingAppointments(
+  staffId: string,
+  startsAt: string,
+  blockedUntil: string,
+  excludeAppointmentId: string,
+): Promise<DataResult<{ id: string }[]>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("appointments")
+      .select("id")
+      .eq("staff_id", staffId)
+      .in("status", [...ACTIVE_APPOINTMENT_STATUSES])
+      .lt("starts_at", blockedUntil)
+      .gt("blocked_until", startsAt)
+      .neq("id", excludeAppointmentId);
+
+    if (error) {
+      return FAILED;
+    }
+
+    return ok((data ?? []) as { id: string }[]);
+  } catch {
+    return FAILED;
+  }
+}
+
+/** One consent row per customer and type; later answers replace earlier ones. */export async function upsertConsent(input: {
   customerId: string;
   type: "booking_messages" | "marketing_messages";
   granted: boolean;
   source: string;
   nowIso: string;
+  /**
+   * Overrides the `granted_at` value. Used when revoking from the preferences
+   * screen: the last grant time is kept and only `revoked_at` moves. Omitted by
+   * the booking flow, which keeps its original "latest answer wins" behaviour.
+   */
+  grantedAtIso?: string | null;
 }): Promise<DataResult<true>> {
   const admin = getSupabaseAdminClient();
 
@@ -1039,13 +1359,17 @@ export async function upsertConsent(input: {
   }
 
   try {
+    const grantedAt = input.granted
+      ? (input.grantedAtIso ?? input.nowIso)
+      : (input.grantedAtIso ?? null);
+
     const { error } = await admin.from("consents").upsert(
       {
         customer_id: input.customerId,
         type: input.type,
         granted: input.granted,
         source: input.source,
-        granted_at: input.granted ? input.nowIso : null,
+        granted_at: grantedAt,
         revoked_at: input.granted ? null : input.nowIso,
       },
       { onConflict: "customer_id,type" },
@@ -1219,6 +1543,61 @@ export async function insertAuditLog(input: AuditLogInput): Promise<DataResult<t
     const { error } = await admin.from("audit_log").insert(row);
 
     return error ? FAILED : ok(true);
+  } catch {
+    return FAILED;
+  }
+}
+
+export interface UpcomingAppointmentRecord {
+  id: string;
+  status: string;
+  startsAt: string;
+  holdExpiresAt: string | null;
+}
+
+type UpcomingRow = {
+  id: string;
+  status: string;
+  starts_at: string;
+  hold_expires_at: string | null;
+};
+
+/**
+ * A customer's chair-occupying appointments from `sinceIso` on. The pure
+ * counter (`countUpcomingBookings`) then drops expired holds; the SQL filter
+ * only narrows the scan to rows that could still count.
+ */
+export async function listUpcomingAppointments(
+  customerId: string,
+  sinceIso: string,
+): Promise<DataResult<UpcomingAppointmentRecord[]>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("appointments")
+      .select("id, status, starts_at, hold_expires_at")
+      .eq("customer_id", customerId)
+      .in("status", [...UPCOMING_BOOKING_STATUSES])
+      .gte("starts_at", sinceIso)
+      .order("starts_at", { ascending: true });
+
+    if (error) {
+      return FAILED;
+    }
+
+    return ok(
+      ((data ?? []) as UpcomingRow[]).map((row) => ({
+        id: row.id,
+        status: row.status,
+        startsAt: row.starts_at,
+        holdExpiresAt: row.hold_expires_at,
+      })),
+    );
   } catch {
     return FAILED;
   }

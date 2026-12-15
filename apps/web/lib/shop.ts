@@ -37,6 +37,15 @@ const WEEKDAY_NAMES = [
   "Saturday",
 ] as const;
 
+/** 0-6 weekday number of the weekly off, or null when the fact is unknown. */
+const closedWeekday = (() => {
+  const index = WEEKDAY_NAMES.findIndex(
+    (name) => name.toLowerCase() === closedDay.trim().toLowerCase(),
+  );
+
+  return index === -1 ? null : index;
+})();
+
 /**
  * Every open weekday as full names, Monday-first with runs compressed:
  * closed Tuesday -> "Monday, Wednesday to Sunday". Derived from the weekly
@@ -100,6 +109,10 @@ export const shop = {
   closesAt: "20:00",
   /** Weekly off. */
   closedDay,
+  /** 0-6 weekday number of the weekly off (2 = Tuesday), or null if unknown. */
+  closedWeekday,
   /** Full weekday names for the hours table, derived from closedDay. */
   openWeekdays: openWeekdaysLabel(closedDay),
+  /** How customers pay (docs/SHOP.md): no online payment in the booking flow. */
+  payment: "Pay at shop",
 } as const;

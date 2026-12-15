@@ -12,6 +12,75 @@
 
 const DAY_MS = 86_400_000;
 
+/**
+ * The appointment statuses that still occupy a chair and count as an upcoming
+ * booking (the same predicate as the database's no_double_booking constraint,
+ * SPEC §5).
+ */
+export const UPCOMING_BOOKING_STATUSES = ["held", "confirmed", "checked_in", "in_service"] as const;
+
+/** The fields the upcoming-booking limit reads from an appointment. */
+export interface UpcomingAppointment {
+  id: string;
+  status: string;
+  /** ISO instant. */
+  startsAt: string;
+  /** ISO instant; only meaningful while the row is `held`. */
+  holdExpiresAt: string | null;
+}
+
+/**
+ * Counts a customer's active upcoming appointments (SPEC §6: at most 2 per
+ * mobile number by default).
+ *
+ * A row counts when its status occupies a chair, it starts at or after `now`,
+ * and - for a hold - it has not expired yet. Past, cancelled, completed,
+ * no-show and expired-hold rows never count. The appointment being confirmed
+ * is excluded by id so a hold never counts against itself.
+ */
+export function countUpcomingBookings(
+  appointments: readonly UpcomingAppointment[],
+  now: Date,
+  excludeAppointmentId?: string,
+): number {
+  const nowMs = now.getTime();
+
+  if (!Number.isFinite(nowMs)) {
+    return 0;
+  }
+
+  const statuses = new Set<string>(UPCOMING_BOOKING_STATUSES);
+  let count = 0;
+
+  for (const appointment of appointments) {
+    if (appointment.id === excludeAppointmentId) {
+      continue;
+    }
+
+    if (!statuses.has(appointment.status)) {
+      continue;
+    }
+
+    const startsMs = Date.parse(appointment.startsAt);
+
+    if (!Number.isFinite(startsMs) || startsMs < nowMs) {
+      continue;
+    }
+
+    if (appointment.status === "held" && appointment.holdExpiresAt !== null) {
+      const expiresMs = Date.parse(appointment.holdExpiresAt);
+
+      if (Number.isFinite(expiresMs) && expiresMs <= nowMs) {
+        continue;
+      }
+    }
+
+    count += 1;
+  }
+
+  return count;
+}
+
 /** The editable settings the deposit rule reads (SPEC §6). */
 export interface DepositPolicySettings {
   /** No-shows inside the window that make a deposit required. Default 2. */

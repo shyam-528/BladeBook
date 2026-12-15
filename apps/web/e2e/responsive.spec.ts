@@ -11,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
  * - 44 x 44 CSS px touch targets (inline links in prose are exempt).
  */
 
-/** Every public storefront route delivered in Phase 2. */
+/** Every public storefront route delivered in Phase 2 and the booking screens. */
 const PUBLIC_ROUTES = [
   "/",
   "/services",
@@ -19,11 +19,19 @@ const PUBLIC_ROUTES = [
   "/gallery",
   "/contact",
   "/book",
+  "/my-bookings",
+  "/queue",
   "/policies/privacy",
   "/policies/cancellation",
   "/policies/refund",
   "/policies/terms",
 ] as const;
+
+/**
+ * The booking flow replaces the fixed storefront bar with its own sticky step
+ * bar (docs/UX-JOURNEYS.md §4, A2).
+ */
+const BOTTOM_BAR_HIDDEN_ROUTES = new Set<string>(["/book"]);
 
 /** Reference viewports: smallest supported phone, tablet, desktop. */
 const VIEWPORTS = [
@@ -158,20 +166,28 @@ for (const viewport of VIEWPORTS) {
           expect.soft(layout.mainVisible, `${route}: main landmark visible`).toBe(true);
 
           if (viewport.width < LG_BREAKPOINT) {
-            expect
-              .soft(layout.bottomBar?.visible, `${route}: bottom bar visible below lg`)
-              .toBe(true);
-            expect.soft(layout.bottomBar?.position, `${route}: bottom bar is fixed`).toBe("fixed");
-            expect
-              .soft(
-                Math.abs((layout.bottomBar?.bottom ?? 0) - viewport.height),
-                `${route}: bottom bar sits on the viewport bottom edge`,
-              )
-              .toBeLessThanOrEqual(1);
+            if (BOTTOM_BAR_HIDDEN_ROUTES.has(route)) {
+              expect
+                .soft(layout.bottomBar?.visible, `${route}: no bottom bar during the booking flow`)
+                .toBeFalsy();
+            } else {
+              expect
+                .soft(layout.bottomBar?.visible, `${route}: bottom bar visible below lg`)
+                .toBe(true);
+              expect
+                .soft(layout.bottomBar?.position, `${route}: bottom bar is fixed`)
+                .toBe("fixed");
+              expect
+                .soft(
+                  Math.abs((layout.bottomBar?.bottom ?? 0) - viewport.height),
+                  `${route}: bottom bar sits on the viewport bottom edge`,
+                )
+                .toBeLessThanOrEqual(1);
+            }
           } else {
             expect
               .soft(layout.bottomBar?.visible, `${route}: bottom bar hidden from lg up`)
-              .toBe(false);
+              .toBeFalsy();
           }
         });
       }

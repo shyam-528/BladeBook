@@ -177,11 +177,7 @@ describe("requestOtp", () => {
   it("invalidates earlier unused codes before storing the new one", async () => {
     await requestOtp({ mobile: MOBILE, ip: null }, NOW);
 
-    expect(data.invalidateActiveOtps).toHaveBeenCalledWith(
-      MOBILE,
-      "booking",
-      NOW.toISOString(),
-    );
+    expect(data.invalidateActiveOtps).toHaveBeenCalledWith(MOBILE, "booking", NOW.toISOString());
   });
 
   it("reports booking as unavailable when settings cannot be read", async () => {

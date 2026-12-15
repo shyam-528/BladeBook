@@ -1,7 +1,17 @@
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MobileBottomBar } from "./mobile-bottom-bar";
+
+const currentPath = vi.hoisted(() => ({ value: "/" }));
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => currentPath.value,
+}));
+
+beforeEach(() => {
+  currentPath.value = "/";
+});
 
 describe("Mobile bottom bar", () => {
   it("offers Book, Call and Directions as labelled links", () => {
@@ -19,5 +29,19 @@ describe("Mobile bottom bar", () => {
       expect.stringContaining("https://www.google.com/maps/search/"),
     );
     expect(within(nav).getAllByRole("link")).toHaveLength(3);
+  });
+
+  it("stays on the storefront pages", () => {
+    currentPath.value = "/services";
+    render(<MobileBottomBar />);
+
+    expect(screen.getByRole("navigation", { name: "Quick actions" })).toBeInTheDocument();
+  });
+
+  it("hides during the booking flow, which has its own step bar", () => {
+    currentPath.value = "/book";
+    render(<MobileBottomBar />);
+
+    expect(screen.queryByRole("navigation", { name: "Quick actions" })).not.toBeInTheDocument();
   });
 });

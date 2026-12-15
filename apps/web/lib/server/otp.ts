@@ -11,22 +11,25 @@ import {
 } from "@/lib/data/otp";
 import { sendOtpMessage } from "@/lib/integrations/notifier";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
+import { OTP_PURPOSE_BOOKING, type OtpPurpose } from "@/lib/server/otp-purpose";
 import { normalizeIndianMobile } from "@/lib/server/validation";
 
 /**
- * Mobile OTP (Phase 3 T3).
+ * Mobile OTP (Phase 3 T3, extended by T6).
  *
  * - A 6-digit code comes from crypto.randomInt.
  * - Only a salted scrypt digest is stored. A 6-digit code has little entropy,
  *   so the digest is defence in depth; expiry, attempt limits and rate limits
  *   are the real protection.
  * - Codes expire after `otp_ttl_minutes` and die after `otp_max_attempts`
- *   wrong tries. A new request invalidates the earlier unused codes.
+ *   wrong tries. A new request invalidates the earlier unused codes for the
+ *   same purpose (a booking code and a sign-in code never share a slot).
  * - The fake notifier logs the code server-side in development; the response
  *   carries `devCode` only when NODE_ENV=development and never in production.
  */
 
-export const OTP_PURPOSE = "booking";
+/** Booking confirmation, the original T3 purpose. */
+export const OTP_PURPOSE = OTP_PURPOSE_BOOKING;
 export const OTP_CODE_PATTERN = /^\d{6}$/;
 
 const MINUTE_MS = 60_000;
@@ -69,6 +72,8 @@ export function verifyOtpCode(code: string, stored: string): boolean {
 export interface OtpRequestInput {
   mobile: string;
   ip: string | null;
+  /** Defaults to `booking`; `session` is used by My bookings sign-in. */
+  purpose?: OtpPurpose;
 }
 
 export interface OtpRequestResponse {
@@ -111,24 +116,22 @@ export async function requestOtp(
   ) {
     return {
       status: "error",
-      error: serviceError(
-        "RATE_LIMITED",
-        "Too many code requests. Please try again later.",
-        429,
-      ),
+      error: serviceError("RATE_LIMITED", "Too many code requests. Please try again later.", 429),
     };
   }
 
   const code = generateOtpCode();
   const expiresAt = new Date(now.getTime() + settings.data.otpTtlMinutes * MINUTE_MS);
+  const purpose = input.purpose ?? OTP_PURPOSE;
 
-  // Only the newest code should work.
-  await invalidateActiveOtps(mobile, OTP_PURPOSE, now.toISOString());
+  // Only the newest code for this purpose should work. A booking code and a
+  // sign-in code stay independent, and neither can be used for the other.
+  await invalidateActiveOtps(mobile, purpose, now.toISOString());
 
   const inserted = await insertOtpCode({
     mobile,
     codeHash: hashOtpCode(code),
-    purpose: OTP_PURPOSE,
+    purpose,
     expiresAt: expiresAt.toISOString(),
     maxAttempts: settings.data.otpMaxAttempts,
     ip: input.ip,
@@ -163,6 +166,7 @@ export async function checkOtpCode(
   mobileInput: string,
   code: string,
   now: Date = new Date(),
+  purpose: OtpPurpose = OTP_PURPOSE,
 ): Promise<ServiceResult<CheckedOtp>> {
   const mobile = normalizeIndianMobile(mobileInput);
 
@@ -170,7 +174,7 @@ export async function checkOtpCode(
     return otpInvalid();
   }
 
-  const otp = await findLatestActiveOtp(mobile, OTP_PURPOSE);
+  const otp = await findLatestActiveOtp(mobile, purpose);
 
   if (otp.status === "error") {
     return unavailableError();

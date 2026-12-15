@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
  * Manage tokens for holds and bookings (Phase 3 T2/T3).
@@ -16,6 +16,22 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 /** A fresh, unguessable token: 192 random bits, URL-safe. */
 export function createManageToken(): string {
   return randomBytes(24).toString("base64url");
+}
+
+/**
+ * A deterministic manage token for a waitlist claim.
+ *
+ * The claim token is already a bearer secret the customer holds, and only its
+ * digest is stored. Deriving the manage token from it (bound to the offered
+ * appointment) means a retried claim - for example after the response was
+ * lost - can hand back the same manage link without ever storing the raw
+ * token, and the customer who claims always has a retrievable path to their
+ * booking. It is unguessable without the claim token, like the claim itself.
+ */
+export function deriveManageToken(claimToken: string, appointmentId: string): string {
+  return createHmac("sha256", claimToken)
+    .update(`waitlist-manage:${appointmentId}`, "utf8")
+    .digest("base64url");
 }
 
 /** The stored form of a token: its SHA-256 hex digest. */

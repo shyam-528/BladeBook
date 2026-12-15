@@ -1,0 +1,288 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { apiGet, apiPost, bearer, isUnauthorized } from "@/lib/api-client";
+import {
+  addDays,
+  formatDateInZone,
+  formatTimeInZone,
+  nextOpenDate,
+  todayKey,
+} from "@/lib/datetime";
+import { t } from "@/lib/messages";
+import { shop } from "@/lib/shop";
+import type { AvailabilityResponse } from "@/lib/server/availability";
+import type { CatalogueService } from "@/lib/server/catalogue";
+import type { MyAppointment } from "@/lib/server/me";
+
+export interface RescheduleDialogProps {
+  appointment: MyAppointment;
+  token: string;
+  timeZone: string;
+  /** Public catalogue, used to turn stored service names back into a slug. */
+  services: CatalogueService[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Called with the success banner text after the server moved the booking. */
+  onDone: (message: string) => void;
+  /** The session expired (401): the page should return to sign-in. */
+  onSessionInvalid: () => void;
+}
+
+/**
+ * Reschedule dialog (docs/UX-JOURNEYS.md §5.3): reuses the availability
+ * endpoint for the booking's service and barber, then posts the chosen start
+ * to /api/v1/me/appointments/[id]/reschedule.
+ *
+ * The appointments API returns service names but not service ids, so the
+ * catalogue is matched by exact name. When nothing matches, the dialog says so
+ * and points at the phone instead of guessing.
+ */
+export function RescheduleDialog({
+  appointment,
+  token,
+  timeZone,
+  services,
+  open,
+  onOpenChange,
+  onDone,
+  onSessionInvalid,
+}: RescheduleDialogProps) {
+  const [today, setToday] = useState("");
+  const [date, setDate] = useState("");
+  const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "error">("loading");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const service =
+    services.find((entry) => appointment.services.some((line) => line.name === entry.name)) ?? null;
+  const serviceSlug = service?.slug ?? null;
+
+  // A fresh dialog for each opening: "today" is read when it opens, so a page
+  // left open overnight cannot reschedule into the past, and the date starts
+  // at the first open day.
+  useEffect(() => {
+    if (open) {
+      const key = todayKey(timeZone);
+
+      setToday(key);
+      setDate(nextOpenDate(key, shop.closedWeekday));
+      setSelected(null);
+      setError(null);
+    }
+  }, [open, timeZone]);
+
+  useEffect(() => {
+    if (!open || serviceSlug === null) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      service: serviceSlug,
+      date,
+      staff: appointment.staffId,
+    });
+
+    setState("loading");
+
+    void apiGet<AvailabilityResponse>(`/api/v1/availability?${params.toString()}`, {
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      if (result.ok) {
+        setAvailability(result.data);
+        setState("ok");
+      } else {
+        setAvailability(null);
+        setState("error");
+      }
+    });
+
+    return () => controller.abort();
+  }, [open, serviceSlug, date, appointment.staffId, refreshKey]);
+
+  const slots =
+    availability === null
+      ? []
+      : (availability.barbers.find((barber) => barber.staffId === appointment.staffId)?.slots ??
+        availability.anyBarber.map((entry) => entry.startsAt));
+
+  async function submit() {
+    if (selected === null) {
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    const result = await apiPost<{ startsAt: string }>(
+      `/api/v1/me/appointments/${appointment.id}/reschedule`,
+      { startsAt: selected, staffId: appointment.staffId },
+      { headers: bearer(token) },
+    );
+    setSubmitting(false);
+
+    if (result.ok) {
+      onDone(
+        t("myBookings.rescheduleDialog.success", {
+          date: formatDateInZone(result.data.startsAt, timeZone),
+          time: formatTimeInZone(result.data.startsAt, timeZone),
+        }),
+      );
+      onOpenChange(false);
+      return;
+    }
+
+    if (isUnauthorized(result)) {
+      onSessionInvalid();
+      return;
+    }
+
+    switch (result.code) {
+      case "RESCHEDULE_WINDOW_CLOSED":
+      case "BOOKING_NOT_RESCHEDULABLE":
+        setError(t("myBookings.rescheduleDialog.errorWindow"));
+        break;
+      case "SLOT_TAKEN":
+        setError(t("myBookings.rescheduleDialog.errorSlotTaken"));
+        setRefreshKey((key) => key + 1);
+        break;
+      default:
+        setError(t("myBookings.rescheduleDialog.errorGeneric"));
+    }
+  }
+
+  const description = `${appointment.services.map((line) => line.name).join(", ")} · ${formatDateInZone(
+    appointment.startsAt,
+    timeZone,
+  )} · ${formatTimeInZone(appointment.startsAt, timeZone)}`;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("myBookings.rescheduleDialog.title")}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+
+        {service === null ? (
+          <Alert variant="destructive">
+            <AlertTitle>{t("myBookings.rescheduleDialog.errorNoService")}</AlertTitle>
+          </Alert>
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="reschedule-date" className="text-label font-medium text-foreground">
+                {t("myBookings.rescheduleDialog.dateLabel")}
+              </label>
+              <Input
+                id="reschedule-date"
+                type="date"
+                value={date}
+                min={today === "" ? undefined : today}
+                max={today === "" ? undefined : addDays(today, 30)}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  setSelected(null);
+                }}
+              />
+            </div>
+
+            {error !== null ? (
+              <Alert variant="destructive">
+                <AlertTitle>{error}</AlertTitle>
+              </Alert>
+            ) : null}
+
+            <div className="flex flex-col gap-2" aria-busy={state === "loading"}>
+              <h3 className="text-label font-medium text-foreground">
+                {t("myBookings.rescheduleDialog.slotsLabel")}
+              </h3>
+
+              {state === "loading" ? (
+                <p role="status" className="text-small text-muted-foreground">
+                  {t("myBookings.rescheduleDialog.loading")}
+                </p>
+              ) : state === "error" ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-small text-destructive">
+                    {t("myBookings.rescheduleDialog.error")}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRefreshKey((key) => key + 1)}
+                  >
+                    {t("myBookings.rescheduleDialog.retry")}
+                  </Button>
+                </div>
+              ) : slots.length === 0 ? (
+                <p className="text-small text-muted-foreground">
+                  {t("myBookings.rescheduleDialog.empty")}
+                </p>
+              ) : (
+                <ul className="flex max-h-60 flex-wrap gap-2 overflow-y-auto">
+                  {slots.map((slot) => {
+                    const time = formatTimeInZone(slot, timeZone);
+
+                    return (
+                      <li key={slot}>
+                        <button
+                          type="button"
+                          aria-pressed={selected === slot}
+                          onClick={() => setSelected(slot)}
+                          className={
+                            selected === slot
+                              ? "min-h-touch rounded-lg border border-ink bg-primary px-3 text-label text-primary-foreground"
+                              : "min-h-touch rounded-lg border border-ink bg-background px-3 text-label text-foreground hover:bg-muted"
+                          }
+                        >
+                          {time}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {t("myBookings.rescheduleDialog.cancel")}
+          </Button>
+          <Button
+            onClick={submit}
+            disabled={selected === null || submitting || service === null}
+            aria-busy={submitting}
+          >
+            {submitting ? <Spinner label="" /> : null}
+            {submitting
+              ? t("myBookings.rescheduleDialog.saving")
+              : t("myBookings.rescheduleDialog.confirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

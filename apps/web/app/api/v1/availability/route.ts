@@ -1,6 +1,6 @@
 import { getAvailability } from "@/lib/server/availability";
 import { jsonError, jsonOk } from "@/lib/server/http";
-import { parseAvailabilityQuery } from "@/lib/server/validation";
+import { availabilityQuerySchema, zodFieldErrors } from "@/lib/server/schemas";
 
 /**
  * GET /api/v1/availability
@@ -10,17 +10,22 @@ import { parseAvailabilityQuery } from "@/lib/server/validation";
  *
  * Returns slots per barber plus the any-barber combined list. Every value is
  * computed on the server from database rows; the request never carries a
- * duration or price. Rate limiting is planned for T3 and is not applied here.
+ * duration or price. The query is validated by the shared Zod schema.
  */
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const parsed = parseAvailabilityQuery(url.searchParams);
+  const parsed = availabilityQuerySchema.safeParse(Object.fromEntries(url.searchParams));
 
-  if (!parsed.ok) {
-    return jsonError(400, "VALIDATION_ERROR", parsed.message, parsed.fields);
+  if (!parsed.success) {
+    return jsonError(
+      400,
+      "VALIDATION_ERROR",
+      "Check the availability query parameters.",
+      zodFieldErrors(parsed.error),
+    );
   }
 
-  const result = await getAvailability(parsed.value);
+  const result = await getAvailability(parsed.data);
 
   if (result.status === "error") {
     return jsonError(

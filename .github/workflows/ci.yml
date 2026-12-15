@@ -105,6 +105,11 @@ jobs:
           docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < supabase/tests/phase3_t4_invariants.sql
 
+      - name: Phase 3 T5 invariants (queue idempotency, waitlist claim)
+        run: |
+          docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < supabase/tests/phase3_t5_queue.sql
+
       - name: Stop local Supabase
         if: always()
         run: supabase stop --no-backup

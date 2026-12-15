@@ -1,5 +1,8 @@
+"use client";
+
 import { CalendarCheck, MapPin, Phone } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/messages";
@@ -11,8 +14,17 @@ import { shop } from "@/lib/shop";
  * Hidden from the desktop breakpoint up, where the header carries the actions.
  * The site layout reserves its height (plus the safe-area inset) so it never
  * covers page content.
+ *
+ * Hidden during the booking flow (docs/UX-JOURNEYS.md §4, A2): /book has its
+ * own sticky step bar, and two stacked bottom bars would cover the fields.
  */
 export function MobileBottomBar() {
+  const pathname = usePathname();
+
+  if (pathname?.startsWith("/book")) {
+    return null;
+  }
+
   return (
     <nav
       aria-label={t("site.bottomBar.label")}

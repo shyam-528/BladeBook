@@ -22,6 +22,19 @@ if (typeof window !== "undefined") {
 }
 
 /**
+ * One client per (url, key) pair, shared by every request in the process.
+ *
+ * A Supabase client is stateless for our use, so building a new one for every
+ * query only adds garbage under load (50 concurrent holds make hundreds of
+ * queries). The key is part of the cache entry so a changed environment never
+ * reuses a client built for another project. Only production caches: test
+ * suites swap mocked clients under the same environment for each case.
+ */
+const CACHE_CLIENTS = process.env.NODE_ENV === "production";
+
+let cachedAdmin: { key: string; client: SupabaseClient } | null = null;
+
+/**
  * The service-role client, or null when the environment is not configured.
  * Callers treat null as "booking is unavailable" rather than crashing.
  */
@@ -33,11 +46,23 @@ export function getSupabaseAdminClient(): SupabaseClient | null {
     return null;
   }
 
-  return createClient(url, serviceRoleKey, {
+  const key = `${url}\n${serviceRoleKey}`;
+
+  if (CACHE_CLIENTS && cachedAdmin?.key === key) {
+    return cachedAdmin.client;
+  }
+
+  const client = createClient(url, serviceRoleKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   });
+
+  if (CACHE_CLIENTS) {
+    cachedAdmin = { key, client };
+  }
+
+  return client;
 }

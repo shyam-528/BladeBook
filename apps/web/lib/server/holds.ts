@@ -17,6 +17,7 @@ import { loadBookingContext } from "@/lib/server/booking-context";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { releaseExpiredHolds } from "@/lib/server/hold-expiry";
 import { createManageToken, hashManageToken, verifyManageToken } from "@/lib/server/manage-token";
+import { withSlotLock } from "@/lib/server/slot-lock";
 import { isUuid, parseInstant } from "@/lib/server/validation";
 
 /**
@@ -59,7 +60,9 @@ export interface ReleaseHoldResponse {
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 const MAX_TOKEN_LENGTH = 200;
-const MAX_INSERT_ATTEMPTS = 2;
+const MAX_TOKEN_ATTEMPTS = 2;
+/** Whole hold attempts, including a fresh availability read before a retry. */
+const MAX_HOLD_ATTEMPTS = 3;
 
 export async function createHold(
   request: CreateHoldRequest,
@@ -82,122 +85,180 @@ export async function createHold(
   // still decides races.
   await releaseExpiredHolds(now);
 
-  const context = await loadBookingContext(
-    request.serviceId,
-    new Date(startsAtMs - 2 * DAY_MS),
-    new Date(startsAtMs + 2 * DAY_MS),
-  );
+  // Same chair and instant: one request at a time inside this process.
+  const lockKey = `${request.staffId ?? `${request.serviceId}:any`}:${startsAt.toISOString()}`;
 
-  if (context.status === "error") {
-    return context;
-  }
+  return withSlotLock(lockKey, () => attemptHold(request, startsAt, now));
+}
 
-  const { service, settings } = context.data;
-  const localDate = localDateKey(startsAt, settings.timeZone);
+/**
+ * One hold, retried when the database is busy.
+ *
+ * A deadlock, statement timeout or pool-acquisition timeout is not the
+ * customer's fault and must not become a 500. Each retry re-reads
+ * availability first: if another request won the slot meanwhile, the answer is
+ * the normal 409 SLOT_TAKEN with alternatives instead of another insert.
+ */
+async function attemptHold(
+  request: CreateHoldRequest,
+  startsAt: Date,
+  now: Date,
+): Promise<ServiceResult<HoldResponse>> {
+  const startsAtMs = startsAt.getTime();
+  let sawTransientFailure = false;
 
-  if (localDate === null) {
-    return internalError();
-  }
+  for (let attempt = 0; attempt < MAX_HOLD_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) {
+      await sleep(retryDelayMs(attempt - 1));
+    }
 
-  const availability = buildAvailability(
-    context.data,
-    { service: request.serviceId, from: localDate, to: localDate, staffId: request.staffId },
-    now,
-  );
+    const context = await loadBookingContext(
+      request.serviceId,
+      new Date(startsAtMs - 2 * DAY_MS),
+      new Date(startsAtMs + 2 * DAY_MS),
+    );
 
-  if (availability.status === "error") {
-    return availability;
-  }
+    if (context.status === "error") {
+      // Data failures surface as 503 BOOKING_UNAVAILABLE (pool timeout,
+      // dropped connection). Retry those; anything else is a real answer.
+      if (context.error.status === 503 && attempt < MAX_HOLD_ATTEMPTS - 1) {
+        sawTransientFailure = true;
+        continue;
+      }
 
-  const assignment = findAssignment(availability.data, request, startsAtMs);
+      return context;
+    }
 
-  if (assignment === null) {
-    return {
-      status: "error",
-      error: serviceError(
-        "SLOT_TAKEN",
-        "That time was just taken. Here are the latest times.",
-        409,
-        { alternatives: alternativesFor(availability.data, request.staffId, startsAt) },
-      ),
-    };
-  }
+    const { service, settings } = context.data;
+    const localDate = localDateKey(startsAt, settings.timeZone);
 
-  const guest = await ensureGuestCustomer();
+    if (localDate === null) {
+      return internalError();
+    }
 
-  if (guest.status === "error") {
-    return unavailableError();
-  }
+    const availability = buildAvailability(
+      context.data,
+      { service: request.serviceId, from: localDate, to: localDate, staffId: request.staffId },
+      now,
+    );
 
-  const holdExpiresAt = new Date(now.getTime() + settings.holdMinutes * MINUTE_MS);
-  const blockedUntil = new Date(
-    startsAtMs + (service.durationMinutes + settings.cleanupBufferMinutes) * MINUTE_MS,
-  );
+    if (availability.status === "error") {
+      return availability;
+    }
 
-  let inserted: InsertHoldOutcome = { status: "error" };
-  let manageToken = "";
+    const assignment = findAssignment(availability.data, request, startsAtMs);
 
-  for (let attempt = 0; attempt < MAX_INSERT_ATTEMPTS; attempt += 1) {
-    manageToken = createManageToken();
-    inserted = await insertHold({
-      customerId: guest.data,
-      staffId: assignment,
-      startsAt: startsAt.toISOString(),
-      blockedUntil: blockedUntil.toISOString(),
-      durationMinutes: service.durationMinutes,
+    if (assignment === null) {
+      return slotTaken(availability.data, request, startsAt);
+    }
+
+    const guest = await ensureGuestCustomer();
+
+    if (guest.status === "error") {
+      if (attempt < MAX_HOLD_ATTEMPTS - 1) {
+        sawTransientFailure = true;
+        continue;
+      }
+
+      return unavailableError();
+    }
+
+    const holdExpiresAt = new Date(now.getTime() + settings.holdMinutes * MINUTE_MS);
+    const blockedUntil = new Date(
+      startsAtMs + (service.durationMinutes + settings.cleanupBufferMinutes) * MINUTE_MS,
+    );
+
+    let inserted: InsertHoldOutcome = { status: "error" };
+    let manageToken = "";
+
+    for (let tokenAttempt = 0; tokenAttempt < MAX_TOKEN_ATTEMPTS; tokenAttempt += 1) {
+      manageToken = createManageToken();
+      inserted = await insertHold({
+        customerId: guest.data,
+        staffId: assignment,
+        startsAt: startsAt.toISOString(),
+        blockedUntil: blockedUntil.toISOString(),
+        durationMinutes: service.durationMinutes,
+        pricePaise: service.pricePaise,
+        holdExpiresAt: holdExpiresAt.toISOString(),
+        manageTokenHash: hashManageToken(manageToken),
+      });
+
+      if (inserted.status !== "token_collision") {
+        break;
+      }
+    }
+
+    if (inserted.status === "conflict") {
+      return slotTaken(availability.data, request, startsAt);
+    }
+
+    if (inserted.status === "transient") {
+      // Re-read availability before the next attempt: the slot may have been
+      // taken while this request was waiting, and then 409 is the right answer.
+      sawTransientFailure = true;
+      continue;
+    }
+
+    if (inserted.status !== "ok") {
+      return internalError();
+    }
+
+    const snapshot = await insertAppointmentService({
+      appointmentId: inserted.id,
+      serviceId: service.id,
+      serviceName: service.name,
       pricePaise: service.pricePaise,
-      holdExpiresAt: holdExpiresAt.toISOString(),
-      manageTokenHash: hashManageToken(manageToken),
+      durationMinutes: service.durationMinutes,
     });
 
-    if (inserted.status !== "token_collision") {
-      break;
+    if (snapshot.status === "error") {
+      // Do not leave a hold without its service snapshot.
+      await deleteAppointment(inserted.id);
+      return internalError();
     }
-  }
 
-  if (inserted.status === "conflict") {
     return {
-      status: "error",
-      error: serviceError(
-        "SLOT_TAKEN",
-        "That time was just taken. Here are the latest times.",
-        409,
-        { alternatives: alternativesFor(availability.data, request.staffId, startsAt) },
-      ),
+      status: "ok",
+      data: {
+        id: inserted.id,
+        staffId: assignment,
+        startsAt: startsAt.toISOString(),
+        blockedUntil: blockedUntil.toISOString(),
+        expiresAt: holdExpiresAt.toISOString(),
+        pricePaise: service.pricePaise,
+        durationMinutes: service.durationMinutes,
+        manageToken,
+      },
     };
   }
 
-  if (inserted.status !== "ok") {
-    return internalError();
-  }
+  return sawTransientFailure ? unavailableError() : internalError();
+}
 
-  const snapshot = await insertAppointmentService({
-    appointmentId: inserted.id,
-    serviceId: service.id,
-    serviceName: service.name,
-    pricePaise: service.pricePaise,
-    durationMinutes: service.durationMinutes,
-  });
-
-  if (snapshot.status === "error") {
-    // Do not leave a hold without its service snapshot.
-    await deleteAppointment(inserted.id);
-    return internalError();
-  }
-
+/** 409 with fresh alternatives for a slot that is no longer free. */
+function slotTaken(
+  availability: AvailabilityResponse,
+  request: CreateHoldRequest,
+  startsAt: Date,
+): ServiceResult<never> {
   return {
-    status: "ok",
-    data: {
-      id: inserted.id,
-      staffId: assignment,
-      startsAt: startsAt.toISOString(),
-      blockedUntil: blockedUntil.toISOString(),
-      expiresAt: holdExpiresAt.toISOString(),
-      pricePaise: service.pricePaise,
-      durationMinutes: service.durationMinutes,
-      manageToken,
-    },
+    status: "error",
+    error: serviceError("SLOT_TAKEN", "That time was just taken. Here are the latest times.", 409, {
+      alternatives: alternativesFor(availability, request.staffId, startsAt),
+    }),
   };
+}
+
+/** Short jittered backoff before the next hold attempt. */
+function retryDelayMs(attempt: number): number {
+  const base = 25 * 2 ** attempt;
+
+  return base + Math.floor(Math.random() * base);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**

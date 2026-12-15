@@ -1,44 +1,84 @@
-import { Phone } from "lucide-react";
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { Suspense } from "react";
 
-import { DevPlaceholder } from "@/components/dev-placeholder";
-import { Button } from "@/components/ui/button";
+import { BookingFlow } from "@/components/booking/booking-flow";
+import { BookingSkeleton } from "@/components/booking/booking-skeleton";
+import { todayKey } from "@/lib/datetime";
 import { t } from "@/lib/messages";
 import { pageMetadata } from "@/lib/seo";
-import { shop } from "@/lib/shop";
+import { getServiceCatalogue, getStaffCatalogue } from "@/lib/server/catalogue";
 
 export const metadata: Metadata = pageMetadata({
-  title: t("site.book.meta.title"),
-  description: t("site.book.meta.description"),
+  title: t("booking.meta.title"),
+  description: t("booking.meta.description"),
   path: "/book",
 });
 
 /**
- * Placeholder for the booking entry point until the booking engine lands in
- * Phase 3. It offers the real phone number instead of a fake booking form.
+ * Fallback zone when the service menu cannot be read. The shop is in India and
+ * the app renders every instant in Asia/Kolkata (docs/AGENTS.md), so this is
+ * the documented default, not a per-visitor guess.
  */
-export default function BookPage() {
+const FALLBACK_TIME_ZONE = "Asia/Kolkata";
+
+/**
+ * Booking page (docs/SPEC.md §9): the customer flow from service to
+ * confirmation. Services, staff and the shop time zone are read on the
+ * server; the client flow then talks to /api/v1 for availability, holds and
+ * the booking itself. Prices and availability are never computed here.
+ */
+export default function BookPage({ searchParams }: PageProps<"/book">) {
   return (
     <main
       id="main-content"
       tabIndex={-1}
-      className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 px-gutter py-12 sm:px-gutter-md sm:py-16"
+      className="mx-auto flex w-full max-w-booking flex-1 flex-col gap-6 px-gutter py-8 sm:px-gutter-md sm:py-12"
     >
-      <header className="flex flex-col gap-3">
+      <header className="flex flex-col gap-2">
         <h1 className="font-heading text-h1 text-foreground sm:text-display">
-          {t("site.book.title")}
+          {t("booking.title")}
         </h1>
-        <p className="max-w-prose text-body text-muted-foreground">{t("site.book.description")}</p>
+        <p className="text-body text-muted-foreground">{t("booking.intro")}</p>
       </header>
-      <div>
-        <Button asChild>
-          <a href={shop.phoneHref}>
-            <Phone aria-hidden="true" />
-            {t("site.actions.callShop")}
-          </a>
-        </Button>
-      </div>
-      <DevPlaceholder label={t("site.book.devPlaceholder")} nodeEnv={process.env.NODE_ENV} />
+
+      <Suspense fallback={<BookingSkeleton />}>
+        <BookingSection searchParams={searchParams} />
+      </Suspense>
     </main>
+  );
+}
+
+async function BookingSection({
+  searchParams,
+}: {
+  searchParams: PageProps<"/book">["searchParams"];
+}) {
+  const params = await searchParams;
+  // The catalogue read and "today" must happen per request: with Cache
+  // Components the shell would otherwise be prerendered with a build-time
+  // clock. This is the documented [dynamic] pattern, and this section is
+  // already inside the page's Suspense boundary.
+  await connection();
+  const preselectedSlug = typeof params.service === "string" ? params.service : undefined;
+  const [servicesResult, staffResult] = await Promise.all([
+    getServiceCatalogue(),
+    getStaffCatalogue(),
+  ]);
+
+  const services = servicesResult.status === "ok" ? servicesResult.data.services : [];
+  const staff = staffResult.status === "ok" ? staffResult.data.staff : [];
+  const timeZone =
+    servicesResult.status === "ok" ? servicesResult.data.timeZone : FALLBACK_TIME_ZONE;
+
+  return (
+    <BookingFlow
+      services={services}
+      staff={staff}
+      timeZone={timeZone}
+      today={todayKey(timeZone)}
+      {...(preselectedSlug === undefined ? {} : { preselectedSlug })}
+      catalogueError={servicesResult.status === "error" || staffResult.status === "error"}
+    />
   );
 }

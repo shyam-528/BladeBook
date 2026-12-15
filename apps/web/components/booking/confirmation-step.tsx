@@ -1,0 +1,109 @@
+"use client";
+
+import type { RefObject } from "react";
+import { CheckCircle2 } from "lucide-react";
+import Link from "next/link";
+
+import { Button } from "@/components/ui/button";
+import type { BookingDetails } from "@/lib/server/bookings";
+import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
+import { t } from "@/lib/messages";
+import { formatPaise } from "@/lib/money";
+
+export interface ConfirmationStepProps {
+  booking: BookingDetails;
+  timeZone: string;
+  consent: { bookingMessages: boolean; marketingMessages: boolean };
+  onBookAnother: () => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+/**
+ * Step 4: the booking exists. Every value shown comes from the confirm
+ * response (server price, duration, assigned barber), never from the earlier
+ * steps. The manage path is My bookings, signed in with the same mobile:
+ * there is no manage-token page in this phase.
+ */
+export function ConfirmationStep({
+  booking,
+  timeZone,
+  consent,
+  onBookAnother,
+  headingRef,
+}: ConfirmationStepProps) {
+  return (
+    <section className="flex flex-col gap-6">
+      <div className="flex flex-col gap-2">
+        <CheckCircle2 aria-hidden="true" className="size-10 text-foreground" />
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="font-heading text-h1 text-foreground sm:text-display"
+        >
+          {t("booking.done.heading")}
+        </h2>
+        <p className="text-body text-muted-foreground">{t("booking.done.intro")}</p>
+      </div>
+
+      <dl className="flex flex-col gap-2 rounded-lg border border-border px-4 py-3 text-small">
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-muted-foreground">{t("booking.done.referenceLabel")}</dt>
+          <dd className="break-all font-mono text-caption">{booking.id}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted-foreground">{formatDateInZone(booking.startsAt, timeZone)}</dt>
+          <dd>{formatTimeInZone(booking.startsAt, timeZone)}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-muted-foreground">
+            {booking.staffName === null
+              ? t("booking.done.barberFallback")
+              : t("booking.done.barberNamed", { barber: booking.staffName })}
+          </dt>
+          <dd>{t("booking.done.duration", { minutes: booking.durationMinutes })}</dd>
+        </div>
+      </dl>
+
+      <section aria-labelledby="confirmed-services" className="flex flex-col gap-2">
+        <h3 id="confirmed-services" className="font-heading text-h3 text-foreground">
+          {t("booking.done.servicesHeading")}
+        </h3>
+        <ul className="flex flex-col gap-1 text-small">
+          {booking.services.map((line, index) => (
+            <li key={`${line.name}-${index}`} className="flex justify-between gap-4">
+              <span>
+                {line.name}
+                {line.quantity > 1 ? ` ×${line.quantity}` : ""}
+              </span>
+              <span className="tabular-nums">{formatPaise(line.pricePaise * line.quantity)}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="flex justify-between gap-4 border-t border-border pt-2 text-label font-medium">
+          <span>{t("booking.done.total")}</span>
+          <span className="tabular-nums">{formatPaise(booking.pricePaise)}</span>
+        </p>
+        <p className="text-small text-muted-foreground">{t("booking.done.payAtShop")}</p>
+      </section>
+
+      <div className="flex flex-col gap-1 text-small">
+        <p>
+          {consent.bookingMessages ? t("booking.done.updatesOn") : t("booking.done.updatesOff")}
+        </p>
+        <p className="text-muted-foreground">{t("booking.done.saveNote")}</p>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button asChild>
+          <Link href="/my-bookings">{t("booking.done.manage")}</Link>
+        </Button>
+        <Button variant="outline" onClick={onBookAnother}>
+          {t("booking.done.bookAnother")}
+        </Button>
+        <Button asChild variant="ghost">
+          <Link href="/">{t("booking.done.home")}</Link>
+        </Button>
+      </div>
+    </section>
+  );
+}

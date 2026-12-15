@@ -46,6 +46,24 @@ describe("POST /api/v1/otp", () => {
     expect(otp.requestOtp).not.toHaveBeenCalled();
   });
 
+  it("passes an explicit session purpose through to the service", async () => {
+    const response = await POST(post({ mobile: "9876543210", purpose: "session" }));
+
+    expect(response.status).toBe(201);
+    expect(otp.requestOtp).toHaveBeenCalledWith({
+      mobile: "+919876543210",
+      ip: null,
+      purpose: "session",
+    });
+  });
+
+  it("rejects an unknown purpose", async () => {
+    const response = await POST(post({ mobile: "9876543210", purpose: "admin" }));
+
+    expect(response.status).toBe(400);
+    expect(otp.requestOtp).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid JSON", async () => {
     const request = new Request("http://localhost/api/v1/otp", {
       method: "POST",
