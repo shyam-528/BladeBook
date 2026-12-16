@@ -8,10 +8,12 @@
  *              https://razorpay.com/docs/api/orders/create/
  * - Links:     POST /v1/payment_links, GET /v1/payment_links/:id
  *              https://razorpay.com/docs/api/payments/payment-links/create-standard/
- * - Payments:  GET /v1/payments/:id
+ * - Payments:  GET /v1/payments/:id, GET /v1/payments?from&to&count&skip
  *              https://razorpay.com/docs/api/payments/fetch-with-id/
- * - Refunds:   POST /v1/payments/:id/refund
+ *              https://razorpay.com/docs/api/payments/fetch-all-payments/
+ * - Refunds:   POST /v1/payments/:id/refund, GET /v1/refunds?from&to&count&skip
  *              https://razorpay.com/docs/api/refunds/create-normal/
+ *              https://razorpay.com/docs/api/refunds/fetch-all/
  * - Webhooks:  HMAC-SHA256 hex of the raw body with the webhook secret
  *              https://razorpay.com/docs/webhooks/validate-test/
  * - Link callback: HMAC-SHA256 hex of
@@ -51,14 +53,23 @@ import {
   type PaymentOrderResult,
   type PaymentProvider,
   type PaymentStatusResult,
+  type ProviderListWindow,
   type ProviderPaymentMethod,
+  type ProviderPaymentRecord,
   type ProviderPaymentStatus,
+  type ProviderRefundRecord,
+  type ProviderRefundStatus,
   type RefundInput,
   type RefundResult,
   type WebhookSignatureInput,
 } from "./types";
 
 export const RAZORPAY_API_BASE_URL = "https://api.razorpay.com/v1";
+
+/** Razorpay's documented maximum page size for the list endpoints. */
+const LIST_PAGE_SIZE = 100;
+/** Safety cap: 100 pages is 10,000 records for one day, far beyond a barber shop. */
+const MAX_LIST_PAGES = 100;
 
 /** Razorpay's documented maximum length for receipt/reference_id. */
 const MAX_REFERENCE_LENGTH = 40;
@@ -229,6 +240,93 @@ function sanitizeNotes(
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
+/** String-only notes from a provider entity; other value types are dropped. */
+function mapNotes(value: unknown): Record<string, string> | undefined {
+  const record = asRecord(value);
+
+  if (record === null) {
+    return undefined;
+  }
+
+  const entries = Object.entries(record).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string",
+  );
+
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+/** A UNIX timestamp in seconds (as every Razorpay entity sends it) as ISO UTC. */
+function unixSecondsToIso(seconds: number): string {
+  return new Date(seconds * 1000).toISOString();
+}
+
+function mapRefundStatus(value: string): ProviderRefundStatus {
+  return value === "processed" ? "processed" : value === "failed" ? "failed" : "pending";
+}
+
+/**
+ * Maps one payment from `GET /v1/payments` (the list entity). Only ids,
+ * amounts and statuses are read: never card, bank or UPI details.
+ */
+function mapListedPayment(record: Record<string, unknown>): ProviderPaymentRecord {
+  const providerPaymentId = requireString(record, "id");
+  const amountPaise = asNumber(record.amount);
+  const createdAt = asNumber(record.created_at);
+
+  if (amountPaise === undefined || createdAt === undefined) {
+    throw new PaymentProviderError(
+      "invalid_response",
+      "A listed payment is missing its amount or creation time",
+    );
+  }
+
+  const amountRefundedPaise = asNumber(record.amount_refunded) ?? 0;
+  const providerStatus = asString(record.status) ?? "unknown";
+  const orderId = asString(record.order_id);
+  const linkId = asString(record.payment_link_id);
+  const notes = mapNotes(record.notes);
+
+  return {
+    providerPaymentId,
+    amountPaise,
+    amountRefundedPaise,
+    status: mapPaymentStatus(providerStatus, amountPaise, amountRefundedPaise),
+    providerStatus,
+    createdAt: unixSecondsToIso(createdAt),
+    currency: PAYMENT_CURRENCY,
+    ...(orderId === undefined ? {} : { orderId }),
+    ...(linkId === undefined ? {} : { linkId }),
+    ...(notes === undefined ? {} : { notes }),
+  };
+}
+
+/** Maps one refund from `GET /v1/refunds`; `payment_id` is the parent payment. */
+function mapListedRefund(record: Record<string, unknown>): ProviderRefundRecord {
+  const providerRefundId = requireString(record, "id");
+  const providerPaymentId = requireString(record, "payment_id");
+  const amountPaise = asNumber(record.amount);
+  const createdAt = asNumber(record.created_at);
+
+  if (amountPaise === undefined || createdAt === undefined) {
+    throw new PaymentProviderError(
+      "invalid_response",
+      "A listed refund is missing its amount or creation time",
+    );
+  }
+
+  const providerStatus = asString(record.status) ?? "pending";
+
+  return {
+    providerRefundId,
+    providerPaymentId,
+    amountPaise,
+    status: mapRefundStatus(providerStatus),
+    providerStatus,
+    createdAt: unixSecondsToIso(createdAt),
+    currency: PAYMENT_CURRENCY,
+  };
+}
+
 export function createRazorpayProvider(config: RazorpayProviderConfig): PaymentProvider {
   const keyId = config.keyId.trim();
   const keySecret = config.keySecret.trim();
@@ -312,6 +410,56 @@ export function createRazorpayProvider(config: RazorpayProviderConfig): PaymentP
     }
 
     return record;
+  }
+
+  /**
+   * Reads every page of a list endpoint for the window.
+   *
+   * Razorpay pages with `count` (max 100) and `skip`; the loop stops at the
+   * first short page. `to` is exclusive in our window, so the provider's
+   * inclusive second filter ends one second before it. A provider that keeps
+   * returning full pages past the cap is reported as an error rather than
+   * silently truncated.
+   */
+  async function listAll(
+    path: string,
+    window: ProviderListWindow,
+  ): Promise<Record<string, unknown>[]> {
+    const fromMs = window.from.getTime();
+    const toMs = window.to.getTime();
+
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) {
+      throw new PaymentProviderError("invalid_request", "The list window is not a valid range");
+    }
+
+    const from = Math.floor(fromMs / 1000);
+    const to = Math.ceil(toMs / 1000) - 1;
+    const items: Record<string, unknown>[] = [];
+
+    for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+      const record = await request(
+        "GET",
+        `${path}?from=${from}&to=${to}&count=${LIST_PAGE_SIZE}&skip=${page * LIST_PAGE_SIZE}`,
+      );
+      const pageItems = Array.isArray(record.items) ? record.items : [];
+
+      for (const item of pageItems) {
+        const entry = asRecord(item);
+
+        if (entry !== null) {
+          items.push(entry);
+        }
+      }
+
+      if (pageItems.length < LIST_PAGE_SIZE) {
+        return items;
+      }
+    }
+
+    throw new PaymentProviderError(
+      "invalid_response",
+      "The payment provider returned more records than expected for one day",
+    );
   }
 
   function verifyWebhookSignature(input: WebhookSignatureInput): boolean {
@@ -512,5 +660,17 @@ export function createRazorpayProvider(config: RazorpayProviderConfig): PaymentP
 
     verifyWebhookSignature,
     verifyPaymentLinkCallback,
+
+    async listPaymentsForDay(window: ProviderListWindow): Promise<ProviderPaymentRecord[]> {
+      const items = await listAll("/payments", window);
+
+      return items.map(mapListedPayment);
+    },
+
+    async listRefundsForDay(window: ProviderListWindow): Promise<ProviderRefundRecord[]> {
+      const items = await listAll("/refunds", window);
+
+      return items.map(mapListedRefund);
+    },
   };
 }

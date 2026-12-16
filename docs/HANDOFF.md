@@ -1,14 +1,14 @@
 # Handoff: continue BladeBook on another machine
 
-Last updated: 2026-12-15. Phase 3 complete and approved. Phase 4 (payments) is in progress - T1-T3 done, paused at the developer's request. Next: T4 refunds/receipts, T5 reconciliation, T6 tester + reviewer.
+Last updated: 2026-12-16. Phase 4 (payments) is COMPLETE and awaiting developer approval. Next: Phase 5 (automation engine) after approval.
 
 ## 1. Current phase and task
 
 - **Phase:** 3 - Booking engine (approved).
 - **Phase 3:** COMPLETE and approved (T1-T9b: slot engine, holds, OTP, reschedule/cancel, queue/waitlist, sessions, real-DB concurrency test, booking UI).
-- **Phase 4 done:** T1 payment domain + provider abstraction, T2 payment flows/links (held until paid), T3 Razorpay webhook (signature, de-dup, settlement, late-payment refund, A12/A13 outbox).
-- **In progress:** none - paused after T3.
-- **Next:** T4 refunds/receipts, T5 daily reconciliation, T6 tester + reviewer, then approval.
+- **Phase 4:** COMPLETE (T1-T6b: payment domain/provider abstraction, payment flows/links held until paid, Razorpay webhook with signature/de-dup/late-payment refund, refunds/receipts/A12/A13, daily reconciliation, real-stack acceptance 59/59, review with no blockers).
+- **In progress:** none.
+- **Next:** developer approval, then Phase 5 (automation engine and booking messages).
 
 ## 2. Half-finished work
 
@@ -45,9 +45,9 @@ pnpm test:e2e
 - `pnpm db:seed` loads synthetic demo data (blocked in production).
 - `pnpm db:reset` requires Docker Desktop.
 - `.env.local` is not committed: copy `.env.example` and fill local Supabase values from `pnpm exec supabase status`.
-- **Test status:** subagent run at the end of T3: lint, typecheck, 912 unit tests, build and all SQL suites pass. The lead's last own run was at the end of Phase 3 (738 tests); re-run the commands above after resuming. E2E last: 45 passed, 2 conditional skips.
+- **Test status:** final lead run at the end of Phase 4: lint, typecheck, 993 unit tests and build all pass. Real-stack Phase 4 acceptance: 59/59. E2E last: 46 passed, 1 skipped.
 - **Important:** the uncommitted work will not be in a fresh clone until you commit and push (agents never push):
-  `git add -A; git commit -m "Phase 3 complete + Phase 4 payments (T1-T3)"; git push`
+  `git add -A; git commit -m "Phase 4: payments"; git push`
 
 ## 5. Open questions waiting on the developer/owner
 
@@ -61,4 +61,4 @@ pnpm test:e2e
 
 ## 6. First prompt for a new session
 
-> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md. Phase 3 is approved and Phase 4 (payments) is paused after T3. Continue Phase 4 with T4 (refunds/receipts + A12/A13), then T5 daily reconciliation, T6 tester + reviewer. Keep one writing subagent at a time and stop for approval at the end of the phase.
+> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md. Phase 4 (payments) is complete and awaiting approval. If I approve it, start Phase 5 (automation engine and booking messages) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.

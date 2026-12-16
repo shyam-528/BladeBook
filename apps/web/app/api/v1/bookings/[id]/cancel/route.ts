@@ -8,9 +8,10 @@ import { cancelBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  *
  * Body: { reason? } (optional). Authenticated by the manage token
  * (`Authorization: Bearer <token>` or `X-Manage-Token`), never by OTP.
- * Cancels any time before the start; after the free window the response says
- * `late: true` and the refund decision stays with Phase 4. Cancelling twice is
- * a success. Rate limited per IP with the manage-attempt bucket.
+ * Cancels any time before the start; inside the free window a paid booking is
+ * refunded, after it the response says `late: true` and nothing is refunded by
+ * default. Cancelling twice is a success. Rate limited per IP with the
+ * manage-attempt bucket.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;

@@ -380,6 +380,23 @@ export const updatePreferencesSchema = z
 
 export type UpdatePreferencesBody = z.infer<typeof updatePreferencesSchema>;
 
+/**
+ * `POST /api/v1/jobs/reconcile-payments` (secret-authenticated).
+ *
+ * `day` is a shop-calendar date; omitted means yesterday. `refresh` computes
+ * a new report instead of replaying the stored one.
+ */
+export const reconcilePaymentsJobSchema = z.object({
+  day: z
+    .string()
+    .trim()
+    .refine(isLocalDate, { message: "day must be a real date, YYYY-MM-DD" })
+    .optional(),
+  refresh: z.boolean("refresh must be a boolean").optional(),
+});
+
+export type ReconcilePaymentsJobBody = z.infer<typeof reconcilePaymentsJobSchema>;
+
 /** Flat `field -> first message` map for the API error body. */
 export function zodFieldErrors(error: z.ZodError): Record<string, string> {
   const fields: Record<string, string> = {};

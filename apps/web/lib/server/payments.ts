@@ -1,16 +1,23 @@
 import {
   decideBookingPayment,
+  decideRefund,
+  isPaidStatus,
   type PaymentAmountDecision,
   type PaymentPurpose,
   type PaymentStatus,
+  type RefundReason,
 } from "@/lib/domain/payments";
+import { buildReceipt, receiptNumberFor, type Receipt } from "@/lib/domain/receipt";
 import {
   attachCustomerToHold,
   extendHoldForPayment,
   findAppointmentById,
   findCustomerById,
+  findStaffName,
   getBookingSettings,
   confirmAppointmentAfterPayment,
+  listAppointmentServices,
+  SETTINGS_DEFAULTS,
   type AppointmentRecord,
   type BookingSettings,
   type CustomerDetails,
@@ -18,14 +25,17 @@ import {
 import {
   findPaymentById,
   findPaymentByIdempotencyKey,
-  findRefundByIdempotencyKey,
   insertPayment,
   insertRefund,
   listPaymentsByAppointment,
+  listRefundsByPayment,
   transitionPaymentStatus,
+  updateRefundStatus,
   type PaymentRecord,
+  type RefundRecord,
   type RefundStatus,
 } from "@/lib/data/payments";
+import { shop } from "@/lib/shop";
 import { selectPaymentProvider } from "@/lib/integrations/payments";
 import {
   isPaymentProviderError,
@@ -66,16 +76,43 @@ import { isUuid } from "@/lib/server/validation";
  * (`booking:<appointment id>:<purpose>`), with `:r<n>` for a new attempt after a
  * terminal failure. The `payments.idempotency_key` unique column is the second
  * guard: two concurrent requests end up on one row and one provider object.
+ *
+ * ## Refunds and receipts (T4)
+ *
+ * A refund stores its intent first (`pending` row with key `refund:<payment
+ * id>`, or `:r<n>` after an earlier one) and only then calls the provider, so a
+ * timeout can never lose the refund: the next attempt retries the same key.
+ * Cancelling a paid booking inside the free window refunds it
+ * (`refundForCancellation`, decided by `decideRefund`); a late cancellation
+ * refunds nothing. Receipts are built from stored rows by
+ * `buildReceiptForPayment` and read through `getPaymentReceipt`.
  */
 
 const MAX_TOKEN_LENGTH = 200;
 const MINUTE_MS = 60_000;
 
 /** Payment rows that still await money: returned as-is instead of a new link. */
-const OPEN_PAYMENT_STATUSES: ReadonlySet<PaymentStatus> = new Set(["created", "pending", "authorized"]);
+const OPEN_PAYMENT_STATUSES: ReadonlySet<PaymentStatus> = new Set([
+  "created",
+  "pending",
+  "authorized",
+]);
 
 /** Payment rows whose money arrived: nothing more to collect. */
-const PAID_PAYMENT_STATUSES: ReadonlySet<PaymentStatus> = new Set(["captured", "partially_refunded"]);
+const PAID_PAYMENT_STATUSES: ReadonlySet<PaymentStatus> = new Set([
+  "captured",
+  "partially_refunded",
+]);
+
+/**
+ * Payment rows that may still confirm their appointment. A fully refunded
+ * payment is deliberately absent: its money is gone, so a late duplicate of
+ * the capture event must never confirm a held slot.
+ */
+const CONFIRMABLE_PAYMENT_STATUSES: ReadonlySet<PaymentStatus> = new Set([
+  "captured",
+  "partially_refunded",
+]);
 
 export interface PaymentSummary {
   paymentId: string;
@@ -647,6 +684,125 @@ export async function checkPaymentCallback(
 }
 
 // ---------------------------------------------------------------------------
+// Receipts (T4)
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds the payment receipt of one appointment from stored data only.
+ *
+ * The service lines, the price snapshot, the payments and their refunds all
+ * come from the database; nothing is taken from the client. The pure rules
+ * (totals, GST note, printable page) live in lib/domain/receipt.ts. A
+ * cancelled appointment is shown with a cancellation discount, so a refunded
+ * deposit never leaves a phantom balance.
+ */
+export async function buildReceiptForPayment(
+  paymentId: string,
+  now: Date = new Date(),
+): Promise<ServiceResult<Receipt>> {
+  const payment = await findPaymentById(paymentId);
+
+  if (payment.status === "error") {
+    return internalError();
+  }
+
+  if (payment.data === null || payment.data.appointmentId === null) {
+    return paymentNotFound();
+  }
+
+  const appointmentId = payment.data.appointmentId;
+  const appointment = await findAppointmentById(appointmentId);
+
+  if (appointment.status === "error") {
+    return internalError();
+  }
+
+  if (appointment.data === null) {
+    return bookingNotFound();
+  }
+
+  const [services, staffName, payments, settings] = await Promise.all([
+    listAppointmentServices(appointmentId),
+    findStaffName(appointment.data.staffId),
+    listPaymentsByAppointment(appointmentId),
+    getBookingSettings(),
+  ]);
+
+  if (services.status === "error" || staffName.status === "error" || payments.status === "error") {
+    return internalError();
+  }
+
+  const refunds: RefundRecord[] = [];
+
+  for (const row of payments.data) {
+    const rows = await listRefundsByPayment(row.id);
+
+    if (rows.status === "error") {
+      return internalError();
+    }
+
+    refunds.push(...rows.data);
+  }
+
+  return {
+    status: "ok",
+    data: buildReceipt({
+      receiptNumber: receiptNumberFor(payment.data.id),
+      issuedAt: now,
+      timeZone: settings.status === "ok" ? settings.data.timeZone : SETTINGS_DEFAULTS.timeZone,
+      shop: { name: shop.name, address: shop.address, phone: shop.phoneDisplay },
+      appointment: {
+        id: appointment.data.id,
+        status: appointment.data.status,
+        startsAt: appointment.data.startsAt,
+        staffName: staffName.data,
+        pricePaise: appointment.data.pricePaise,
+        services: services.data.map((line) => ({
+          name: line.serviceName,
+          pricePaise: line.pricePaise,
+          quantity: line.quantity,
+        })),
+      },
+      payments: payments.data.map((row) => ({
+        id: row.id,
+        purpose: row.purpose,
+        status: row.status,
+        amountPaise: row.amountPaise,
+        method: row.method,
+        createdAt: row.createdAt,
+      })),
+      refunds: refunds.map((row) => ({
+        id: row.id,
+        paymentId: row.paymentId,
+        amountPaise: row.amountPaise,
+        status: row.status,
+        createdAt: row.createdAt,
+        processedAt: row.processedAt,
+      })),
+    }),
+  };
+}
+
+/**
+ * GET /api/v1/payments/[id]/receipt: the receipt of one payment, authenticated
+ * by its appointment's manage token or the owning customer's session - the
+ * same ownership check as every other payment read.
+ */
+export async function getPaymentReceipt(
+  token: string,
+  paymentId: string,
+  now: Date = new Date(),
+): Promise<ServiceResult<Receipt>> {
+  const authorized = await authorizePayment(token, paymentId, now);
+
+  if (authorized.status === "error") {
+    return authorized;
+  }
+
+  return buildReceiptForPayment(paymentId, now);
+}
+
+// ---------------------------------------------------------------------------
 // Settlement (webhook only - T3)
 // ---------------------------------------------------------------------------
 
@@ -672,12 +828,18 @@ export interface PaymentSettlementResult {
   appointmentId: string | null;
   alternatives?: { startsAt: string; staffId: string }[];
   refundId?: string | null;
+  /** Status of the refund that was attempted, when one was. */
+  refundStatus?: RefundStatus;
+  /** Amount of that refund, in paise. */
+  refundAmountPaise?: number;
 }
 
 interface RefundOutcome {
   refundId: string | null;
   providerRefundId: string | null;
   status: RefundStatus;
+  /** Amount this refund covers, in paise. */
+  amountPaise: number;
   replayed: boolean;
 }
 
@@ -721,16 +883,17 @@ export async function settlePaymentSuccess(
   let settled = payment;
 
   if (transitioned.data === "conflict") {
-    // Another writer moved the row first. Continue only when it is paid now:
-    // that is the same event delivered twice, and the appointment may still
-    // need its confirmation.
+    // Another writer moved the row first. Continue only when the money is
+    // still held: that is the same event delivered twice, and the appointment
+    // may still need its confirmation. A refunded payment must never confirm
+    // one - its refund path already settled the appointment.
     const again = await findPaymentById(payment.id);
 
     if (again.status !== "ok" || again.data === null) {
       return { outcome: "failed", paymentId: payment.id, appointmentId: payment.appointmentId };
     }
 
-    if (!PAID_PAYMENT_STATUSES.has(again.data.status)) {
+    if (!CONFIRMABLE_PAYMENT_STATUSES.has(again.data.status)) {
       return { outcome: "ignored", paymentId: payment.id, appointmentId: payment.appointmentId };
     }
 
@@ -799,12 +962,19 @@ async function refundAndOfferAlternatives(
   const alternatives = await alternativesForAppointment(appointment, now);
   const refunded = await refundPayment(payment, reason, now);
 
-  if (refunded.status === "error") {
+  if (refunded.status === "error" || refunded.data.status !== "processed") {
     return {
       outcome: "refund_pending",
       paymentId: payment.id,
       appointmentId: appointment.id,
       alternatives,
+      ...(refunded.status === "ok"
+        ? {
+            refundId: refunded.data.refundId,
+            refundStatus: refunded.data.status,
+            refundAmountPaise: refunded.data.amountPaise,
+          }
+        : {}),
     };
   }
 
@@ -814,58 +984,171 @@ async function refundAndOfferAlternatives(
     appointmentId: appointment.id,
     alternatives,
     refundId: refunded.data.refundId,
+    refundStatus: refunded.data.status,
+    refundAmountPaise: refunded.data.amountPaise,
   };
 }
 
+/** Money already promised to refunds: processed or still pending. */
+function committedRefundPaise(refunds: readonly RefundRecord[]): number {
+  return refunds.reduce(
+    (sum, row) => sum + (row.status === "failed" ? 0 : Math.max(0, row.amountPaise)),
+    0,
+  );
+}
+
+/** Money the provider has actually returned. */
+function processedRefundPaise(refunds: readonly RefundRecord[]): number {
+  return refunds.reduce(
+    (sum, row) => sum + (row.status === "processed" ? Math.max(0, row.amountPaise) : 0),
+    0,
+  );
+}
+
 /**
- * Refunds one payment in full, idempotently: the provider key is
- * `refund:<payment id>` and the refunds.idempotency_key unique column stores
- * the same key, so a retried webhook never refunds twice.
+ * The next free refund key for a payment. The first refund uses the documented
+ * `refund:<payment id>`; a later one (after an earlier partial refund) gets
+ * `:r2`, `:r3`, ... Deterministic for the rows read, so a retry computes the
+ * same key and the unique column stops a double refund.
+ */
+function nextRefundKey(paymentId: string, refunds: readonly RefundRecord[]): string {
+  const base = `refund:${paymentId}`;
+  const used = new Set(refunds.map((row) => row.idempotencyKey));
+
+  if (!used.has(base)) {
+    return base;
+  }
+
+  let attempt = 2;
+
+  while (used.has(`${base}:r${attempt}`)) {
+    attempt += 1;
+  }
+
+  return `${base}:r${attempt}`;
+}
+
+/**
+ * Advances the payment to refunded or partially_refunded after money moved.
+ * The guarded writer makes a stale or duplicate move a no-op, never a
+ * regression.
+ */
+async function syncRefundedStatus(
+  payment: PaymentRecord,
+  processedPaise: number,
+  now: Date,
+): Promise<ServiceResult<true>> {
+  if (processedPaise <= 0) {
+    return { status: "ok", data: true };
+  }
+
+  const target: PaymentStatus =
+    processedPaise >= payment.amountPaise ? "refunded" : "partially_refunded";
+  const transitioned = await transitionPaymentStatus({
+    id: payment.id,
+    to: target,
+    nowIso: now.toISOString(),
+    providerStatus: "refunded",
+  });
+
+  return transitioned.status === "error" ? refundFailed() : { status: "ok", data: true };
+}
+
+/**
+ * Refunds a payment idempotently and durably.
+ *
+ * The intent is stored before the money moves: a `pending` refund row with a
+ * deterministic idempotency key exists before the provider is called. If the
+ * provider times out, that row is the intent - the next attempt (webhook
+ * retry, cancel replay or reconciliation) finds it and retries with the same
+ * key, which the provider de-duplicates. A provider failure after the row
+ * exists is therefore reported as `pending`, not as a lost refund.
+ *
+ * Already committed money (processed or pending refunds) is never refunded
+ * twice: a payment with an earlier partial refund only gets the remainder.
  */
 async function refundPayment(
   payment: PaymentRecord,
   reason: string,
   now: Date,
 ): Promise<ServiceResult<RefundOutcome>> {
-  const idempotencyKey = `refund:${payment.id}`;
-  const existing = await findRefundByIdempotencyKey(idempotencyKey);
+  const rows = await listRefundsByPayment(payment.id);
 
-  if (existing.status === "error") {
+  if (rows.status === "error") {
     return refundFailed();
   }
 
-  if (existing.data !== null) {
-    // A previous attempt stored the refund but may have died before the
-    // payment transition. Finish it; the optimistic guard makes it a no-op
-    // when it already happened.
-    if (existing.data.status === "processed") {
-      const transitioned = await transitionPaymentStatus({
-        id: payment.id,
-        to: "refunded",
-        nowIso: now.toISOString(),
-        providerStatus: "refunded",
-      });
+  const refunds = rows.data;
+  const processed = processedRefundPaise(refunds);
+  const remaining = Math.max(0, payment.amountPaise - committedRefundPaise(refunds));
+  const pending = refunds.find((row) => row.status === "pending");
 
-      if (transitioned.status === "error") {
-        return refundFailed();
-      }
+  if (pending === undefined && remaining === 0) {
+    // Everything was refunded already: only finish a missed status update.
+    const synced = await syncRefundedStatus(payment, processed, now);
+
+    if (synced.status === "error") {
+      return synced;
     }
+
+    const last = refunds[0];
 
     return {
       status: "ok",
       data: {
-        refundId: existing.data.id,
-        providerRefundId: existing.data.providerRefundId,
-        status: existing.data.status,
+        refundId: last?.id ?? null,
+        providerRefundId: last?.providerRefundId ?? null,
+        status: last?.status ?? "processed",
+        amountPaise: last?.amountPaise ?? 0,
         replayed: true,
       },
     };
   }
 
+  let refund = pending;
+  let replayed = true;
+
+  if (refund === undefined) {
+    const inserted = await insertRefund({
+      paymentId: payment.id,
+      amountPaise: remaining,
+      reason,
+      status: "pending",
+      idempotencyKey: nextRefundKey(payment.id, refunds),
+    });
+
+    if (inserted.status === "error") {
+      return refundFailed();
+    }
+
+    refund = inserted.data.refund;
+    replayed = !inserted.data.inserted;
+  }
+
+  const amount = Math.min(refund.amountPaise, Math.max(0, payment.amountPaise - processed));
+
+  if (amount <= 0) {
+    const synced = await syncRefundedStatus(payment, processed, now);
+
+    return synced.status === "error"
+      ? synced
+      : {
+          status: "ok",
+          data: {
+            refundId: refund.id,
+            providerRefundId: refund.providerRefundId,
+            status: refund.status,
+            amountPaise: refund.amountPaise,
+            replayed,
+          },
+        };
+  }
+
   const provider = paymentProvider();
 
   if (provider.status === "error") {
-    return provider;
+    // The intent row exists; retry when the provider is configured again.
+    return pendingOutcome(refund, amount, replayed);
   }
 
   let providerPaymentId = payment.providerPaymentId;
@@ -873,7 +1156,7 @@ async function refundPayment(
   if (providerPaymentId === null) {
     // The webhook normally carries it; fall back to the provider's view.
     if (payment.providerLinkId === null && payment.providerOrderId === null) {
-      return refundFailed();
+      return pendingOutcome(refund, amount, replayed);
     }
 
     try {
@@ -883,13 +1166,13 @@ async function refundPayment(
       });
 
       providerPaymentId = status.providerPaymentId ?? null;
-    } catch (error) {
-      return providerFailure(error);
+    } catch {
+      return pendingOutcome(refund, amount, replayed);
     }
   }
 
   if (providerPaymentId === null) {
-    return refundFailed();
+    return pendingOutcome(refund, amount, replayed);
   }
 
   let result;
@@ -897,49 +1180,207 @@ async function refundPayment(
   try {
     result = await provider.data.refund({
       providerPaymentId,
-      amountPaise: payment.amountPaise,
-      idempotencyKey,
+      amountPaise: amount,
+      idempotencyKey: refund.idempotencyKey,
       reason,
     });
-  } catch (error) {
-    return providerFailure(error);
+  } catch {
+    // Keep the pending row: retrying with the same key is safe.
+    return pendingOutcome(refund, amount, replayed);
   }
 
-  const refundStatus: RefundStatus = result.status;
-  const inserted = await insertRefund({
-    paymentId: payment.id,
+  const updated = await updateRefundStatus(refund.id, {
+    status: result.status,
     providerRefundId: result.providerRefundId,
-    amountPaise: result.amountPaise,
-    reason,
-    status: refundStatus,
-    idempotencyKey,
-    processedAt: refundStatus === "processed" ? now.toISOString() : null,
+    fromStatus: "pending",
+    ...(result.status === "processed" ? { processedAt: now.toISOString() } : {}),
   });
 
-  if (inserted.status === "error") {
+  if (updated.status === "error") {
     return refundFailed();
   }
 
-  if (refundStatus === "processed") {
-    const transitioned = await transitionPaymentStatus({
-      id: payment.id,
-      to: "refunded",
-      nowIso: now.toISOString(),
-      providerStatus: "refunded",
-    });
+  if (result.status === "processed" && updated.data) {
+    const synced = await syncRefundedStatus(payment, processed + amount, now);
 
-    if (transitioned.status === "error") {
-      return refundFailed();
+    if (synced.status === "error") {
+      return synced;
     }
   }
 
   return {
     status: "ok",
     data: {
-      refundId: inserted.data.refund.id,
+      refundId: refund.id,
       providerRefundId: result.providerRefundId,
-      status: refundStatus,
-      replayed: !inserted.data.inserted,
+      status: result.status,
+      amountPaise: amount,
+      replayed,
+    },
+  };
+}
+
+/** The stored intent could not be completed yet; the same key retries it. */
+function pendingOutcome(
+  refund: RefundRecord,
+  amountPaise: number,
+  replayed: boolean,
+): ServiceResult<RefundOutcome> {
+  return {
+    status: "ok",
+    data: {
+      refundId: refund.id,
+      providerRefundId: refund.providerRefundId,
+      status: "pending",
+      amountPaise,
+      replayed,
+    },
+  };
+}
+
+export interface CancellationRefundInput {
+  appointmentId: string;
+  /** The appointment start, an ISO instant. */
+  startsAt: string;
+  freeCancelHours: number;
+  now: Date;
+}
+
+export type CancellationRefundStatus = "none" | "pending" | "processed" | "failed";
+
+export interface CancellationRefundSummary {
+  status: CancellationRefundStatus;
+  /** Amount this attempt refunded or kept in flight, in paise. */
+  amountPaise: number;
+  refundIds: string[];
+  /** decideRefund's reason (nothing_paid, free_cancel_window, ...). */
+  reason: RefundReason;
+}
+
+/**
+ * Refunds the captured money of a cancelled appointment.
+ *
+ * Called after the cancel was persisted, in both cancel flows. Every paid
+ * payment of the appointment is refunded only when `decideRefund` says the
+ * cancellation is inside the free window (SPEC §6, docs/SHOP.md "Full refund
+ * if cancelled 2 hours before"); a late cancellation refunds nothing. A
+ * pending refund is completed even after the window closed, because the money
+ * was promised while it was open.
+ *
+ * The refund itself is idempotent (see `refundPayment`), so a repeated cancel
+ * request can finish a pending refund but never starts a second one. A
+ * provider failure is reported as `pending`, not as an error: the intent row
+ * is stored and retried.
+ */
+export async function refundForCancellation(
+  input: CancellationRefundInput,
+): Promise<ServiceResult<CancellationRefundSummary>> {
+  const payments = await listPaymentsByAppointment(input.appointmentId);
+
+  if (payments.status === "error") {
+    return internalError();
+  }
+
+  const summary: CancellationRefundSummary = {
+    status: "none",
+    amountPaise: 0,
+    refundIds: [],
+    reason: "nothing_paid",
+  };
+  const statuses: CancellationRefundStatus[] = [];
+
+  for (const payment of payments.data) {
+    if (!isPaidStatus(payment.status)) {
+      continue;
+    }
+
+    const rows = await listRefundsByPayment(payment.id);
+
+    if (rows.status === "error") {
+      return withRefundContext(internalError(), payment);
+    }
+
+    const decision = decideRefund({
+      startsAt: input.startsAt,
+      now: input.now,
+      paidPaise: payment.amountPaise,
+      alreadyRefundedPaise: committedRefundPaise(rows.data),
+      freeCancelHours: input.freeCancelHours,
+    });
+    const pending = rows.data.find((row) => row.status === "pending");
+
+    if (!decision.eligible && pending === undefined) {
+      // Nothing left to refund. Still finish a payment-status update a
+      // crashed earlier attempt may have missed, and report what exists.
+      const processed = processedRefundPaise(rows.data);
+
+      if (processed > 0) {
+        const synced = await syncRefundedStatus(payment, processed, input.now);
+
+        if (synced.status === "error") {
+          return withRefundContext(synced, payment);
+        }
+
+        statuses.push("processed");
+        summary.amountPaise += processed;
+        summary.refundIds.push(
+          ...rows.data.filter((row) => row.status === "processed").map((row) => row.id),
+        );
+      }
+
+      if (summary.status === "none") {
+        summary.reason = decision.reason;
+      }
+
+      continue;
+    }
+
+    summary.reason = decision.reason;
+
+    const refunded = await refundPayment(payment, "customer_cancelled", input.now);
+
+    if (refunded.status === "error") {
+      return withRefundContext(refunded, payment);
+    }
+
+    statuses.push(refunded.data.status);
+    summary.amountPaise += refunded.data.amountPaise;
+
+    if (refunded.data.refundId !== null) {
+      summary.refundIds.push(refunded.data.refundId);
+    }
+  }
+
+  if (statuses.includes("pending")) {
+    summary.status = "pending";
+  } else if (statuses.includes("failed")) {
+    summary.status = "failed";
+  } else if (statuses.includes("processed")) {
+    summary.status = "processed";
+  }
+
+  return { status: "ok", data: summary };
+}
+
+/**
+ * Attaches the payment and appointment ids to a refund error, so the caller
+ * (the cancel flow) can audit exactly what failed. A pending intent row is
+ * already stored by then when the failure came after it; the same idempotency
+ * key retries it.
+ */
+function withRefundContext<T>(
+  result: ServiceResult<T>,
+  payment: PaymentRecord,
+): ServiceResult<T> {
+  if (result.status === "ok") {
+    return result;
+  }
+
+  return {
+    status: "error",
+    error: {
+      ...result.error,
+      details: { appointmentId: payment.appointmentId, paymentId: payment.id },
     },
   };
 }

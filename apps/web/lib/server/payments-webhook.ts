@@ -26,9 +26,10 @@ import {
   type WebhookEventStatus,
 } from "@/lib/data/webhooks";
 import { isPaidStatus } from "@/lib/domain/payments";
+import { receiptNumberFor } from "@/lib/domain/receipt";
 import { selectPaymentProvider } from "@/lib/integrations/payments";
 import { type PaymentProvider } from "@/lib/integrations/payments/types";
-import { settlePaymentSuccess } from "@/lib/server/payments";
+import { buildReceiptForPayment, settlePaymentSuccess } from "@/lib/server/payments";
 
 /**
  * Razorpay webhook handling (Phase 4 T3).
@@ -51,8 +52,13 @@ import { settlePaymentSuccess } from "@/lib/server/payments";
  *    `canTransitionPayment` and the optimistic status update, so a replayed or
  *    out-of-order event can never regress a captured payment or refund twice
  *    (the refund idempotency key is `refund:<payment id>`).
- * 4. Enqueue the A12 receipt / A13 refund outbox rows. Phase 5 sends them; this
- *    module never sends a message.
+ * 4. Enqueue the A12 receipt / A13 refund outbox rows. The payload carries what
+ *    the Phase 5 sender needs (A12: the receipt, its number and path; A13: the
+ *    refund status and amount) and the dedupe key
+ *    `<rule>:<appointment>:<payment or refund>` keeps one row per message, so a
+ *    replayed webhook enqueues nothing new. The worker re-checks the current
+ *    status before sending. Phase 5 sends them; this module never sends a
+ *    message.
  *
  * ## Status codes
  *
@@ -300,7 +306,9 @@ async function handlePaymentCaptured(
 
   switch (settlement.outcome) {
     case "confirmed":
-    case "already_settled":
+    case "already_settled": {
+      const receipt = await buildReceiptForPayment(payment.id, now);
+
       return enqueueForRule({
         ruleCode: RULE_A12,
         appointmentId: payment.appointmentId,
@@ -312,11 +320,25 @@ async function handlePaymentCaptured(
           amountPaise: payment.amountPaise,
           purpose: payment.purpose,
           status: "captured",
+          capturedAt: now.toISOString(),
+          receiptNumber: receiptNumberFor(payment.id),
+          receiptPath: `/api/v1/payments/${payment.id}/receipt`,
+          // The full receipt for the sender; null when it could not be built
+          // (the sender can still fetch receiptPath). Never fails the webhook.
+          receipt: receipt.status === "ok" ? receipt.data : null,
         },
         now,
       });
+    }
     case "refunded":
-      return enqueueRefundNotice(payment, settlement.refundId ?? null, now);
+      return enqueueRefundNotice(
+        payment,
+        settlement.refundId ?? null,
+        settlement.refundStatus ?? "processed",
+        settlement.refundAmountPaise ?? payment.amountPaise,
+        settlement.alternatives,
+        now,
+      );
     case "refund_pending":
       // The customer's money must come back; the provider is down. Razorpay
       // retries and the refund idempotency key makes the retry safe.
@@ -478,7 +500,10 @@ async function handleRefund(payload: Record<string, unknown>, now: Date): Promis
       paymentId: payment.id,
       appointmentId: payment.appointmentId,
       amountPaise,
-      status,
+      refundStatus: status,
+      providerRefundId: refund.providerRefundId,
+      processedAt: refund.processedAt,
+      receiptNumber: receiptNumberFor(payment.id),
     },
     now,
   });
@@ -582,11 +607,23 @@ async function recordRefund(input: {
 // Outbox (A12/A13): enqueue only, never send
 // ---------------------------------------------------------------------------
 
+/**
+ * How many alternative starts an A13 payload carries. The message offers a few
+ * times; the full fresh list is answered by the booking API, so the stored
+ * payload stays small.
+ */
+const MAX_OFFERED_ALTERNATIVES = 3;
+
 async function enqueueRefundNotice(
   payment: PaymentRecord,
   refundId: string | null,
+  refundStatus: RefundStatus,
+  amountPaise: number,
+  alternatives: readonly { startsAt: string; staffId: string }[] | undefined,
   now: Date,
 ): Promise<EventOutcome> {
+  const offered = (alternatives ?? []).slice(0, MAX_OFFERED_ALTERNATIVES);
+
   return enqueueForRule({
     ruleCode: RULE_A13,
     appointmentId: payment.appointmentId,
@@ -596,8 +633,13 @@ async function enqueueRefundNotice(
       refundId,
       paymentId: payment.id,
       appointmentId: payment.appointmentId,
-      amountPaise: payment.amountPaise,
-      status: "processed",
+      amountPaise,
+      refundStatus,
+      receiptNumber: receiptNumberFor(payment.id),
+      // Other times to offer in the same message (docs/SPEC.md §6: a late
+      // payment is refunded and the customer is offered other times). Absent
+      // when the refund was not caused by a lost slot, e.g. a plain refund.
+      ...(offered.length === 0 ? {} : { alternatives: offered }),
     },
     now,
   });

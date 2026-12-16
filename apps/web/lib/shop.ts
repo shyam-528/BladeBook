@@ -113,6 +113,9 @@ export const shop = {
   closedWeekday,
   /** Full weekday names for the hours table, derived from closedDay. */
   openWeekdays: openWeekdaysLabel(closedDay),
-  /** How customers pay (docs/SHOP.md): no online payment in the booking flow. */
+  /**
+   * How customers pay (docs/SHOP.md). Online payment exists for bookings that
+   * need a deposit or prepayment; everyone else pays at the shop.
+   */
   payment: "Pay at shop",
 } as const;

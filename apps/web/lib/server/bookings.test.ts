@@ -71,6 +71,7 @@ vi.mock("@/lib/server/appointment-alternatives", () => alternatives);
 const payments = vi.hoisted(() => ({
   startPaymentForHeldAppointment: vi.fn(),
   resumePaymentForAppointment: vi.fn(),
+  refundForCancellation: vi.fn(),
 }));
 
 vi.mock("@/lib/server/payments", () => payments);
@@ -204,6 +205,10 @@ beforeEach(() => {
   alternatives.alternativesForAppointment.mockResolvedValue([ALTERNATIVE]);
   payments.resumePaymentForAppointment.mockResolvedValue({ status: "ok", data: null });
   payments.startPaymentForHeldAppointment.mockResolvedValue({ status: "ok", data: null });
+  payments.refundForCancellation.mockResolvedValue({
+    status: "ok",
+    data: { status: "none", amountPaise: 0, refundIds: [], reason: "nothing_paid" },
+  });
   availability.buildAvailability.mockReturnValue({
     status: "ok",
     data: {
@@ -748,6 +753,109 @@ describe("cancelBooking", () => {
     expect(cancelled.late).toBe(true);
     expect(data.cancelAppointment).toHaveBeenCalledWith(
       expect.objectContaining({ cancelReason: "customer_cancelled_late" }),
+    );
+    // The refund service decides: it sees the closed window and refunds nothing.
+    expect(payments.refundForCancellation).toHaveBeenCalledWith({
+      appointmentId: HOLD_ID,
+      startsAt: "2026-12-14T01:30:00.000Z",
+      freeCancelHours: FULL_SETTINGS.freeCancelHours,
+      now: NOW,
+    });
+  });
+
+  it("reports the refund of a paid booking cancelled inside the free window", async () => {
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
+    payments.refundForCancellation.mockResolvedValue({
+      status: "ok",
+      data: {
+        status: "processed",
+        amountPaise: 10000,
+        refundIds: [PAYMENT_ID],
+        reason: "free_cancel_window",
+      },
+    });
+
+    const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
+
+    expect(cancelled).toMatchObject({
+      status: "cancelled",
+      late: false,
+      refund: { status: "processed", amountPaise: 10000, refundIds: [PAYMENT_ID] },
+    });
+    expect(payments.refundForCancellation).toHaveBeenCalledWith(
+      expect.objectContaining({ appointmentId: HOLD_ID, freeCancelHours: 2 }),
+    );
+  });
+
+  it("keeps the cancel a success when the refund is only pending", async () => {
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
+    payments.refundForCancellation.mockResolvedValue({
+      status: "ok",
+      data: {
+        status: "pending",
+        amountPaise: 10000,
+        refundIds: [PAYMENT_ID],
+        reason: "free_cancel_window",
+      },
+    });
+
+    const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
+
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.refund?.status).toBe("pending");
+  });
+
+  it("keeps the cancel a success when the refund cannot be decided", async () => {
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
+    payments.refundForCancellation.mockResolvedValue({
+      status: "error",
+      error: { code: "INTERNAL_ERROR", message: "Something went wrong.", status: 500 },
+    });
+
+    const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
+
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.refund).toBeNull();
+    expect(data.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "payments.refund_failed",
+        entityTable: "appointments",
+        entityId: HOLD_ID,
+        actorRole: "system",
+        after: expect.objectContaining({
+          appointmentId: HOLD_ID,
+          paymentId: null,
+          errorCode: "INTERNAL_ERROR",
+          retryable: true,
+        }),
+      }),
+    );
+  });
+
+  it("audits the payment id when the refund intent could not be stored", async () => {
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
+    payments.refundForCancellation.mockResolvedValue({
+      status: "error",
+      error: {
+        code: "PAYMENT_UNAVAILABLE",
+        message: "The refund could not be completed yet; it will be retried.",
+        status: 503,
+        details: { appointmentId: HOLD_ID, paymentId: PAYMENT_ID },
+      },
+    });
+
+    await cancelBooking(HOLD_ID, TOKEN, {}, NOW);
+
+    expect(data.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "payments.refund_failed",
+        entityId: HOLD_ID,
+        after: expect.objectContaining({
+          paymentId: PAYMENT_ID,
+          errorCode: "PAYMENT_UNAVAILABLE",
+          retryable: true,
+        }),
+      }),
     );
   });
 

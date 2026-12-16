@@ -41,5 +41,13 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 
 - `payment.failed` is terminal in the domain, but Razorpay documents a later `payment.captured` for the same payment; decide whether `failed` should be non-terminal (product decision).
 - Real Razorpay test-mode verification once test keys exist (all current tests use the deterministic fake provider).
-- Partial refund accumulation; currently refunds are full-amount only.
+- ~~Partial refund accumulation~~ - done in T4: refunds accumulate and are clamped to the paid amount.
 - Payment status transitions are guarded in the app only, not by a DB trigger.
+- A26 has no alert definition or recipient; reconciliation records `not_configured`/`skipped` and the audit report is the alert trail until Phase 7.
+- A12 `receiptPath` needs a token to open; the receipt object is embedded in the payload as a mitigation.
+- Pending refunds have no background retry (only a webhook or a repeated cancel completes them) and are skipped by reconciliation.
+- A refund created one day and processed the next can raise a false `missing_remotely` in the next day's report.
+- `enqueueForRule` ignores `rule.isEnabled`; Phase 5's worker must re-check before sending.
+- A12 only enqueues the receipt half; the "deposit due" payment-link message is not queued.
+- Webhook body has no size cap and the stored payload has no retention policy (DPDP) - harden later.
+- Latent `payment_method` enum mismatch in `transitionPaymentStatus` (no caller passes it today).

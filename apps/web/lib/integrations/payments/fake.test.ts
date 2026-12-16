@@ -284,3 +284,91 @@ describe("FakePaymentProvider", () => {
     expect(FAKE_KEY_SECRET.length).toBeGreaterThan(0);
   });
 });
+
+describe("FakePaymentProvider reconciliation lists", () => {
+  const DAY_ONE = {
+    from: new Date("2026-01-01T00:00:00.000Z"),
+    to: new Date("2026-01-02T00:00:00.000Z"),
+  };
+  const DAY_TWO = {
+    from: new Date("2026-01-02T00:00:00.000Z"),
+    to: new Date("2026-01-03T00:00:00.000Z"),
+  };
+
+  async function paidLink(fake: FakePaymentProvider, key: string) {
+    const link = await fake.createPaymentLink({
+      amountPaise: 10000,
+      purpose: "deposit",
+      idempotencyKey: key,
+      description: "Deposit",
+    });
+
+    return { link, paymentId: fake.markPaymentLinkPaid(link.providerLinkId) };
+  }
+
+  it("lists a day's payments with amounts, status and link id", async () => {
+    const fake = provider();
+    const { link, paymentId } = await paidLink(fake, "list-1");
+
+    expect(await fake.listPaymentsForDay(DAY_ONE)).toEqual([
+      {
+        providerPaymentId: paymentId,
+        amountPaise: 10000,
+        amountRefundedPaise: 0,
+        status: "captured",
+        providerStatus: "captured",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        currency: "INR",
+        linkId: link.providerLinkId,
+      },
+    ]);
+  });
+
+  it("lists a day's refunds with their parent payment id", async () => {
+    const fake = provider();
+    const { paymentId } = await paidLink(fake, "list-refund");
+    const refund = await fake.refund({
+      providerPaymentId: paymentId,
+      amountPaise: 4000,
+      idempotencyKey: "refund-list",
+    });
+
+    expect(await fake.listRefundsForDay(DAY_ONE)).toEqual([
+      {
+        providerRefundId: refund.providerRefundId,
+        providerPaymentId: paymentId,
+        amountPaise: 4000,
+        status: "processed",
+        providerStatus: "processed",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        currency: "INR",
+      },
+    ]);
+    expect((await fake.listPaymentsForDay(DAY_ONE))[0]?.status).toBe("partially_refunded");
+  });
+
+  it("filters strictly by the window and follows setNow", async () => {
+    const fake = provider();
+    await paidLink(fake, "day-1");
+    fake.setNow(new Date("2026-01-02T00:00:00.000Z"));
+    await paidLink(fake, "day-2");
+
+    expect(await fake.listPaymentsForDay(DAY_ONE)).toHaveLength(1);
+    expect(await fake.listPaymentsForDay(DAY_TWO)).toHaveLength(1);
+    expect(
+      await fake.listPaymentsForDay({ ...DAY_ONE, to: new Date("2026-01-01T00:00:00.001Z") }),
+    ).toHaveLength(1);
+  });
+
+  it("rejects an empty or reversed window", async () => {
+    const fake = provider();
+    const reversed = { from: DAY_TWO.from, to: DAY_ONE.from };
+
+    await expect(fake.listPaymentsForDay(reversed)).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    await expect(fake.listRefundsForDay(reversed)).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+  });
+});

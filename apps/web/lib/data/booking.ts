@@ -1548,6 +1548,79 @@ export async function insertAuditLog(input: AuditLogInput): Promise<DataResult<t
   }
 }
 
+export interface AuditLogRecord {
+  id: number;
+  action: string;
+  entityTable: string | null;
+  entityId: string | null;
+  actorRole: string | null;
+  before: unknown;
+  after: unknown;
+  createdAt: string;
+}
+
+type AuditLogRow = {
+  id: number;
+  action: string;
+  entity_table: string | null;
+  entity_id: string | null;
+  actor_role: string | null;
+  before: unknown;
+  after: unknown;
+  created_at: string;
+};
+
+/**
+ * The newest audit row for one action and entity, or null. Used by the
+ * reconciliation job to replay the stored report of a day instead of
+ * appending a duplicate row.
+ */
+export async function findLatestAuditLog(
+  action: string,
+  entityId: string,
+): Promise<DataResult<AuditLogRecord | null>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin
+      .from("audit_log")
+      .select("id, action, entity_table, entity_id, actor_role, before, after, created_at")
+      .eq("action", action)
+      .eq("entity_id", entityId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      return FAILED;
+    }
+
+    if (!data) {
+      return ok(null);
+    }
+
+    const row = data as AuditLogRow;
+
+    return ok({
+      id: row.id,
+      action: row.action,
+      entityTable: row.entity_table,
+      entityId: row.entity_id,
+      actorRole: row.actor_role,
+      before: row.before,
+      after: row.after,
+      createdAt: row.created_at,
+    });
+  } catch {
+    return FAILED;
+  }
+}
+
 export interface UpcomingAppointmentRecord {
   id: string;
   status: string;

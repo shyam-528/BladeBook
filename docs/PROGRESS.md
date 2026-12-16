@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 4 - Payments (in progress, approved)
+Current phase: Phase 4 - Payments - COMPLETE, waiting for developer approval
 
 ## Phase 4 plan
 
@@ -15,9 +15,17 @@ Assumptions: no Razorpay test keys are configured yet, so a deterministic fake p
 - T2: Payment flows and payment links - done. payments data layer (single guarded status writer), idempotent initiation with provider links, held-until-paid confirm (deposit via A8 or prepay; default pay-at-shop confirms as before), payment API + read-only callback check, migration `20261215100000_payment_links_policy.sql`; 870 tests.
 - T3: Razorpay webhook - done. Raw-body signature verification (forged/tampered -> 401, no writes), event de-dup via webhook_events, payment.captured/payment_link.paid settlement with late-payment auto-refund, payment.failed, refund.created/processed/failed, A12/A13 outbox rows (rules seeded disabled), migration `20261215110000_payment_automation_reference.sql`, SQL suite `phase4_t3_webhooks.sql`; 912 tests.
 
-## Paused after T3 (developer request)
+- T4: Refunds, receipts and A12/A13 - done. Durable pending-refund intent before the provider call, partial refunds accumulate, refund on free-window cancellation only, receipt builder (non-GST) + authenticated JSON/HTML endpoint, richer A12/A13 payloads; 941 tests.
+- T5: Daily reconciliation - done. Provider list operations with pagination, pure classifier (matched / amount / status mismatch / missing locally / missing remotely), audit-stored report with replay, secret-protected POST /api/v1/jobs/reconcile-payments; 989 tests.
+- T6a: Tester verification - PASS against the real stack (`tests/phase4-acceptance/run.mjs`, 59/59): forged webhooks 401 with zero writes; duplicate settles once (one A12); late payment refunds exactly once (one A13); 26 route files audited - only the webhook settles; receipts/refunds/reconciliation checks pass; 989 unit tests, 46 e2e, all SQL suites, 50-request booking regression clean. Found: alternatives on a late payment are computed but dropped.
+- T6b: Reviewer pass - done, no blockers. Fix round: A13 carries up to 3 alternative slots for late payments, refund failures after a cancel are audited (payments.refund_failed), settlement conflict branch pinned to captured/partially_refunded only.
+- Final lead checks: pnpm lint PASS, pnpm typecheck PASS, pnpm test PASS (993 tests), pnpm build PASS (35 pages, 27 API routes).
 
-Remaining Phase 4 tasks: T4 refunds/receipts, T5 daily reconciliation, T6 tester + reviewer, final checks.
+## Next
+
+Developer approval of Phase 4, then Phase 5 (automation engine).
+
+Known caveats: Razorpay test-mode verification still pending real keys; payment.failed terminal-state open question; A26 alert undefined; see docs/BACKLOG.md.
 Open question for the developer: `payment.failed -> payment.captured` for the same payment (documented by Razorpay) is ignored by the domain because `failed` is terminal - should `failed` become non-terminal? Recorded in docs/BACKLOG.md.
 
 ## Previous phases

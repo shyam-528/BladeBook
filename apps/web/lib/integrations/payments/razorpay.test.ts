@@ -460,3 +460,147 @@ describe("Razorpay errors", () => {
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 });
+
+describe("Razorpay reconciliation lists", () => {
+  const window = {
+    from: new Date("2026-12-15T00:00:00.000Z"),
+    to: new Date("2026-12-16T00:00:00.000Z"),
+  };
+  const fromSeconds = Math.floor(window.from.getTime() / 1000);
+  // `to` is exclusive in our window; the provider filter is inclusive.
+  const toSeconds = Math.ceil(window.to.getTime() / 1000) - 1;
+
+  function sequenceFetch(bodies: unknown[]): {
+    calls: RecordedCall[];
+    fetchImpl: typeof fetch;
+  } {
+    const calls: RecordedCall[] = [];
+    let index = 0;
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init ?? {} });
+      const body = bodies[Math.min(index, bodies.length - 1)];
+      index += 1;
+
+      return jsonResponse(body);
+    });
+
+    return { calls, fetchImpl: fetchImpl as unknown as typeof fetch };
+  }
+
+  function paymentItem(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      entity: "payment",
+      amount: 10000,
+      amount_refunded: 0,
+      currency: "INR",
+      status: "captured",
+      created_at: 1_765_774_800,
+      order_id: null,
+      ...overrides,
+    };
+  }
+
+  function refundItem(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      entity: "refund",
+      amount: 4000,
+      currency: "INR",
+      payment_id: "pay_parent",
+      status: "processed",
+      created_at: 1_765_774_900,
+      ...overrides,
+    };
+  }
+
+  it("pages payments with count and skip until a short page", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => paymentItem(`pay_${index}`));
+    const secondPage = [paymentItem("pay_100", { amount: 5000, status: "failed" })];
+    const { calls, fetchImpl } = sequenceFetch([
+      { entity: "collection", count: 100, items: firstPage },
+      { entity: "collection", count: 1, items: secondPage },
+    ]);
+
+    const records = await provider({ fetchImpl }).listPaymentsForDay(window);
+
+    expect(records).toHaveLength(101);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url).toBe(
+      `${RAZORPAY_API_BASE_URL}/payments?from=${fromSeconds}&to=${toSeconds}&count=100&skip=0`,
+    );
+    expect(calls[1]?.url).toBe(
+      `${RAZORPAY_API_BASE_URL}/payments?from=${fromSeconds}&to=${toSeconds}&count=100&skip=100`,
+    );
+    expect(headersOf(calls[0] as RecordedCall).authorization).toMatch(/^Basic /);
+    expect(records[0]).toEqual({
+      providerPaymentId: "pay_0",
+      amountPaise: 10000,
+      amountRefundedPaise: 0,
+      status: "captured",
+      providerStatus: "captured",
+      createdAt: new Date(1_765_774_800 * 1000).toISOString(),
+      currency: "INR",
+    });
+    expect(records[100]).toMatchObject({ providerPaymentId: "pay_100", status: "failed" });
+  });
+
+  it("pages refunds and keeps the parent payment id", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => refundItem(`rfnd_${index}`));
+    const secondPage = [refundItem("rfnd_100", { status: "pending" })];
+    const { calls, fetchImpl } = sequenceFetch([
+      { entity: "collection", count: 100, items: firstPage },
+      { entity: "collection", count: 1, items: secondPage },
+    ]);
+
+    const records = await provider({ fetchImpl }).listRefundsForDay(window);
+
+    expect(records).toHaveLength(101);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.url).toBe(
+      `${RAZORPAY_API_BASE_URL}/refunds?from=${fromSeconds}&to=${toSeconds}&count=100&skip=0`,
+    );
+    expect(records[0]).toEqual({
+      providerRefundId: "rfnd_0",
+      providerPaymentId: "pay_parent",
+      amountPaise: 4000,
+      status: "processed",
+      providerStatus: "processed",
+      createdAt: new Date(1_765_774_900 * 1000).toISOString(),
+      currency: "INR",
+    });
+    expect(records[100]?.status).toBe("pending");
+  });
+
+  it("stops after one call when the first page is short", async () => {
+    const { calls, fetchImpl } = sequenceFetch([
+      { entity: "collection", count: 1, items: [paymentItem("pay_only")] },
+    ]);
+
+    await provider({ fetchImpl }).listPaymentsForDay(window);
+
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rejects an invalid window before any network call", async () => {
+    const fetchImpl = vi.fn();
+
+    await expect(
+      provider({ fetchImpl: fetchImpl as unknown as typeof fetch }).listPaymentsForDay({
+        from: window.to,
+        to: window.from,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("rejects a listed payment without an amount or creation time", async () => {
+    const { fetchImpl } = sequenceFetch([
+      { entity: "collection", count: 1, items: [{ id: "pay_broken", status: "captured" }] },
+    ]);
+
+    await expect(provider({ fetchImpl }).listPaymentsForDay(window)).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+});

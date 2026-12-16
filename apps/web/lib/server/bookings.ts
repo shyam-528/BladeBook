@@ -16,6 +16,7 @@ import {
   rescheduleAppointment,
   upsertConsent,
   type AppointmentRecord,
+  type BookingSettings,
   type CustomerDetails,
 } from "@/lib/data/booking";
 import { alternativesForAppointment } from "@/lib/server/appointment-alternatives";
@@ -30,8 +31,10 @@ import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { verifyManageToken } from "@/lib/server/manage-token";
 import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
 import {
+  refundForCancellation,
   resumePaymentForAppointment,
   startPaymentForHeldAppointment,
+  type CancellationRefundSummary,
   type PaymentSummary,
 } from "@/lib/server/payments";
 import { offerFreedSlot } from "@/lib/server/queue";
@@ -659,19 +662,26 @@ export interface CancelBookingResponse {
   id: string;
   status: "cancelled";
   startsAt: string;
-  /** True when the free window had passed: the refund decision is Phase 4. */
+  /** True when the free window had passed: no refund is made by default. */
   late: boolean;
   /** When free cancellation ended for this booking. */
   freeCancellationUntil: string;
+  /**
+   * Refund outcome when one could be decided: the amount refunded or kept in
+   * flight, and its status. Null when the refund could not be read or recorded
+   * (the cancel itself still succeeded).
+   */
+  refund: CancellationRefundSummary | null;
 }
 
 /**
  * POST /api/v1/bookings/[id]/cancel, authenticated by the manage token.
  *
- * Allowed any time before the start. Inside the free window it is a normal
- * cancel; after it, the booking is still cancelled but flagged `late` - no
- * refund is decided here (Phase 4). Cancelling twice is a success, never a
- * second transition error.
+ * Allowed any time before the start. Inside the free window a paid booking is
+ * refunded (the shop rule: full refund if cancelled 2 hours before); after it,
+ * the booking is still cancelled but flagged `late` and nothing is refunded by
+ * default. Cancelling twice is a success, never a second transition error, and
+ * it never refunds twice.
  */
 export async function cancelBooking(
   id: string,
@@ -752,7 +762,8 @@ async function cancelAppointmentRow(
   const freeCancellationUntil = new Date(deadlineMs).toISOString();
 
   // Idempotent: already cancelled is a success. `late` is derived from when it
-  // was actually cancelled, so a retry does not change the answer.
+  // was actually cancelled, so a retry does not change the answer. The refund
+  // is idempotent too: a retry finishes a pending refund, never starts another.
   if (appointment.status === "cancelled") {
     return {
       status: "ok",
@@ -762,6 +773,7 @@ async function cancelAppointmentRow(
         startsAt: appointment.startsAt,
         late: wasLate(appointment.cancelledAt, deadlineMs),
         freeCancellationUntil,
+        refund: await refundAfterCancel(appointment, settings.data, now),
       },
     };
   }
@@ -815,6 +827,7 @@ async function cancelAppointmentRow(
           startsAt: again.data.startsAt,
           late: wasLate(again.data.cancelledAt, deadlineMs),
           freeCancellationUntil,
+          refund: await refundAfterCancel(again.data, settings.data, now),
         },
       };
     }
@@ -852,8 +865,67 @@ async function cancelAppointmentRow(
       startsAt: appointment.startsAt,
       late,
       freeCancellationUntil,
+      refund: await refundAfterCancel(appointment, settings.data, now),
     },
   };
+}
+
+/**
+ * Refunds a cancelled booking after the cancel was persisted.
+ *
+ * Best effort by design: the booking is already cancelled, so a refund that
+ * cannot be decided or recorded must not turn that into an error. The refund
+ * service itself is idempotent and stores a pending intent before calling the
+ * provider, so the returned summary can be `pending` while the money is safe.
+ *
+ * When it does fail, the failure is written to the audit log instead of being
+ * dropped: the appointment id, the payment id when known and the error code.
+ * The intent rows that already exist are retried by the next cancel replay,
+ * webhook retry or reconciliation with the same idempotency key; if storing the
+ * intent is what failed, the audit row is the record of it.
+ */
+async function refundAfterCancel(
+  appointment: AppointmentRecord,
+  settings: BookingSettings,
+  now: Date,
+): Promise<CancellationRefundSummary | null> {
+  const refund = await refundForCancellation({
+    appointmentId: appointment.id,
+    startsAt: appointment.startsAt,
+    freeCancelHours: settings.freeCancelHours,
+    now,
+  });
+
+  if (refund.status === "ok") {
+    return refund.data;
+  }
+
+  await insertAuditLog({
+    action: "payments.refund_failed",
+    entityTable: "appointments",
+    entityId: appointment.id,
+    actorRole: "system",
+    before: { startsAt: appointment.startsAt, reason: "customer_cancelled" },
+    after: {
+      appointmentId: appointment.id,
+      paymentId: paymentIdFromDetails(refund.error.details),
+      errorCode: refund.error.code,
+      retryable: true,
+    },
+  });
+
+  return null;
+}
+
+/** The payment id the refund service attached to its error, when it did. */
+function paymentIdFromDetails(details: unknown): string | null {
+  if (typeof details !== "object" || details === null) {
+    return null;
+  }
+
+  const paymentId = (details as { paymentId?: unknown }).paymentId;
+
+  return typeof paymentId === "string" ? paymentId : null;
 }
 
 function wasLate(cancelledAt: string | null, deadlineMs: number): boolean {

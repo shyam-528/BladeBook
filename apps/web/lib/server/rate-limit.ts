@@ -21,6 +21,14 @@ export const MANAGE_ATTEMPT_ACTION = "manage_attempt";
 export const QUEUE_ATTEMPT_ACTION = "queue_attempt";
 export const SESSION_ATTEMPT_ACTION = "session_attempt";
 export const ME_REQUEST_ACTION = "me_request";
+export const JOB_RUNNER_ACTION = "job_runner";
+
+/**
+ * Hourly budget for the secret-authenticated internal job endpoints. A daily
+ * reconciliation needs a handful of runs (retries after a provider failure);
+ * the cap only stops a leaked secret from being used as a free API.
+ */
+export const JOB_RUNNER_RUNS_PER_HOUR = 30;
 
 /**
  * My bookings pages load a few reads per visit, so the customer bucket is much
@@ -118,6 +126,23 @@ export async function checkMeRequestLimit(
     "Too many requests. Please try again later.",
     now,
     ME_REQUESTS_PER_HOUR,
+  );
+}
+
+/**
+ * Internal job endpoints (secret-authenticated), per IP. Applied after the
+ * secret check, so an unauthenticated caller never reaches the database.
+ */
+export async function checkJobRunnerLimit(
+  ip: string | null,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  return checkHourlyAttemptLimit(
+    JOB_RUNNER_ACTION,
+    ip,
+    "Too many job runs. Please try again later.",
+    now,
+    JOB_RUNNER_RUNS_PER_HOUR,
   );
 }
 

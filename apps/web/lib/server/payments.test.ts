@@ -6,10 +6,13 @@ import type { PaymentRecord } from "@/lib/data/payments";
 const bookingData = vi.hoisted(() => ({
   findAppointmentById: vi.fn(),
   findCustomerById: vi.fn(),
+  findStaffName: vi.fn(),
+  listAppointmentServices: vi.fn(),
   getBookingSettings: vi.fn(),
   attachCustomerToHold: vi.fn(),
   extendHoldForPayment: vi.fn(),
   confirmAppointmentAfterPayment: vi.fn(),
+  SETTINGS_DEFAULTS: { timeZone: "Asia/Kolkata" },
 }));
 
 vi.mock("@/lib/data/booking", () => bookingData);
@@ -21,7 +24,9 @@ const paymentData = vi.hoisted(() => ({
   insertPayment: vi.fn(),
   insertRefund: vi.fn(),
   listPaymentsByAppointment: vi.fn(),
+  listRefundsByPayment: vi.fn(),
   transitionPaymentStatus: vi.fn(),
+  updateRefundStatus: vi.fn(),
 }));
 
 vi.mock("@/lib/data/payments", () => paymentData);
@@ -51,7 +56,9 @@ import { PaymentProviderError } from "@/lib/integrations/payments/types";
 import {
   checkPaymentCallback,
   getPaymentById,
+  getPaymentReceipt,
   initiatePaymentForAppointment,
+  refundForCancellation,
   settlePaymentSuccess,
   startPaymentForHeldAppointment,
 } from "./payments";
@@ -148,6 +155,8 @@ beforeEach(() => {
   bookingData.findAppointmentById.mockResolvedValue({ status: "ok", data: appointment() });
   bookingData.findCustomerById.mockResolvedValue({ status: "ok", data: CUSTOMER });
   bookingData.getBookingSettings.mockResolvedValue({ status: "ok", data: SETTINGS });
+  bookingData.listAppointmentServices.mockResolvedValue({ status: "ok", data: [] });
+  bookingData.findStaffName.mockResolvedValue({ status: "ok", data: "Barber A" });
   bookingData.attachCustomerToHold.mockResolvedValue({ status: "ok", data: true });
   bookingData.extendHoldForPayment.mockResolvedValue({
     status: "ok",
@@ -171,7 +180,9 @@ beforeEach(() => {
   paymentData.findPaymentByIdempotencyKey.mockResolvedValue({ status: "ok", data: null });
   paymentData.findRefundByIdempotencyKey.mockResolvedValue({ status: "ok", data: null });
   paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [] });
+  paymentData.listRefundsByPayment.mockResolvedValue({ status: "ok", data: [] });
   paymentData.transitionPaymentStatus.mockResolvedValue({ status: "ok", data: "ok" });
+  paymentData.updateRefundStatus.mockResolvedValue({ status: "ok", data: true });
   paymentData.insertPayment.mockImplementation((input: Record<string, unknown>) => ({
     status: "ok",
     data: {
@@ -523,6 +534,39 @@ describe("settlePaymentSuccess (webhook only)", () => {
     expect(bookingData.confirmAppointmentAfterPayment).not.toHaveBeenCalled();
   });
 
+  it("never confirms a held appointment when the conflicting row is refunded", async () => {
+    paymentData.findPaymentById
+      .mockResolvedValueOnce({ status: "ok", data: payment({ status: "pending" }) })
+      .mockResolvedValue({ status: "ok", data: payment({ status: "refunded" }) });
+    paymentData.transitionPaymentStatus.mockResolvedValue({ status: "ok", data: "conflict" });
+
+    const result = await settlePaymentSuccess({
+      paymentId: PAYMENT_ID,
+      providerPaymentId: "pay_1",
+      now: NOW,
+    });
+
+    expect(result.outcome).toBe("ignored");
+    expect(bookingData.confirmAppointmentAfterPayment).not.toHaveBeenCalled();
+    expect(paymentData.insertRefund).not.toHaveBeenCalled();
+  });
+
+  it("still confirms a held appointment when the conflicting row is captured", async () => {
+    paymentData.findPaymentById
+      .mockResolvedValueOnce({ status: "ok", data: payment({ status: "pending" }) })
+      .mockResolvedValue({ status: "ok", data: payment({ status: "captured" }) });
+    paymentData.transitionPaymentStatus.mockResolvedValue({ status: "ok", data: "conflict" });
+
+    const result = await settlePaymentSuccess({
+      paymentId: PAYMENT_ID,
+      providerPaymentId: "pay_1",
+      now: NOW,
+    });
+
+    expect(result.outcome).toBe("confirmed");
+    expect(bookingData.confirmAppointmentAfterPayment).toHaveBeenCalledWith(HOLD_ID, CUSTOMER_ID);
+  });
+
   it("refunds automatically and offers alternatives when the slot was lost", async () => {
     const link = await fake.createPaymentLink({
       amountPaise: 10000,
@@ -564,20 +608,22 @@ describe("settlePaymentSuccess (webhook only)", () => {
       status: "ok",
       data: appointment({ status: "expired" }),
     });
-    paymentData.findRefundByIdempotencyKey.mockResolvedValue({
+    paymentData.listRefundsByPayment.mockResolvedValue({
       status: "ok",
-      data: {
-        id: REFUND_ID,
-        paymentId: PAYMENT_ID,
-        providerRefundId: "rfnd_1",
-        amountPaise: 10000,
-        reason: "slot_taken_after_payment",
-        status: "processed",
-        idempotencyKey: `refund:${PAYMENT_ID}`,
-        processedAt: NOW.toISOString(),
-        createdAt: NOW.toISOString(),
-        updatedAt: NOW.toISOString(),
-      },
+      data: [
+        {
+          id: REFUND_ID,
+          paymentId: PAYMENT_ID,
+          providerRefundId: "rfnd_1",
+          amountPaise: 10000,
+          reason: "slot_taken_after_payment",
+          status: "processed",
+          idempotencyKey: `refund:${PAYMENT_ID}`,
+          processedAt: NOW.toISOString(),
+          createdAt: NOW.toISOString(),
+          updatedAt: NOW.toISOString(),
+        },
+      ],
     });
 
     const result = await settlePaymentSuccess({
@@ -588,5 +634,369 @@ describe("settlePaymentSuccess (webhook only)", () => {
 
     expect(result.outcome).toBe("refunded");
     expect(paymentData.insertRefund).not.toHaveBeenCalled();
+  });
+});
+
+describe("refundForCancellation", () => {
+  /** An appointment 2 h after NOW: exactly on the free-window edge. */
+  const STARTS_AT = "2026-12-15T12:00:00.000Z";
+  const SECOND_PAYMENT_ID = "d0000000-0000-4000-8000-000000000082";
+
+  function refundRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: REFUND_ID,
+      paymentId: PAYMENT_ID,
+      providerRefundId: "rfnd_1",
+      amountPaise: 10000,
+      reason: "customer_cancelled",
+      status: "processed",
+      idempotencyKey: `refund:${PAYMENT_ID}`,
+      processedAt: NOW.toISOString(),
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      ...overrides,
+    };
+  }
+
+  /** A captured payment row whose money exists in the fake provider. */
+  async function capturedPayment(amountPaise = 10000, id = PAYMENT_ID): Promise<PaymentRecord> {
+    const link = await fake.createPaymentLink({
+      amountPaise,
+      purpose: "deposit",
+      idempotencyKey: `booking:${id}:deposit`,
+      description: "Booking deposit",
+    });
+    const providerPaymentId = fake.markPaymentLinkPaid(link.providerLinkId);
+
+    return payment({
+      id,
+      status: "captured",
+      providerPaymentId,
+      providerLinkId: link.providerLinkId,
+      amountPaise,
+    });
+  }
+
+  it("refunds a paid booking inside the free window once", async () => {
+    const row = await capturedPayment();
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [row] });
+
+    const result = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: STARTS_AT,
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    expect(result).toMatchObject({
+      status: "processed",
+      amountPaise: 10000,
+      reason: "free_cancel_window",
+    });
+    expect(result.refundIds).toEqual([REFUND_ID]);
+    expect(paymentData.insertRefund).toHaveBeenCalledTimes(1);
+    expect(paymentData.insertRefund).toHaveBeenCalledWith(
+      expect.objectContaining({
+        paymentId: PAYMENT_ID,
+        amountPaise: 10000,
+        status: "pending",
+        idempotencyKey: `refund:${PAYMENT_ID}`,
+      }),
+    );
+    expect(paymentData.updateRefundStatus).toHaveBeenCalledWith(
+      REFUND_ID,
+      expect.objectContaining({ status: "processed", fromStatus: "pending" }),
+    );
+    expect(paymentData.transitionPaymentStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ to: "refunded" }),
+    );
+  });
+
+  it("is idempotent: a replay finds the processed refund and refunds nothing", async () => {
+    const row = await capturedPayment();
+    const providerRefund = vi.spyOn(fake, "refund");
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [row] });
+
+    await refundForCancellation({
+      appointmentId: HOLD_ID,
+      startsAt: STARTS_AT,
+      freeCancelHours: 2,
+      now: NOW,
+    });
+
+    paymentData.listRefundsByPayment.mockResolvedValue({ status: "ok", data: [refundRow()] });
+
+    const replay = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: STARTS_AT,
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    expect(replay.status).toBe("processed");
+    expect(providerRefund).toHaveBeenCalledTimes(1);
+    expect(paymentData.insertRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it("refunds nothing after the free window", async () => {
+    const row = await capturedPayment();
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [row] });
+
+    const result = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: "2026-12-15T11:00:00.000Z",
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    expect(result).toMatchObject({
+      status: "none",
+      amountPaise: 0,
+      refundIds: [],
+      reason: "outside_cancel_window",
+    });
+    expect(paymentData.insertRefund).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pending refund after a provider failure and completes it on retry", async () => {
+    const row = await capturedPayment();
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [row] });
+    providerSelection.selectPaymentProvider.mockReturnValue({
+      ...fake,
+      refund: vi
+        .fn()
+        .mockRejectedValue(new PaymentProviderError("network_error", "down", { retryable: true })),
+    });
+
+    const first = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: STARTS_AT,
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    // The window is closed now, but the money was promised: the intent stays.
+    expect(first.status).toBe("pending");
+    expect(paymentData.insertRefund).toHaveBeenCalledTimes(1);
+    expect(paymentData.insertRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "pending", idempotencyKey: `refund:${PAYMENT_ID}` }),
+    );
+
+    paymentData.listRefundsByPayment.mockResolvedValue({
+      status: "ok",
+      data: [refundRow({ status: "pending", providerRefundId: null, processedAt: null })],
+    });
+    providerSelection.selectPaymentProvider.mockReturnValue(fake);
+
+    const retry = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: "2026-12-15T11:00:00.000Z",
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    expect(retry.status).toBe("processed");
+    expect(paymentData.insertRefund).toHaveBeenCalledTimes(1);
+    expect(paymentData.updateRefundStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("accumulates partial refunds: only the remainder is refunded", async () => {
+    const row = await capturedPayment();
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [row] });
+    paymentData.listRefundsByPayment.mockResolvedValue({
+      status: "ok",
+      data: [refundRow({ amountPaise: 4000 })],
+    });
+
+    const result = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: STARTS_AT,
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    expect(result.amountPaise).toBe(6000);
+    expect(paymentData.insertRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ amountPaise: 6000, idempotencyKey: `refund:${PAYMENT_ID}:r2` }),
+    );
+  });
+
+  it("refunds a second payment of the same appointment too", async () => {
+    const first = await capturedPayment(10000);
+    const second = await capturedPayment(5000, SECOND_PAYMENT_ID);
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({
+      status: "ok",
+      data: [first, second],
+    });
+
+    const result = ok(
+      await refundForCancellation({
+        appointmentId: HOLD_ID,
+        startsAt: STARTS_AT,
+        freeCancelHours: 2,
+        now: NOW,
+      }),
+    );
+
+    expect(result.amountPaise).toBe(15000);
+    expect(paymentData.insertRefund).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the failing payment in the error so the caller can audit it", async () => {
+    const row = await capturedPayment();
+
+    paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [row] });
+    // The pending intent could not be stored.
+    paymentData.insertRefund.mockResolvedValue({ status: "error" });
+
+    const result = await refundForCancellation({
+      appointmentId: HOLD_ID,
+      startsAt: STARTS_AT,
+      freeCancelHours: 2,
+      now: NOW,
+    });
+
+    expect(result.status).toBe("error");
+    expect(result.status === "error" ? result.error.code : null).toBe("PAYMENT_UNAVAILABLE");
+    expect(result.status === "error" ? result.error.details : null).toEqual({
+      appointmentId: HOLD_ID,
+      paymentId: PAYMENT_ID,
+    });
+  });
+});
+
+describe("getPaymentReceipt", () => {
+  function receiptRefund(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "d0000000-0000-4000-8000-000000000091",
+      paymentId: PAYMENT_ID,
+      providerRefundId: "rfnd_1",
+      amountPaise: 5000,
+      reason: "customer_cancelled",
+      status: "processed",
+      idempotencyKey: `refund:${PAYMENT_ID}`,
+      processedAt: NOW.toISOString(),
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    paymentData.findPaymentById.mockResolvedValue({
+      status: "ok",
+      data: payment({ status: "captured", amountPaise: 10000 }),
+    });
+    bookingData.listAppointmentServices.mockResolvedValue({
+      status: "ok",
+      data: [
+        {
+          serviceId: "d0000000-0000-4000-8000-000000000021",
+          serviceName: "Haircut",
+          pricePaise: 20000,
+          durationMinutes: 30,
+          quantity: 1,
+        },
+      ],
+    });
+    paymentData.listPaymentsByAppointment.mockResolvedValue({
+      status: "ok",
+      data: [payment({ status: "captured", amountPaise: 10000 })],
+    });
+  });
+
+  it("builds a GST-free receipt with deposit, balance and refund totals", async () => {
+    paymentData.listPaymentsByAppointment.mockResolvedValue({
+      status: "ok",
+      data: [
+        payment({ status: "captured", amountPaise: 10000, purpose: "deposit" }),
+        payment({
+          id: "d0000000-0000-4000-8000-000000000082",
+          status: "captured",
+          amountPaise: 10000,
+          purpose: "balance",
+        }),
+      ],
+    });
+    paymentData.listRefundsByPayment.mockImplementation((id: string) =>
+      Promise.resolve({
+        status: "ok",
+        data: id === PAYMENT_ID ? [receiptRefund()] : [],
+      }),
+    );
+
+    const receipt = ok(await getPaymentReceipt(TOKEN, PAYMENT_ID, NOW));
+
+    expect(receipt.gstInvoice).toBe(false);
+    expect(receipt.note).toMatch(/not a GST invoice/i);
+    expect(receipt.shop).toEqual({
+      name: "HoneyGlow",
+      address: "CNR School opposite, Walajapet, Ranipet",
+      phone: "+91 95383 29732",
+    });
+    expect(receipt.totals).toMatchObject({
+      chargesPaise: 20000,
+      totalPaise: 20000,
+      paidPaise: 20000,
+      refundedPaise: 5000,
+      netPaidPaise: 15000,
+      balanceDuePaise: 5000,
+    });
+    expect(receipt.payments).toHaveLength(2);
+    expect(receipt.refunds).toHaveLength(1);
+  });
+
+  it("answers a wrong token exactly like an unknown payment", async () => {
+    const result = await getPaymentReceipt("wrong-token", PAYMENT_ID, NOW);
+
+    expect(errorCode(result)).toBe("PAYMENT_NOT_FOUND");
+    expect(result.status === "error" ? result.error.status : null).toBe(404);
+  });
+
+  it("accepts the owning customer's session", async () => {
+    session.requireSession.mockResolvedValue({
+      status: "ok",
+      data: { customer: CUSTOMER, token: { sub: CUSTOMER_ID } },
+    });
+
+    const receipt = ok(await getPaymentReceipt("session-token", PAYMENT_ID, NOW));
+
+    expect(receipt.receiptNumber).toMatch(/^RCPT-/);
+  });
+
+  it("answers another customer's session like an unknown payment", async () => {
+    session.requireSession.mockResolvedValue({
+      status: "ok",
+      data: {
+        customer: {
+          id: "d0000000-0000-4000-8000-000000000012",
+          fullName: "Other",
+          mobile: "+919800000000",
+        },
+        token: { sub: "d0000000-0000-4000-8000-000000000012" },
+      },
+    });
+
+    const result = await getPaymentReceipt("session-token", PAYMENT_ID, NOW);
+
+    expect(errorCode(result)).toBe("PAYMENT_NOT_FOUND");
   });
 });

@@ -9,9 +9,10 @@ import { cancelBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  * Body: { reason? } (optional). Authenticated by the customer session token
  * (`Authorization: Bearer <token>`), never by a manage token or OTP. The
  * appointment must belong to the signed-in customer; anything else is the same
- * 404 as an unknown id. Cancels any time before the start; after the free
- * window the response says `late: true` and the refund decision stays with
- * Phase 4. Cancelling twice is a success.
+ * 404 as an unknown id. Cancels any time before the start; inside the free
+ * window a paid booking is refunded, after it the response says
+ * `late: true` and nothing is refunded by default. Cancelling twice is a
+ * success.
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;

@@ -622,7 +622,13 @@ export async function insertRefund(
 /** Moves a refund out of `pending` (or records the same status twice, harmlessly). */
 export async function updateRefundStatus(
   id: string,
-  input: { status: RefundStatus; providerRefundId?: string; processedAt?: string },
+  input: {
+    status: RefundStatus;
+    providerRefundId?: string;
+    processedAt?: string;
+    /** When set, only a row still in this status is updated (optimistic guard). */
+    fromStatus?: RefundStatus;
+  },
 ): Promise<DataResult<boolean>> {
   const admin = getSupabaseAdminClient();
 
@@ -641,17 +647,202 @@ export async function updateRefundStatus(
       update.processed_at = input.processedAt;
     }
 
-    const { data, error } = await admin
-      .from("refunds")
-      .update(update)
-      .eq("id", id)
-      .select("id");
+    let query = admin.from("refunds").update(update).eq("id", id);
+
+    if (input.fromStatus !== undefined) {
+      query = query.eq("status", input.fromStatus);
+    }
+
+    const { data, error } = await query.select("id");
 
     if (error) {
       return FAILED;
     }
 
     return ok(((data ?? []) as { id: string }[]).length === 1);
+  } catch {
+    return FAILED;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Daily reconciliation reads (Phase 4 T5)
+// ---------------------------------------------------------------------------
+
+/** Deduplicates and drops blank provider ids before an `in` filter. */
+function uniqueIds(values: readonly string[] | undefined): string[] {
+  return [...new Set((values ?? []).map((value) => value.trim()).filter((value) => value.length > 0))];
+}
+
+/**
+ * Awaits one query and merges its rows into `into` by id.
+ * Returns false on a database error (the caller reports one failure).
+ */
+async function collectRows<T extends { id: string }>(
+  query: PromiseLike<{ data: unknown; error: unknown }>,
+  into: Map<string, T>,
+): Promise<boolean> {
+  try {
+    const { data, error } = await query;
+
+    if (error) {
+      return false;
+    }
+
+    for (const row of (data ?? []) as T[]) {
+      into.set(row.id, row);
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface ReconciliationPaymentQuery {
+  /** Inclusive start of the shop day, ISO UTC. */
+  fromIso: string;
+  /** Exclusive end of the shop day, ISO UTC. */
+  toIso: string;
+  /** Provider payment ids from the day's provider list (for cross-day rows). */
+  providerPaymentIds?: readonly string[];
+  /** Provider order ids from the day's provider list. */
+  providerOrderIds?: readonly string[];
+}
+
+/**
+ * Every stored payment the daily reconciliation needs, merged by id:
+ *
+ * 1. created inside the day window,
+ * 2. captured inside the day window (a payment created the day before),
+ * 3. carrying a provider payment id the provider listed for the day,
+ * 4. carrying a provider order id the provider listed for the day.
+ *
+ * Read-only. The union is deliberate: reconciling only `created_at` would call
+ * a payment that crossed midnight missing on one of the two days.
+ */
+export async function listPaymentsForReconciliation(
+  query: ReconciliationPaymentQuery,
+): Promise<DataResult<PaymentRecord[]>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  const rows = new Map<string, PaymentRow>();
+  const select = () => admin.from("payments").select(PAYMENT_COLUMNS);
+  const providerPaymentIds = uniqueIds(query.providerPaymentIds);
+  const providerOrderIds = uniqueIds(query.providerOrderIds);
+
+  try {
+    if (
+      !(await collectRows(
+        select().gte("created_at", query.fromIso).lt("created_at", query.toIso),
+        rows,
+      ))
+    ) {
+      return FAILED;
+    }
+
+    if (
+      !(await collectRows(
+        select().gte("captured_at", query.fromIso).lt("captured_at", query.toIso),
+        rows,
+      ))
+    ) {
+      return FAILED;
+    }
+
+    if (
+      providerPaymentIds.length > 0 &&
+      !(await collectRows(select().in("provider_payment_id", providerPaymentIds), rows))
+    ) {
+      return FAILED;
+    }
+
+    if (
+      providerOrderIds.length > 0 &&
+      !(await collectRows(select().in("provider_order_id", providerOrderIds), rows))
+    ) {
+      return FAILED;
+    }
+
+    return ok(
+      [...rows.values()]
+        .sort((left, right) => left.created_at.localeCompare(right.created_at))
+        .map(mapPayment),
+    );
+  } catch {
+    return FAILED;
+  }
+}
+
+export interface ReconciliationRefundQuery {
+  /** Inclusive start of the shop day, ISO UTC. */
+  fromIso: string;
+  /** Exclusive end of the shop day, ISO UTC. */
+  toIso: string;
+  /** Stored payments loaded for the day: all of their refunds are included. */
+  paymentIds?: readonly string[];
+  /** Provider refund ids from the day's provider list. */
+  providerRefundIds?: readonly string[];
+}
+
+/**
+ * Every stored refund the daily reconciliation needs, merged by id: created
+ * or processed inside the day window, belonging to a loaded payment, or
+ * carrying a provider refund id the provider listed. Read-only.
+ */
+export async function listRefundsForReconciliation(
+  query: ReconciliationRefundQuery,
+): Promise<DataResult<RefundRecord[]>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  const rows = new Map<string, RefundRow>();
+  const select = () => admin.from("refunds").select(REFUND_COLUMNS);
+  const paymentIds = uniqueIds(query.paymentIds);
+  const providerRefundIds = uniqueIds(query.providerRefundIds);
+
+  try {
+    if (
+      !(await collectRows(
+        select().gte("created_at", query.fromIso).lt("created_at", query.toIso),
+        rows,
+      ))
+    ) {
+      return FAILED;
+    }
+
+    if (
+      !(await collectRows(
+        select().gte("processed_at", query.fromIso).lt("processed_at", query.toIso),
+        rows,
+      ))
+    ) {
+      return FAILED;
+    }
+
+    if (paymentIds.length > 0 && !(await collectRows(select().in("payment_id", paymentIds), rows))) {
+      return FAILED;
+    }
+
+    if (
+      providerRefundIds.length > 0 &&
+      !(await collectRows(select().in("provider_refund_id", providerRefundIds), rows))
+    ) {
+      return FAILED;
+    }
+
+    return ok(
+      [...rows.values()]
+        .sort((left, right) => left.created_at.localeCompare(right.created_at))
+        .map(mapRefund),
+    );
   } catch {
     return FAILED;
   }

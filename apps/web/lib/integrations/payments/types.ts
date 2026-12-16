@@ -23,6 +23,13 @@
  * booking by itself: only a signature-verified webhook does that
  * (docs/SPEC.md §2 rule 6).
  *
+ * ## Reconciliation reads
+ *
+ * `listPaymentsForDay` and `listRefundsForDay` are the read-only, paginated
+ * lists the daily reconciliation job compares with stored rows. They are
+ * deliberately separate from the booking flow: reconciliation reports
+ * differences and never mutates a payment.
+ *
  * ## Secrets
  *
  * Implementations never log or return key ids, key secrets, card numbers,
@@ -153,6 +160,65 @@ export interface RefundResult {
   currency: PaymentCurrency;
 }
 
+/**
+ * One day's window for the read-only reconciliation lists, as `[from, to)`.
+ *
+ * The server computes it from the shop's calendar day in its time zone
+ * (`dayWindowUtc` in lib/domain/reconcile.ts); the provider only turns the two
+ * instants into its own time filter. Both sides are the same window, so a
+ * record created exactly at midnight belongs to exactly one day.
+ */
+export interface ProviderListWindow {
+  /** Inclusive start instant. */
+  from: Date;
+  /** Exclusive end instant. */
+  to: Date;
+}
+
+/**
+ * One payment as the provider lists it. Read-only: reconciliation compares
+ * these with stored rows and never writes a payment from them.
+ */
+export interface ProviderPaymentRecord {
+  providerPaymentId: string;
+  /** Payment amount in paise. */
+  amountPaise: number;
+  /** Amount already refunded by the provider, in paise. */
+  amountRefundedPaise: number;
+  /** Normalised status (see ProviderPaymentStatus). */
+  status: ProviderPaymentStatus;
+  /** The provider's own status string, kept for the report. */
+  providerStatus: string;
+  /** ISO instant the provider created the payment. */
+  createdAt: string;
+  currency: PaymentCurrency;
+  /** Order this payment belongs to, when the provider reports one. */
+  orderId?: string;
+  /** Payment link this payment came from, when the provider reports one. */
+  linkId?: string;
+  /** The provider's notes for the payment (we store `appointment_id` there). */
+  notes?: Record<string, string>;
+}
+
+/**
+ * One refund as the provider lists it. `providerPaymentId` is the parent
+ * payment, so a refund can always be traced to the payment it reverses.
+ */
+export interface ProviderRefundRecord {
+  providerRefundId: string;
+  /** The provider payment this refund belongs to (`pay_...`). */
+  providerPaymentId: string;
+  /** Refunded amount in paise. */
+  amountPaise: number;
+  /** Normalised refund status. */
+  status: ProviderRefundStatus;
+  /** The provider's own status string (`pending`, `processed`, `failed`). */
+  providerStatus: string;
+  /** ISO instant the provider created the refund. */
+  createdAt: string;
+  currency: PaymentCurrency;
+}
+
 export interface WebhookSignatureInput {
   /**
    * The exact request body as received, as text. Never a parsed object:
@@ -186,6 +252,18 @@ export interface PaymentProvider {
 
   /** Refunds a captured payment, idempotently. */
   refund(input: RefundInput): Promise<RefundResult>;
+
+  /**
+   * Every payment the provider created inside the window, read-only and
+   * paginated. Used by the daily reconciliation job; never by a booking flow.
+   */
+  listPaymentsForDay(window: ProviderListWindow): Promise<ProviderPaymentRecord[]>;
+
+  /**
+   * Every refund the provider created inside the window, read-only and
+   * paginated. Each record names its parent provider payment.
+   */
+  listRefundsForDay(window: ProviderListWindow): Promise<ProviderRefundRecord[]>;
 
   /**
    * True only when the HMAC over the raw body matches the signature header in

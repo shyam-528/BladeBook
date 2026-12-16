@@ -35,7 +35,11 @@ vi.mock("@/lib/data/payments", () => paymentData);
 const bookingData = vi.hoisted(() => ({
   findAppointmentById: vi.fn(),
   findCustomerById: vi.fn(),
+  findStaffName: vi.fn(),
+  listAppointmentServices: vi.fn(),
+  getBookingSettings: vi.fn(),
   confirmAppointmentAfterPayment: vi.fn(),
+  SETTINGS_DEFAULTS: { timeZone: "Asia/Kolkata" },
 }));
 
 vi.mock("@/lib/data/booking", () => bookingData);
@@ -68,6 +72,7 @@ const NOW = new Date("2026-12-15T10:00:00.000Z");
 const PAYMENT_ID = "d0000000-0000-4000-8000-000000000081";
 const APPOINTMENT_ID = "d0000000-0000-4000-8000-000000000071";
 const CUSTOMER_ID = "d0000000-0000-4000-8000-000000000011";
+const BARBER_ID = "d0000000-0000-4000-8000-000000000003";
 const REFUND_ID = "d0000000-0000-4000-8000-000000000091";
 const EVENT_ID = "evt_1";
 
@@ -210,6 +215,12 @@ beforeEach(() => {
     status: "ok",
     data: { id: CUSTOMER_ID, fullName: "Test Customer", mobile: "+919876543210" },
   });
+  bookingData.listAppointmentServices.mockResolvedValue({ status: "ok", data: [] });
+  bookingData.findStaffName.mockResolvedValue({ status: "ok", data: "Barber A" });
+  bookingData.getBookingSettings.mockResolvedValue({
+    status: "ok",
+    data: { timeZone: "Asia/Kolkata" },
+  });
   bookingData.confirmAppointmentAfterPayment.mockResolvedValue({ status: "ok", data: "ok" });
 
   deposit.depositForCustomer.mockResolvedValue({
@@ -327,7 +338,8 @@ describe("de-duplication", () => {
     const rawBody = webhookBody("payment_link.paid", capturedPayload());
 
     expect((await deliver(rawBody)).status).toBe(200);
-    expect(paymentData.findPaymentById).toHaveBeenCalledTimes(1);
+    // One delivery reads the payment twice: settlement, then the A12 receipt.
+    expect(paymentData.findPaymentById).toHaveBeenCalledTimes(2);
 
     webhookData.insertWebhookEvent.mockResolvedValue({
       status: "ok",
@@ -338,7 +350,7 @@ describe("de-duplication", () => {
 
     expect(duplicate.status).toBe(200);
     expect(duplicate.body.data?.status).toBe("duplicate");
-    expect(paymentData.findPaymentById).toHaveBeenCalledTimes(1);
+    expect(paymentData.findPaymentById).toHaveBeenCalledTimes(2);
     expect(outboxData.enqueueNotification).toHaveBeenCalledTimes(1);
   });
 
@@ -351,7 +363,7 @@ describe("de-duplication", () => {
     const result = await deliver(webhookBody("payment_link.paid", capturedPayload()));
 
     expect(result.status).toBe(200);
-    expect(paymentData.findPaymentById).toHaveBeenCalledTimes(1);
+    expect(paymentData.findPaymentById).toHaveBeenCalled();
     expect(webhookData.updateWebhookEventStatus).toHaveBeenCalledWith(
       "event-row-1",
       expect.objectContaining({ status: "processed" }),
@@ -385,6 +397,20 @@ describe("payment success", () => {
         channel: "whatsapp",
         recipient: "+919876543210",
         appointmentId: APPOINTMENT_ID,
+        payload: expect.objectContaining({
+          paymentId: PAYMENT_ID,
+          appointmentId: APPOINTMENT_ID,
+          amountPaise: 10000,
+          status: "captured",
+          capturedAt: NOW.toISOString(),
+          receiptNumber: expect.stringMatching(/^RCPT-/),
+          receiptPath: `/api/v1/payments/${PAYMENT_ID}/receipt`,
+          receipt: expect.objectContaining({
+            gstInvoice: false,
+            note: expect.stringContaining("not a GST invoice"),
+            totals: expect.objectContaining({ paidPaise: expect.any(Number) }),
+          }),
+        }),
       }),
     );
     expect(webhookData.updateWebhookEventStatus).toHaveBeenCalledWith(
@@ -434,6 +460,14 @@ describe("payment success", () => {
       data: appointment({ status: "expired", holdExpiresAt: null }),
     });
 
+    const offered = [
+      { startsAt: "2026-12-15T12:00:00.000Z", staffId: BARBER_ID },
+      { startsAt: "2026-12-15T12:30:00.000Z", staffId: BARBER_ID },
+      { startsAt: "2026-12-15T13:00:00.000Z", staffId: BARBER_ID },
+      { startsAt: "2026-12-15T13:30:00.000Z", staffId: BARBER_ID },
+    ];
+    alternatives.alternativesForAppointment.mockResolvedValue(offered);
+
     const rawBody = webhookBody("payment.captured", {
       payment: { entity: { id: providerPaymentId, amount: 10000, status: "captured" } },
     });
@@ -451,7 +485,18 @@ describe("payment success", () => {
       expect.objectContaining({ to: "refunded" }),
     );
     expect(outboxData.enqueueNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ dedupeKey: `a13_refund:${APPOINTMENT_ID}:${REFUND_ID}` }),
+      expect.objectContaining({
+        dedupeKey: `a13_refund:${APPOINTMENT_ID}:${REFUND_ID}`,
+        payload: expect.objectContaining({
+          refundId: REFUND_ID,
+          paymentId: PAYMENT_ID,
+          appointmentId: APPOINTMENT_ID,
+          amountPaise: 10000,
+          refundStatus: "processed",
+          // Capped: the message offers a few times, not the whole day.
+          alternatives: offered.slice(0, 3),
+        }),
+      }),
     );
   });
 
@@ -482,9 +527,10 @@ describe("payment success", () => {
 
     await deliver(rawBody);
 
-    paymentData.findRefundByIdempotencyKey.mockResolvedValue({
+    // The first attempt stored the processed refund; the replay sees it.
+    paymentData.listRefundsByPayment.mockResolvedValue({
       status: "ok",
-      data: refundRow(),
+      data: [refundRow()],
     });
 
     await deliver(rawBody, { eventId: "evt_2" });
@@ -523,6 +569,8 @@ describe("payment success", () => {
         .mockRejectedValue(new PaymentProviderError("network_error", "down", { retryable: true })),
       verifyWebhookSignature: fake.verifyWebhookSignature.bind(fake),
       verifyPaymentLinkCallback: fake.verifyPaymentLinkCallback.bind(fake),
+      listPaymentsForDay: fake.listPaymentsForDay.bind(fake),
+      listRefundsForDay: fake.listRefundsForDay.bind(fake),
     };
 
     providerSelection.selectPaymentProvider.mockReturnValue(down);
@@ -538,11 +586,17 @@ describe("payment success", () => {
       "event-row-1",
       expect.objectContaining({ status: "failed" }),
     );
+    // The intent row was stored before the provider call failed.
+    expect(paymentData.insertRefund).toHaveBeenCalledTimes(1);
 
     providerSelection.selectPaymentProvider.mockReturnValue(fake);
     webhookData.insertWebhookEvent.mockResolvedValue({
       status: "ok",
       data: { inserted: false, event: eventRecord({ status: "failed" }) },
+    });
+    paymentData.listRefundsByPayment.mockResolvedValue({
+      status: "ok",
+      data: [refundRow({ status: "pending", providerRefundId: null, processedAt: null })],
     });
 
     const retry = await deliver(rawBody);
@@ -646,8 +700,22 @@ describe("refunds", () => {
       expect.objectContaining({ to: "refunded" }),
     );
     expect(outboxData.enqueueNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ dedupeKey: expect.stringContaining("a13_refund:") }),
+      expect.objectContaining({
+        dedupeKey: expect.stringContaining("a13_refund:"),
+        payload: expect.objectContaining({
+          refundStatus: "processed",
+          amountPaise: 10000,
+          providerRefundId: "rfnd_9",
+        }),
+      }),
     );
+
+    // A plain refund was not caused by a lost slot: nothing to offer.
+    const enqueued = outboxData.enqueueNotification.mock.calls[0]?.[0] as {
+      payload: Record<string, unknown>;
+    };
+
+    expect(enqueued.payload).not.toHaveProperty("alternatives");
   });
 
   it("marks a partial refund partially_refunded", async () => {
