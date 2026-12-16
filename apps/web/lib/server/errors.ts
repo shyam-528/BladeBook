@@ -43,6 +43,7 @@ export type ServiceErrorCode =
   | "SESSION_INVALID"
   | "SESSION_UNAVAILABLE"
   | "BOOKING_UNAVAILABLE"
+  | "AUTOMATION_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
 export interface ServiceError {

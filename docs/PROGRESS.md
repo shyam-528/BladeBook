@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 4 - Payments - COMPLETE, waiting for developer approval
+Current phase: Phase 5 - Automation engine (in progress, paused after T1 at the developer's request)
 
 ## Phase 4 plan
 
@@ -21,9 +21,18 @@ Assumptions: no Razorpay test keys are configured yet, so a deterministic fake p
 - T6b: Reviewer pass - done, no blockers. Fix round: A13 carries up to 3 alternative slots for late payments, refund failures after a cancel are audited (payments.refund_failed), settlement conflict branch pinned to captured/partially_refunded only.
 - Final lead checks: pnpm lint PASS, pnpm typecheck PASS, pnpm test PASS (993 tests), pnpm build PASS (35 pages, 27 API routes).
 
+## Phase 5 - Automation engine (in progress)
+
+Plan: T1 outbox worker + scheduler, T2 templates/channel adapters/consent, T3 A1-A4, T4 A6/A7/A9/A10/A22, T5 template text file, T6 fake-clock verification, T7 review.
+Acceptance: with a fake clock every trigger fires once at the right time; cancelled appointments send no reminders.
+
+- T1: Outbox worker and scheduler entrypoint - done. Claim RPC (FOR UPDATE SKIP LOCKED, lease), at-most-once via send_started_at + idempotency key, just-before-send status/consent checks, quiet hours + monthly cap for marketing, retries with backoff then dead-letter, delivery log, POST /api/v1/jobs/run (secret, constant-time, rate-limited), guarded pg_cron block (skipped locally without pg_cron/pg_net). Migration `20261216100000_outbox_worker.sql`, SQL suite `phase5_t1_outbox_worker.sql`; 1063 tests.
+
+Paused after T1: remaining T2-T7. Open question: max_attempts is the total attempt budget (schema default 3 = one send + two retries) - confirm or set 4 for three retries.
+
 ## Next
 
-Developer approval of Phase 4, then Phase 5 (automation engine).
+Wait for the developer, then continue Phase 5 with T2.
 
 Known caveats: Razorpay test-mode verification still pending real keys; payment.failed terminal-state open question; A26 alert undefined; see docs/BACKLOG.md.
 Open question for the developer: `payment.failed -> payment.captured` for the same payment (documented by Razorpay) is ignored by the domain because `failed` is terminal - should `failed` become non-terminal? Recorded in docs/BACKLOG.md.

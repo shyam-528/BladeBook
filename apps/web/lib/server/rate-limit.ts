@@ -22,6 +22,7 @@ export const QUEUE_ATTEMPT_ACTION = "queue_attempt";
 export const SESSION_ATTEMPT_ACTION = "session_attempt";
 export const ME_REQUEST_ACTION = "me_request";
 export const JOB_RUNNER_ACTION = "job_runner";
+export const OUTBOX_RUNNER_ACTION = "outbox_runner";
 
 /**
  * Hourly budget for the secret-authenticated internal job endpoints. A daily
@@ -29,6 +30,14 @@ export const JOB_RUNNER_ACTION = "job_runner";
  * the cap only stops a leaked secret from being used as a free API.
  */
 export const JOB_RUNNER_RUNS_PER_HOUR = 30;
+
+/**
+ * Hourly budget for the outbox worker endpoint. pg_cron calls it every minute
+ * (60 runs an hour, docs/SPEC.md §3), so it cannot share the daily-job bucket
+ * above; 120 leaves room for manual runs and retries while still bounding a
+ * leaked secret.
+ */
+export const OUTBOX_RUNNER_RUNS_PER_HOUR = 120;
 
 /**
  * My bookings pages load a few reads per visit, so the customer bucket is much
@@ -143,6 +152,23 @@ export async function checkJobRunnerLimit(
     "Too many job runs. Please try again later.",
     now,
     JOB_RUNNER_RUNS_PER_HOUR,
+  );
+}
+
+/**
+ * The outbox worker endpoint, per IP. Its own bucket because pg_cron runs it
+ * every minute.
+ */
+export async function checkOutboxRunnerLimit(
+  ip: string | null,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  return checkHourlyAttemptLimit(
+    OUTBOX_RUNNER_ACTION,
+    ip,
+    "Too many worker runs. Please try again later.",
+    now,
+    OUTBOX_RUNNER_RUNS_PER_HOUR,
   );
 }
 

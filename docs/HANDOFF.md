@@ -1,14 +1,15 @@
 # Handoff: continue BladeBook on another machine
 
-Last updated: 2026-12-16. Phase 4 (payments) is COMPLETE and awaiting developer approval. Next: Phase 5 (automation engine) after approval.
+Last updated: 2026-12-16. Phase 4 approved. Phase 5 (automation engine) is in progress and paused after T1 at the developer's request. Next: T2.
 
 ## 1. Current phase and task
 
 - **Phase:** 3 - Booking engine (approved).
 - **Phase 3:** COMPLETE and approved (T1-T9b: slot engine, holds, OTP, reschedule/cancel, queue/waitlist, sessions, real-DB concurrency test, booking UI).
-- **Phase 4:** COMPLETE (T1-T6b: payment domain/provider abstraction, payment flows/links held until paid, Razorpay webhook with signature/de-dup/late-payment refund, refunds/receipts/A12/A13, daily reconciliation, real-stack acceptance 59/59, review with no blockers).
-- **In progress:** none.
-- **Next:** developer approval, then Phase 5 (automation engine and booking messages).
+- **Phase 4:** COMPLETE and approved (payments, webhook, refunds/receipts, reconciliation).
+- **Phase 5 done:** T1 outbox worker + scheduler entrypoint (claim RPC, at-most-once, consent/caps, retries, delivery log, secret-protected job route, guarded pg_cron).
+- **In progress:** none - paused after T1.
+- **Next:** T2 templates + channel adapters, T3 A1-A4, T4 A6/A7/A9/A10/A22, T5 template text file, T6 fake-clock verification, T7 review.
 
 ## 2. Half-finished work
 
@@ -45,9 +46,9 @@ pnpm test:e2e
 - `pnpm db:seed` loads synthetic demo data (blocked in production).
 - `pnpm db:reset` requires Docker Desktop.
 - `.env.local` is not committed: copy `.env.example` and fill local Supabase values from `pnpm exec supabase status`.
-- **Test status:** final lead run at the end of Phase 4: lint, typecheck, 993 unit tests and build all pass. Real-stack Phase 4 acceptance: 59/59. E2E last: 46 passed, 1 skipped.
+- **Test status:** subagent run at the end of T1: lint, typecheck, 1063 unit tests, build and all SQL suites pass. The lead's last own run was at the end of Phase 4 (993 tests); re-run the commands above after resuming. E2E last: 46 passed, 1 skipped.
 - **Important:** the uncommitted work will not be in a fresh clone until you commit and push (agents never push):
-  `git add -A; git commit -m "Phase 4: payments"; git push`
+  `git add -A; git commit -m "Phase 5: automation engine (T1)"; git push`
 
 ## 5. Open questions waiting on the developer/owner
 
@@ -61,4 +62,4 @@ pnpm test:e2e
 
 ## 6. First prompt for a new session
 
-> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md. Phase 4 (payments) is complete and awaiting approval. If I approve it, start Phase 5 (automation engine and booking messages) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.
+> Read AGENTS.md, docs/PROGRESS.md and docs/HANDOFF.md. Phase 4 is approved and Phase 5 (automation engine) is paused after T1. Continue Phase 5 with T2 (templates, channel adapters, consent), then T3 A1-A4, T4 A6/A7/A9/A10/A22, T5 template text file, T6 fake-clock verification, T7 review. Keep one writing subagent at a time and stop for approval at the end of the phase.

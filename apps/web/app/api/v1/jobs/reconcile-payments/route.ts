@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { jsonError, jsonOk } from "@/lib/server/http";
+import { jobSecretFrom, jobSecretsMatch } from "@/lib/server/job-auth";
 import { runPaymentReconciliation } from "@/lib/server/reconcile";
 import { checkJobRunnerLimit, clientIp } from "@/lib/server/rate-limit";
 import { reconcilePaymentsJobSchema, zodFieldErrors } from "@/lib/server/schemas";
@@ -22,33 +22,6 @@ import { reconcilePaymentsJobSchema, zodFieldErrors } from "@/lib/server/schemas
  * - Read-only for money: it never changes a payment or refund.
  */
 
-const JOB_SECRET_HEADER = "x-job-secret";
-
-function jobSecretFrom(request: Request): string | null {
-  const authorization = (request.headers.get("authorization") ?? "").trim();
-  const bearer = /^Bearer\s+(.+)$/i.exec(authorization)?.[1]?.trim() ?? "";
-
-  if (bearer.length > 0) {
-    return bearer;
-  }
-
-  const header = (request.headers.get(JOB_SECRET_HEADER) ?? "").trim();
-
-  return header.length > 0 ? header : null;
-}
-
-/**
- * Constant-time secret comparison. Both values are hashed first, so the
- * comparison is over two fixed-length digests and leaks neither the length
- * nor the content of the configured secret.
- */
-function secretsMatch(provided: string, expected: string): boolean {
-  const providedDigest = createHash("sha256").update(provided, "utf8").digest();
-  const expectedDigest = createHash("sha256").update(expected, "utf8").digest();
-
-  return timingSafeEqual(providedDigest, expectedDigest);
-}
-
 export async function POST(request: Request) {
   const expected = (process.env.JOB_RUNNER_SECRET ?? "").trim();
 
@@ -58,7 +31,7 @@ export async function POST(request: Request) {
 
   const provided = jobSecretFrom(request);
 
-  if (provided === null || !secretsMatch(provided, expected)) {
+  if (provided === null || !jobSecretsMatch(provided, expected)) {
     return jsonError(401, "UNAUTHORIZED", "A valid job runner secret is required.");
   }
 
