@@ -718,6 +718,26 @@ export function queuePosition(entries: readonly QueueEntry[], entryId: string): 
   return index === -1 ? null : index + 1;
 }
 
+/**
+ * The id of the active entry immediately ahead of `entryId`, or null when the
+ * entry is unknown, inactive or first. Uses the same ordering as
+ * `queuePosition`, so A9's "exactly one ahead" identity cannot drift from the
+ * displayed position.
+ */
+export function queueEntryAhead(
+  entries: readonly QueueEntry[],
+  entryId: string,
+): string | null {
+  const parsed = normalizeEntries(entries);
+  if (parsed === null) {
+    return null;
+  }
+
+  const index = parsed.findIndex((entry) => entry.id === entryId);
+
+  return index <= 0 ? null : (parsed[index - 1]?.id ?? null);
+}
+
 export interface YouAreNextInput {
   entryId: string;
   entries: readonly QueueEntry[];

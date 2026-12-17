@@ -1,5 +1,6 @@
 import {
   isYouAreNext,
+  queueEntryAhead,
   queuePosition,
   queueTicket,
   scheduleQueue,
@@ -54,6 +55,11 @@ import {
   type WaitlistRecord,
 } from "@/lib/data/queue";
 import { BOOKING_UNAVAILABLE_MESSAGE, serviceError, type ServiceResult } from "@/lib/server/errors";
+import { enqueueBookingConfirmation } from "@/lib/server/booking-automation";
+import {
+  enqueueQueueNext,
+  enqueueWaitlistOffer,
+} from "@/lib/server/operations-automation";
 import {
   createManageToken,
   deriveManageToken,
@@ -1020,7 +1026,7 @@ async function finishWaitlistClaim(
   }
 
   if (hold.data.status === "confirmed") {
-    return claimSuccess(row.id, hold.data, manageToken);
+    return claimSuccess(row.id, hold.data, manageToken, now);
   }
 
   if (hold.data.status !== "held") {
@@ -1056,7 +1062,7 @@ async function finishWaitlistClaim(
     }
 
     if (again.data !== null && again.data.status === "confirmed") {
-      return claimSuccess(row.id, again.data, manageToken);
+      return claimSuccess(row.id, again.data, manageToken, now);
     }
 
     await closeWaitlistOffer(row.id);
@@ -1072,7 +1078,7 @@ async function finishWaitlistClaim(
     after: { status: "claimed", appointmentId },
   });
 
-  return claimSuccess(row.id, { ...hold.data, status: "confirmed" }, manageToken);
+  return claimSuccess(row.id, { ...hold.data, status: "confirmed" }, manageToken, now);
 }
 
 /** The claimed booking, in the shape the claim endpoint returns. */
@@ -1080,6 +1086,7 @@ async function claimSuccess(
   waitlistId: string,
   appointment: AppointmentRecord,
   manageToken: string,
+  now: Date,
 ): Promise<ServiceResult<ClaimWaitlistResponse>> {
   const services = await listAppointmentServices(appointment.id);
   const serviceRows =
@@ -1089,6 +1096,14 @@ async function claimSuccess(
           durationMinutes: row.durationMinutes,
         }))
       : [];
+
+  // A1: queued, never sent here; the dedupe key makes a replayed claim safe.
+  await enqueueBookingConfirmation({
+    appointmentId: appointment.id,
+    customerId: appointment.customerId,
+    manageToken,
+    now,
+  });
 
   return {
     status: "ok",
@@ -1241,6 +1256,18 @@ export async function offerFreedSlot(input: {
           continue;
         }
 
+        // A6 message: the hold and its expiry are the offer; the text tells the
+        // customer what it is and how long they have. Best effort.
+        await enqueueWaitlistOffer({
+          waitlistId: candidate.id,
+          customerId: candidate.customerId,
+          offeredAppointmentId: hold.id,
+          startsAt: new Date(freedMs).toISOString(),
+          claimExpiresAt: holdExpiresAt,
+          claimMinutes: settings.data.waitlistClaimMinutes,
+          now: input.now,
+        });
+
         return;
       }
     }
@@ -1248,6 +1275,123 @@ export async function offerFreedSlot(input: {
     // Best effort: never fail the cancel/reschedule because an offer did not
     // go out. The outbox in Phase 5 will retry messages, not slot offers.
   }
+}
+
+export interface QueueUpdateScanSummary {
+  /** Waiting entries that satisfy the "exactly one person ahead" rule. */
+  due: number;
+  enqueued: number;
+  duplicates: number;
+  skipped: number;
+  failed: number;
+}
+
+/**
+ * A9: queues "you are next" for every waiting walk-in that has exactly one
+ * active person ahead and an eligible barber free for its projected start.
+ *
+ * The condition is the same pure `isYouAreNext` the queue status endpoint
+ * uses; the entry ahead comes from the same ordering as the displayed
+ * position (lib/domain/queue.ts). The trigger is this scan - queue state
+ * changes (service start/complete, cancel) are admin actions in Phase 6 and
+ * will call the same scan - plus every scheduler pass.
+ *
+ * Dedupe: `a9_queue_next:<entry>:<ahead entry>` fires once per person ahead.
+ *
+ * A walk-in without a customer row has no stored consent basis; the message is
+ * skipped (counted) rather than queued for the worker to drop.
+ */
+export async function scanQueueUpdates(now: Date): Promise<QueueUpdateScanSummary> {
+  const summary: QueueUpdateScanSummary = {
+    due: 0,
+    enqueued: 0,
+    duplicates: 0,
+    skipped: 0,
+    failed: 0,
+  };
+
+  const context = await loadQueueContext(now);
+
+  if (context.status === "error") {
+    summary.failed += 1;
+    return summary;
+  }
+
+  const schedule = buildSchedule(context.data);
+
+  if (schedule === null) {
+    summary.failed += 1;
+    return summary;
+  }
+
+  const entries = toQueueEntries(context.data);
+
+  for (const entry of context.data.entries) {
+    if (entry.status !== "waiting") {
+      continue;
+    }
+
+    const status = entryStatus(context.data, schedule, entry, entries);
+
+    if (!status.youAreNext) {
+      continue;
+    }
+
+    summary.due += 1;
+
+    const aheadEntryId = queueEntryAhead(entries, entry.id);
+
+    if (aheadEntryId === null) {
+      summary.skipped += 1;
+      continue;
+    }
+
+    let customerId = entry.customerId;
+
+    if (customerId === null && entry.guestMobile !== null) {
+      // The mobile is the queue identity; a returning customer already has a
+      // row, and that row carries the consent the worker re-checks.
+      const customer = await findCustomerByMobile(entry.guestMobile);
+
+      if (customer.status === "error") {
+        summary.failed += 1;
+        continue;
+      }
+
+      customerId = customer.data?.id ?? null;
+    }
+
+    if (customerId === null) {
+      summary.skipped += 1;
+      continue;
+    }
+
+    const outcome = await enqueueQueueNext({
+      entryId: entry.id,
+      aheadEntryId,
+      customerId,
+      ticket: queueTicket(entry.id),
+      position: status.position ?? 2,
+      now,
+    });
+
+    switch (outcome) {
+      case "enqueued":
+        summary.enqueued += 1;
+        break;
+      case "duplicate":
+        summary.duplicates += 1;
+        break;
+      case "skipped":
+        summary.skipped += 1;
+        break;
+      case "failed":
+        summary.failed += 1;
+        break;
+    }
+  }
+
+  return summary;
 }
 
 function unavailable(): ServiceResult<never> {

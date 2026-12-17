@@ -334,7 +334,7 @@ describe("delivery log and lookups", () => {
     });
   });
 
-  it("returns a template with its body, or null", async () => {
+  it("returns a template with its body, locale and ordered variables, or null", async () => {
     useClient({
       from: vi.fn(() =>
         thenableQuery({
@@ -343,7 +343,10 @@ describe("delivery log and lookups", () => {
             code: "a12_payment_receipt",
             name: "A12",
             channel: "whatsapp",
+            language: "en",
             body: "Hi {{customer_name}}",
+            variables: ["customer_name", 7, "amount"],
+            provider_template_name: "a12_payment_receipt",
             is_active: true,
           },
           error: null,
@@ -358,7 +361,10 @@ describe("delivery log and lookups", () => {
         code: "a12_payment_receipt",
         name: "A12",
         channel: "whatsapp",
+        language: "en",
         body: "Hi {{customer_name}}",
+        variables: ["customer_name", "amount"],
+        providerTemplateName: "a12_payment_receipt",
         isActive: true,
       },
     });

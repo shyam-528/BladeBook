@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { renderTemplate, templateVariables } from "./templates";
+import {
+  orderedTemplateValues,
+  renderTemplate,
+  templateDefinitionIssues,
+  templateVariables,
+} from "./templates";
 
 describe("templateVariables", () => {
   it("lists unique placeholder names in first-seen order", () => {
@@ -51,5 +56,50 @@ describe("renderTemplate", () => {
         payment_id: null,
       }),
     ).toEqual({ status: "error", missing: ["amount", "payment_id"] });
+  });
+});
+
+describe("orderedTemplateValues", () => {
+  it("returns values in the provider template's order", () => {
+    expect(
+      orderedTemplateValues(["customer_name", "amount", "time"], {
+        time: "4:30 PM",
+        amount: 100,
+        customer_name: "Asha",
+      }),
+    ).toEqual({ status: "ok", values: ["Asha", "100", "4:30 PM"] });
+  });
+
+  it("is all-or-nothing: every missing name, no values", () => {
+    expect(
+      orderedTemplateValues(["a", "b", "c"], { a: "one", c: null }),
+    ).toEqual({ status: "error", missing: ["b", "c"] });
+  });
+
+  it("returns no values for an empty order", () => {
+    expect(orderedTemplateValues([], { a: 1 })).toEqual({ status: "ok", values: [] });
+  });
+});
+
+describe("templateDefinitionIssues", () => {
+  it("is clean when the body and declared order agree", () => {
+    expect(templateDefinitionIssues("Hi {{name}}, {{amount}}", ["name", "amount"])).toEqual({
+      undeclared: [],
+      unused: [],
+    });
+  });
+
+  it("reports placeholders the provider template does not declare", () => {
+    expect(templateDefinitionIssues("Hi {{name}}, {{amount}}", ["name"])).toEqual({
+      undeclared: ["amount"],
+      unused: [],
+    });
+  });
+
+  it("reports declared parameters the body never uses", () => {
+    expect(templateDefinitionIssues("Hi {{name}}", ["name", "amount"])).toEqual({
+      undeclared: [],
+      unused: ["amount"],
+    });
   });
 });

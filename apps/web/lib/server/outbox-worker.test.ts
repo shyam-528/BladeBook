@@ -50,7 +50,7 @@ const ROW: ClaimedOutboxRow = {
   templateId: "template-1",
   channel: "whatsapp",
   recipient: "+919876543210",
-  payload: { amountPaise: 10000, paymentId: "payment-1" },
+  payload: { amountPaise: 10000, payment_id: "payment-1" },
   attempts: 1,
   maxAttempts: 3,
   sendStartedAt: null,
@@ -62,7 +62,10 @@ const TEMPLATE = {
   code: "a12_payment_receipt",
   name: "A12 payment and receipt",
   channel: "whatsapp",
+  language: "en",
   body: "Hi {{customer_name}}, your payment of {{amount}} is received.",
+  variables: ["customer_name", "amount"],
+  providerTemplateName: "a12_payment_receipt",
   isActive: true,
 };
 
@@ -171,6 +174,10 @@ describe("runOutboxWorker", () => {
       channel: "whatsapp",
       recipient: "+919876543210",
       templateCode: "a12_payment_receipt",
+      providerTemplateName: "a12_payment_receipt",
+      templateVariables: ["customer_name", "amount"],
+      language: "en",
+      subject: "A12 payment and receipt",
       body: "Hi Asha, your payment of ₹100 is received.",
       variables: expect.objectContaining({ amountPaise: 10000, amount: "₹100" }),
       idempotencyKey: "a12_payment_receipt:appointment-1:payment-1",
@@ -194,6 +201,62 @@ describe("runOutboxWorker", () => {
 
     expect(summary.claimed).toBe(0);
     expect(notifier.send).not.toHaveBeenCalled();
+  });
+
+  it("routes an owner report to email when the recipient is an email and email is configured", async () => {
+    setup({
+      row: {
+        dedupeKey: "a25_weekly_report:none:week-1",
+        channel: "whatsapp",
+        recipient: "owner@example.test",
+      },
+    });
+
+    const { summary, notifier } = await run();
+
+    expect(notifier.send).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "email", recipient: "owner@example.test" }),
+    );
+    expect(summary.sent).toBe(1);
+  });
+
+  it("dead-letters when no configured adapter can carry the message", async () => {
+    setup();
+    const notifier = createNotifier({ channels: [] });
+
+    const { summary } = await run(notifier);
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ error: "channel_unavailable: channel_not_configured" }),
+    );
+    expect(summary.failed).toBe(1);
+  });
+
+  it("uses SMS only as an essential fallback when an SMS adapter exists", async () => {
+    setup();
+    const notifier = createNotifier({ channels: ["sms"] });
+
+    await run(notifier);
+
+    expect(notifier.send).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "sms", recipient: "+919876543210" }),
+    );
+  });
+
+  it("never sends marketing over SMS", async () => {
+    setup({ row: { messageKind: "marketing" } });
+    customerData.listConsents.mockResolvedValue({
+      status: "ok",
+      data: [{ type: "marketing_messages", granted: true }],
+    });
+    workerData.listMarketingSentAt.mockResolvedValue({ status: "ok", data: [] });
+    const notifier = createNotifier({ channels: ["sms"] });
+
+    const { summary } = await run(notifier);
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(summary.failed).toBe(1);
   });
 
   it("falls back to the default shop zone when settings cannot be read", async () => {
@@ -465,7 +528,13 @@ describe("runOutboxWorker", () => {
     workerData.listStaleOutboxLeases.mockResolvedValue({
       status: "ok",
       data: [
-        { id: "outbox-2", lockedBy: "worker-old", attempts: 1, maxAttempts: 3, sendStartedAt: null },
+        {
+          id: "outbox-2",
+          lockedBy: "worker-old",
+          attempts: 1,
+          maxAttempts: 3,
+          sendStartedAt: null,
+        },
       ],
     });
     workerData.requeueStaleOutboxLease.mockResolvedValue({ status: "ok", data: true });
@@ -484,7 +553,13 @@ describe("runOutboxWorker", () => {
     workerData.listStaleOutboxLeases.mockResolvedValue({
       status: "ok",
       data: [
-        { id: "outbox-3", lockedBy: "worker-old", attempts: 3, maxAttempts: 3, sendStartedAt: null },
+        {
+          id: "outbox-3",
+          lockedBy: "worker-old",
+          attempts: 3,
+          maxAttempts: 3,
+          sendStartedAt: null,
+        },
       ],
     });
     workerData.failStaleOutboxLease.mockResolvedValue({ status: "ok", data: true });
@@ -516,7 +591,11 @@ describe("runOutboxWorker", () => {
     setup();
     workerData.claimOutboxBatch.mockResolvedValue({ status: "error" });
 
-    const result = await runOutboxWorker({ now: NOW, workerId: WORKER, notifier: createNotifier() });
+    const result = await runOutboxWorker({
+      now: NOW,
+      workerId: WORKER,
+      notifier: createNotifier(),
+    });
 
     expect(result).toEqual({
       status: "error",
@@ -529,7 +608,7 @@ describe("buildTemplateVariables", () => {
   it("keeps payload values and fills row-derived aliases", () => {
     expect(
       buildTemplateVariables({
-        payload: { customer_name: "From payload", amountPaise: 12345, refundId: "refund-1" },
+        payload: { customer_name: "From payload", amountPaise: 12345, refund_id: "refund-1" },
         customerName: "Asha",
         appointmentStartsAt: "2026-12-17T10:00:00.000Z",
         timeZone: "Asia/Kolkata",
@@ -537,10 +616,9 @@ describe("buildTemplateVariables", () => {
     ).toEqual({
       customer_name: "From payload",
       amountPaise: 12345,
-      refundId: "refund-1",
+      refund_id: "refund-1",
       amount: "₹123.45",
       appointment_time: "Thu 17 Dec at 3:30 PM",
-      refund_id: "refund-1",
     });
   });
 
@@ -553,5 +631,143 @@ describe("buildTemplateVariables", () => {
         timeZone: "Asia/Kolkata",
       }),
     ).toEqual({ customer_name: "Asha" });
+  });
+});
+
+describe("runOutboxWorker: booking lifecycle rows (T3)", () => {
+  const BARBER_TEMPLATE = {
+    id: "template-barber",
+    code: "a4_barber_change",
+    name: "A4 change notice (barber)",
+    channel: "whatsapp",
+    language: "en",
+    body: "Hi {{staff_name}}, {{change_summary}} Customer: {{customer_name}}.",
+    variables: ["staff_name", "change_summary", "customer_name"],
+    providerTemplateName: null,
+    isActive: true,
+  };
+
+  function useBarberRule() {
+    outboxData.findAutomationRuleByCode.mockResolvedValue({
+      status: "ok",
+      data: {
+        id: "rule-barber",
+        code: "a4_barber_change",
+        name: "A4 barber",
+        triggerEvent: "appointment.changed",
+        channel: "whatsapp",
+        templateId: "template-barber",
+        timingOffsetMinutes: 0,
+        isEnabled: true,
+      },
+    });
+    workerData.findOutboxTemplate.mockResolvedValue({ status: "ok", data: BARBER_TEMPLATE });
+  }
+
+  it("sends the barber change notice after a cancel without customer consent", async () => {
+    setup({
+      row: {
+        dedupeKey: "a4_barber_change:appointment-1:cancelled",
+        customerId: null,
+        recipient: "+919100000003",
+        payload: {
+          startsAt: "2026-12-17T10:00:00.000Z",
+          staff_name: "Barber A",
+          change_summary: "Asha's booking was cancelled.",
+          customer_name: "Asha",
+        },
+      },
+    });
+    useBarberRule();
+    workerData.findOutboxAppointment.mockResolvedValue({
+      status: "ok",
+      data: { id: "appointment-1", status: "cancelled", startsAt: "2026-12-17T10:00:00.000Z" },
+    });
+
+    const { summary, notifier } = await run();
+
+    expect(customerData.listConsents).not.toHaveBeenCalled();
+    expect(notifier.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipient: "+919100000003",
+        body: "Hi Barber A, Asha's booking was cancelled. Customer: Asha.",
+      }),
+    );
+    expect(summary.sent).toBe(1);
+  });
+
+  it("skips a reminder queued for a start that has since moved", async () => {
+    setup({
+      row: {
+        dedupeKey: "a2_day_before_reminder:appointment-1:100",
+        payload: { startsAt: "2026-12-17T10:00:00.000Z" },
+      },
+    });
+    workerData.findOutboxAppointment.mockResolvedValue({
+      status: "ok",
+      data: { id: "appointment-1", status: "confirmed", startsAt: "2026-12-17T12:00:00.000Z" },
+    });
+
+    const { summary, notifier } = await run();
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "appointment_rescheduled" }),
+    );
+    expect(summary.skipped).toBe(1);
+  });
+
+  it("compares start instants, not their string form", async () => {
+    setup({
+      row: {
+        dedupeKey: "a2_day_before_reminder:appointment-1:100",
+        payload: { startsAt: "2026-12-17T10:00:00.000Z", amountPaise: 10000 },
+      },
+    });
+    workerData.findOutboxAppointment.mockResolvedValue({
+      status: "ok",
+      data: { id: "appointment-1", status: "confirmed", startsAt: "2026-12-17T10:00:00+00:00" },
+    });
+
+    const { summary } = await run();
+
+    expect(summary.sent).toBe(1);
+  });
+
+  it("still refuses a cancelled appointment for a confirmation row", async () => {
+    setup({
+      row: { dedupeKey: "a1_booking_confirmation:appointment-1" },
+    });
+    workerData.findOutboxAppointment.mockResolvedValue({
+      status: "ok",
+      data: { id: "appointment-1", status: "cancelled", startsAt: "2026-12-17T10:00:00.000Z" },
+    });
+
+    const { notifier } = await run();
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "appointment_cancelled" }),
+    );
+  });
+
+  it("never sends a reminder for a cancelled appointment", async () => {
+    setup({
+      row: {
+        dedupeKey: "a2_day_before_reminder:appointment-1:100",
+        payload: { startsAt: "2026-12-17T10:00:00.000Z" },
+      },
+    });
+    workerData.findOutboxAppointment.mockResolvedValue({
+      status: "ok",
+      data: { id: "appointment-1", status: "cancelled", startsAt: "2026-12-17T10:00:00.000Z" },
+    });
+
+    const { notifier } = await run();
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "appointment_cancelled" }),
+    );
   });
 });

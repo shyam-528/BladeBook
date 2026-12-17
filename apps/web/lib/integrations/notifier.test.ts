@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { createFakeNotifier, maskMobile, type NotificationRequest } from "./notifier";
+import {
+  createClosedNotifier,
+  createCompositeNotifier,
+  createFakeNotifier,
+  maskMobile,
+  type NotificationRequest,
+  type Notifier,
+} from "./notifier";
 
 function request(overrides: Partial<NotificationRequest> = {}): NotificationRequest {
   return {
@@ -55,5 +62,61 @@ describe("createFakeNotifier", () => {
       error: "No messaging adapter is configured.",
     });
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe("createCompositeNotifier", () => {
+  it("unions the adapters' channels and dispatches to the first matching adapter", async () => {
+    const emailSend = vi.fn(async () => ({
+      status: "sent" as const,
+      providerMessageId: "email-1",
+    }));
+    const email: Notifier = { channels: ["email"], send: emailSend };
+    const composite = createCompositeNotifier([
+      {
+        channels: ["whatsapp"],
+        send: vi.fn(async () => ({ status: "sent" as const, providerMessageId: "wa-1" })),
+      },
+      email,
+    ]);
+
+    expect(composite.channels).toEqual(["whatsapp", "email"]);
+    await expect(composite.send(request({ channel: "email" }))).resolves.toEqual({
+      status: "sent",
+      providerMessageId: "email-1",
+    });
+    expect(emailSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails permanently for a channel no adapter declares", async () => {
+    const composite = createCompositeNotifier([
+      {
+        channels: ["whatsapp"],
+        send: vi.fn(async () => ({ status: "sent" as const, providerMessageId: "wa-1" })),
+      },
+    ]);
+
+    await expect(composite.send(request({ channel: "email" }))).resolves.toEqual(
+      expect.objectContaining({
+        status: "failed",
+        retryable: false,
+        code: "channel_not_configured",
+      }),
+    );
+  });
+});
+
+describe("createClosedNotifier", () => {
+  it("declares nothing and fails every send permanently", async () => {
+    const notifier = createClosedNotifier();
+
+    expect(notifier.channels).toEqual([]);
+    await expect(notifier.send(request())).resolves.toEqual(
+      expect.objectContaining({
+        status: "failed",
+        retryable: false,
+        code: "not_configured",
+      }),
+    );
   });
 });

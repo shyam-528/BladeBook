@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isActiveQueueStatus,
   isYouAreNext,
+  queueEntryAhead,
   queuePosition,
   queueTicket,
   scheduleQueue,
@@ -390,6 +391,14 @@ describe("queue positions", () => {
 
     expect(queuePosition(sameTime, "a")).toBe(1);
     expect(queuePosition(sameTime, "b")).toBe(2);
+  });
+
+  it("names the active entry immediately ahead with the same ordering", () => {
+    expect(queueEntryAhead(entries, "serving")).toBeNull();
+    expect(queueEntryAhead(entries, "next")).toBe("serving");
+    // `done` and `cancelled` are skipped: `last` is behind `next`.
+    expect(queueEntryAhead(entries, "last")).toBe("next");
+    expect(queueEntryAhead(entries, "unknown")).toBeNull();
   });
 
   it("classifies active statuses", () => {

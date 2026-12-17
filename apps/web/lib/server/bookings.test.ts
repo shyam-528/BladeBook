@@ -87,6 +87,22 @@ const availability = vi.hoisted(() => ({
 
 vi.mock("@/lib/server/availability", () => availability);
 
+const automation = vi.hoisted(() => ({
+  enqueueBookingConfirmation: vi.fn(),
+  enqueueBookingChangeNotice: vi.fn(),
+}));
+
+vi.mock("@/lib/server/booking-automation", () => automation);
+
+// offerFreedSlot (A6) queues the waitlist offer message; the queue internals are
+// not under test here.
+const operations = vi.hoisted(() => ({
+  enqueueQueueNext: vi.fn(),
+  enqueueWaitlistOffer: vi.fn(),
+}));
+
+vi.mock("@/lib/server/operations-automation", () => operations);
+
 const NOW = new Date("2026-12-14T00:00:00.000Z");
 const TOKEN = "booking-manage-token";
 const HOLD_ID = "d0000000-0000-4000-8000-000000000071";
@@ -221,6 +237,12 @@ beforeEach(() => {
     },
   });
   availability.alternativesFor.mockReturnValue([ALTERNATIVE]);
+  automation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
+  automation.enqueueBookingChangeNotice.mockResolvedValue({
+    superseded: 0,
+    customer: "enqueued",
+    barber: "enqueued",
+  });
 });
 
 function withSlot(staffId = BARBER_ID, slots: string[] = [TARGET]) {
@@ -261,6 +283,13 @@ describe("confirmBooking", () => {
       pricePaise: 20000,
       services: [{ name: "Haircut", pricePaise: 20000 }],
     });
+    expect(automation.enqueueBookingConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        manageToken: TOKEN,
+        now: NOW,
+      }),
+    );
   });
 
   it("records no marketing consent when the customer was not asked", async () => {
@@ -607,6 +636,14 @@ describe("rescheduleBooking", () => {
     expect(moved.previousStartsAt).toBe("2026-12-14T04:30:00.000Z");
     expect(moved.status).toBe("confirmed");
     expect(moved.startsAt).toBe(TARGET);
+    expect(automation.enqueueBookingChangeNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        change: "rescheduled",
+        previousStartsAt: "2026-12-14T04:30:00.000Z",
+        now: NOW,
+      }),
+    );
   });
 
   it("excludes the appointment itself from the busy intervals", async () => {
@@ -739,6 +776,14 @@ describe("cancelBooking", () => {
     expect(cancelled.freeCancellationUntil).toBe("2026-12-14T02:30:00.000Z");
     expect(data.insertAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: "booking.cancel", entityId: HOLD_ID }),
+    );
+    expect(automation.enqueueBookingChangeNotice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        change: "cancelled",
+        previousStartsAt: "2026-12-14T04:30:00.000Z",
+        now: NOW,
+      }),
     );
   });
 

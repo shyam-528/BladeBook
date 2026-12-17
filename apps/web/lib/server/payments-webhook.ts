@@ -29,6 +29,7 @@ import { isPaidStatus } from "@/lib/domain/payments";
 import { receiptNumberFor } from "@/lib/domain/receipt";
 import { selectPaymentProvider } from "@/lib/integrations/payments";
 import { type PaymentProvider } from "@/lib/integrations/payments/types";
+import { enqueueBookingConfirmation } from "@/lib/server/booking-automation";
 import { buildReceiptForPayment, settlePaymentSuccess } from "@/lib/server/payments";
 
 /**
@@ -307,6 +308,17 @@ async function handlePaymentCaptured(
   switch (settlement.outcome) {
     case "confirmed":
     case "already_settled": {
+      // A1: the booking is confirmed by the verified payment. The raw manage
+      // token is gone by now (only its hash is stored), so this message has no
+      // calendar line; My bookings is the manage path.
+      if (payment.appointmentId !== null && payment.customerId !== null) {
+        await enqueueBookingConfirmation({
+          appointmentId: payment.appointmentId,
+          customerId: payment.customerId,
+          now,
+        });
+      }
+
       const receipt = await buildReceiptForPayment(payment.id, now);
 
       return enqueueForRule({
@@ -314,8 +326,10 @@ async function handlePaymentCaptured(
         appointmentId: payment.appointmentId,
         customerId: payment.customerId,
         entityId: payment.id,
+        // Template values use the template's own variable names
+        // (message_templates.variables); operational fields stay camelCase.
         payload: {
-          paymentId: payment.id,
+          payment_id: payment.id,
           appointmentId: payment.appointmentId,
           amountPaise: payment.amountPaise,
           purpose: payment.purpose,
@@ -496,11 +510,11 @@ async function handleRefund(payload: Record<string, unknown>, now: Date): Promis
     customerId: payment.customerId,
     entityId: refund.id,
     payload: {
-      refundId: refund.id,
-      paymentId: payment.id,
+      refund_id: refund.id,
+      payment_id: payment.id,
       appointmentId: payment.appointmentId,
       amountPaise,
-      refundStatus: status,
+      refund_status: status,
       providerRefundId: refund.providerRefundId,
       processedAt: refund.processedAt,
       receiptNumber: receiptNumberFor(payment.id),
@@ -630,11 +644,11 @@ async function enqueueRefundNotice(
     customerId: payment.customerId,
     entityId: refundId ?? payment.id,
     payload: {
-      refundId,
-      paymentId: payment.id,
+      refund_id: refundId,
+      payment_id: payment.id,
       appointmentId: payment.appointmentId,
       amountPaise,
-      refundStatus,
+      refund_status: refundStatus,
       receiptNumber: receiptNumberFor(payment.id),
       // Other times to offer in the same message (docs/SPEC.md §6: a late
       // payment is refunded and the customer is offered other times). Absent

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_TIME_ZONE,
   generateSlots,
+  localTimeToInstant,
   type GenerateSlotsInput,
   type SlotSettings,
   type Weekday,
@@ -527,5 +528,40 @@ describe("generateSlots: malformed and empty input", () => {
 
   it.each(malformed)("returns [] for %s", (_label, input) => {
     expect(generateSlots(input)).toEqual([]);
+  });
+});
+
+describe("localTimeToInstant", () => {
+  it("resolves a shop wall time to a UTC instant", () => {
+    expect(localTimeToInstant("2026-12-21", "07:00", "Asia/Kolkata")?.toISOString()).toBe(
+      "2026-12-21T01:30:00.000Z",
+    );
+    expect(localTimeToInstant("2026-12-21", "00:00", "Asia/Kolkata")?.toISOString()).toBe(
+      "2026-12-20T18:30:00.000Z",
+    );
+  });
+
+  it("accepts the PostgREST time shape (HH:MM:SS) like the SQL seed shape (HH:MM)", () => {
+    // `select to_json('09:00'::time)` returns "09:00:00": working_hours rows
+    // arrive with seconds over PostgREST, while seeds and tests write HH:MM.
+    expect(localTimeToInstant("2026-12-21", "09:00:00", "Asia/Kolkata")?.toISOString()).toBe(
+      localTimeToInstant("2026-12-21", "09:00", "Asia/Kolkata")?.toISOString(),
+    );
+    expect(localTimeToInstant("2026-12-21", "09:00:00", "Asia/Kolkata")?.toISOString()).toBe(
+      "2026-12-21T03:30:00.000Z",
+    );
+    // A fractional second is part of Postgres `time` too; it must not reject
+    // (the engine works in whole seconds, so the fraction is truncated).
+    expect(
+      localTimeToInstant("2026-12-21", "09:00:00.123456", "Asia/Kolkata")?.toISOString(),
+    ).toBe("2026-12-21T03:30:00.000Z");
+  });
+
+  it("returns null for a malformed date, time or zone", () => {
+    expect(localTimeToInstant("21-12-2026", "07:00", "Asia/Kolkata")).toBeNull();
+    expect(localTimeToInstant("2026-12-21", "7am", "Asia/Kolkata")).toBeNull();
+    expect(localTimeToInstant("2026-12-21", "25:00", "Asia/Kolkata")).toBeNull();
+    expect(localTimeToInstant("2026-12-21", "07:60", "Asia/Kolkata")).toBeNull();
+    expect(localTimeToInstant("2026-12-21", "07:00", "Mars/Olympus")).toBeNull();
   });
 });

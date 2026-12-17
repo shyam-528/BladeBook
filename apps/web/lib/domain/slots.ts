@@ -333,7 +333,16 @@ function pad(value: number, width: number): string {
   return String(value).padStart(width, "0");
 }
 
-function parseTimeToSeconds(value: unknown): number | null {
+/**
+ * Seconds after local midnight for a Postgres `time` value, or null when the
+ * value is malformed.
+ *
+ * This is the one wall-time parser in the domain: it accepts `HH:MM`,
+ * `HH:MM:SS` and a fractional `HH:MM:SS.ffffff`. PostgREST serialises a `time`
+ * column as `HH:MM:SS` (`select to_json('09:00'::time)` = `"09:00:00"`), while
+ * SQL seeds and tests often write `HH:MM`; both are the same wall time.
+ */
+export function parseTimeToSeconds(value: unknown): number | null {
   if (typeof value !== "string") {
     return null;
   }
@@ -742,4 +751,35 @@ function wallTimeToUtcMs(
   }
 
   return null;
+}
+
+/**
+ * Resolves a local wall time (`YYYY-MM-DD` and `HH:MM` or `HH:MM:SS`) in an
+ * IANA zone to a UTC instant, or null when either input is malformed or the
+ * wall time does not exist (a DST gap). Reuses the slot engine's time parser
+ * and offset inversion, so there is one local-time implementation in the
+ * product: a PostgREST `time` value (`"09:00:00"`) resolves exactly like the
+ * SQL seed form (`"09:00"`).
+ */
+export function localTimeToInstant(
+  dateKey: string,
+  time: string,
+  timeZone: string,
+): Date | null {
+  const date = parseLocalDate(dateKey);
+  const secondsOfDay = parseTimeToSeconds(time);
+
+  if (date === null || secondsOfDay === null) {
+    return null;
+  }
+
+  const ms = wallTimeToUtcMs(
+    date.year,
+    date.month,
+    date.day,
+    secondsOfDay,
+    timeZone,
+  );
+
+  return ms === null ? null : new Date(ms);
 }

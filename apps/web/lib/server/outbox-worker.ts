@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
-import {
-  decideMessagePolicy,
-  nextAllowedTime,
-  type MessageKind,
-} from "@/lib/automation/consent";
+import { messageAudience, routeMessageChannel } from "@/lib/automation/channels";
+import { decideMessagePolicy, nextAllowedTime, type MessageKind } from "@/lib/automation/consent";
 import { ruleCodeFromDedupeKey } from "@/lib/automation/keys";
 import { nextAttemptAt } from "@/lib/automation/retry";
 import { renderTemplate } from "@/lib/automation/templates";
@@ -32,11 +29,11 @@ import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { DEFAULT_TIME_ZONE } from "@/lib/domain/slots";
 import {
-  createFakeNotifier,
   type NotificationChannel,
   type Notifier,
   type NotifierSendResult,
 } from "@/lib/integrations/notifier";
+import { selectNotifier } from "@/lib/integrations/notifier-factory";
 import { formatPaise } from "@/lib/money";
 
 /**
@@ -65,18 +62,29 @@ import { formatPaise } from "@/lib/money";
  *
  * ## Just-before-send checks
  *
- * Rule enabled, template active, appointment not cancelled/expired/no-show,
- * customer exists, consent (booking or marketing), marketing quiet hours and
- * monthly cap. They are re-read after the claim, not trusted from enqueue time.
- * A consent revoked between this read and the provider call is an accepted,
- * documented race (the next message is blocked).
+ * Rule enabled, template active, appointment not cancelled/expired/no-show
+ * (unless the message is a change notice or refund), the appointment not
+ * rescheduled since the row was queued, customer exists, consent (booking or
+ * marketing), marketing quiet hours and monthly cap. They are re-read after
+ * the claim, not trusted from enqueue time. Owner/desk messages (the barber
+ * copy of A4, reports) skip the customer and consent checks: they are
+ * operational, not customer messages. A consent revoked between this read and
+ * the provider call is an accepted, documented race (the next message is
+ * blocked).
+ *
+ * ## Channel routing
+ *
+ * lib/automation/channels.ts makes the one typed channel decision: WhatsApp by
+ * default, email for owner reports with an email recipient, SMS only as an
+ * essential fallback with a configured adapter (none exists yet). A message no
+ * configured adapter can carry is dead-lettered with a visible reason.
  *
  * ## Retries
  *
  * A definitive failure retries with exponential backoff while
  * `attempts < max_attempts` (the schema default 3 is the total budget: one
  * send plus two retries), then dead-letters. Essential (utility) messages
- * record the SMS fallback state: T1 has no SMS adapter, so "not configured" is
+ * record the SMS fallback state: no SMS adapter exists, so "not configured" is
  * written to the delivery log. An uncertain outcome is never retried.
  *
  * The clock is always an input (`now`), so tests use a fake clock.
@@ -89,6 +97,38 @@ export const MARKETING_LOOKBACK_DAYS = 31;
 
 /** Appointments in these states never get another message. */
 const TERMINAL_APPOINTMENT_STATUSES = new Set(["cancelled", "expired", "no_show"]);
+
+/**
+ * Messages that are still meaningful after the appointment reached a terminal
+ * state: A4 explains the change (for a cancel the appointment is cancelled
+ * when the notice goes out) and A13 reports a refund that may follow one.
+ * Reminders and confirmations are never in this list.
+ */
+const POST_TERMINAL_RULE_PREFIXES = ["a4_", "a13_"] as const;
+
+function sendsAfterTerminal(ruleCode: string | null): boolean {
+  return (
+    ruleCode !== null && POST_TERMINAL_RULE_PREFIXES.some((prefix) => ruleCode.startsWith(prefix))
+  );
+}
+
+/**
+ * True when the row was queued for a different start than the stored one (a
+ * reschedule the A4 supersede missed). Instants are compared, not strings:
+ * PostgREST returns `+00:00` offsets while payloads store `toISOString()`.
+ */
+function wasRescheduled(row: ClaimedOutboxRow, appointment: OutboxAppointment): boolean {
+  const queued = row.payload.startsAt;
+
+  if (typeof queued !== "string") {
+    return false;
+  }
+
+  const queuedMs = Date.parse(queued);
+  const currentMs = Date.parse(appointment.startsAt);
+
+  return Number.isFinite(queuedMs) && Number.isFinite(currentMs) && queuedMs !== currentMs;
+}
 
 const UNKNOWN_OUTCOME =
   "The send started but its outcome is unknown (worker lease expired); it was not resent.";
@@ -110,7 +150,7 @@ export interface RunOutboxWorkerInput {
   workerId?: string;
   batchSize?: number;
   leaseSeconds?: number;
-  /** Defaults to the fake notifier; T2 injects the real adapters. */
+  /** Defaults to the notifier selected for this environment; tests inject one. */
   notifier?: Notifier;
   /** Shop zone for quiet hours and formatting; defaults to the shop setting. */
   timeZone?: string;
@@ -155,9 +195,11 @@ function toChannel(value: string): NotificationChannel {
 }
 
 /**
- * Values available to a template: the stored payload first, then a few
- * row-derived aliases the booking/payment payloads do not carry under the
- * template's names. A value already in the payload always wins.
+ * Values available to a template: the stored payload first, then the values
+ * the worker derives from the row itself. A payload key is already the
+ * template's variable name (message_templates.variables) - there is no second
+ * camelCase vocabulary and no alias map. A value already in the payload
+ * always wins over a derived one.
  */
 export function buildTemplateVariables(input: {
   payload: Record<string, unknown>;
@@ -191,10 +233,6 @@ export function buildTemplateVariables(input: {
     fill("amount", formatPaise(amountPaise));
   }
 
-  fill("payment_id", variables["paymentId"]);
-  fill("refund_id", variables["refundId"]);
-  fill("refund_status", variables["refundStatus"]);
-
   return variables;
 }
 
@@ -205,6 +243,8 @@ async function recordEvent(input: {
   nowIso: string;
   error?: string | null;
   providerMessageId?: string | null;
+  /** The actually routed channel; defaults to the row's channel. */
+  channel?: string;
   payload?: Record<string, unknown>;
 }): Promise<void> {
   await insertOutboxDeliveryEvent({
@@ -216,7 +256,7 @@ async function recordEvent(input: {
     providerMessageId: input.providerMessageId ?? null,
     payload: {
       dedupeKey: input.row.dedupeKey,
-      channel: input.row.channel,
+      channel: input.channel ?? input.row.channel,
       attempts: input.row.attempts,
       maxAttempts: input.row.maxAttempts,
       ...input.payload,
@@ -272,13 +312,19 @@ async function retryOrFail(input: ProcessInput, why: string): Promise<RowOutcome
 }
 
 /** Final failure: dead-letter, then record the SMS fallback state. */
-async function deadLetter(input: ProcessInput, why: string): Promise<RowOutcome> {
+async function deadLetter(
+  input: ProcessInput,
+  why: string,
+  details: { channel?: string; payload?: Record<string, unknown> } = {},
+): Promise<RowOutcome> {
   await recordEvent({
     row: input.row,
     eventType: "failed",
     status: "failed",
     nowIso: input.nowIso,
     error: why,
+    ...(details.channel === undefined ? {} : { channel: details.channel }),
+    ...(details.payload === undefined ? {} : { payload: details.payload }),
   });
   await markOutboxFailed({ id: input.row.id, workerId: input.workerId, error: why });
   await recordFallback(input);
@@ -303,9 +349,7 @@ async function recordFallback(input: ProcessInput): Promise<void> {
     eventType: "fallback",
     status: smsReady ? "deferred" : "not_configured",
     nowIso: input.nowIso,
-    error: smsReady
-      ? "SMS fallback is not implemented yet."
-      : "SMS fallback is not configured.",
+    error: smsReady ? "SMS fallback is not implemented yet." : "SMS fallback is not configured.",
     payload: { fallbackChannel: "sms" },
   });
 }
@@ -317,6 +361,7 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
   // Owner on/off switch. A rule that no longer exists does not block: the row
   // carries everything needed to send it.
   const ruleCode = ruleCodeFromDedupeKey(row.dedupeKey);
+  const audience = messageAudience(ruleCode);
 
   if (ruleCode !== null) {
     const rule = await findAutomationRuleByCode(ruleCode);
@@ -359,74 +404,105 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
 
     appointment = found.data;
 
-    if (appointment !== null && TERMINAL_APPOINTMENT_STATUSES.has(appointment.status)) {
+    if (
+      appointment !== null &&
+      TERMINAL_APPOINTMENT_STATUSES.has(appointment.status) &&
+      !sendsAfterTerminal(ruleCode)
+    ) {
       return skipRow(input, `appointment_${appointment.status}`);
     }
+
+    if (appointment !== null && wasRescheduled(row, appointment)) {
+      return skipRow(input, "appointment_rescheduled");
+    }
   }
 
-  if (row.customerId === null) {
-    return skipRow(input, "customer_missing");
-  }
+  let customerName = typeof row.payload.customer_name === "string" ? row.payload.customer_name : "";
 
-  const customer = await findCustomerById(row.customerId);
-
-  if (customer.status === "error") {
-    return retryOrFail(input, "Could not read the customer.");
-  }
-
-  if (customer.data === null) {
-    return skipRow(input, "customer_missing");
-  }
-
-  const consents = await listConsents(row.customerId);
-
-  if (consents.status === "error") {
-    return retryOrFail(input, "Could not read the customer consents.");
-  }
-
-  let marketingSentAt: string[] = [];
-
-  if (kind === "marketing") {
-    const sent = await listMarketingSentAt(
-      row.customerId,
-      new Date(now.getTime() - MARKETING_LOOKBACK_DAYS * 86_400_000).toISOString(),
-    );
-
-    if (sent.status === "error") {
-      return retryOrFail(input, "Could not read the marketing history.");
+  // Customer messages: the customer must exist and consent. Owner/desk
+  // messages (the barber copy of A4, reports) are operational and carry their
+  // own recipient; no customer consent applies to them.
+  if (audience === "customer") {
+    if (row.customerId === null) {
+      return skipRow(input, "customer_missing");
     }
 
-    marketingSentAt = sent.data;
-  }
+    const customer = await findCustomerById(row.customerId);
 
-  const decision = decideMessagePolicy({
-    messageKind: kind,
-    consents: consents.data,
-    now,
-    timeZone: input.timeZone,
-    marketingSentAt,
-  });
+    if (customer.status === "error") {
+      return retryOrFail(input, "Could not read the customer.");
+    }
 
-  if (decision.status === "quiet_hours") {
-    const scheduledAt = nextAllowedTime(now, input.timeZone);
-    const marked = await deferOutboxRow({
-      id: row.id,
-      workerId,
-      scheduledAtIso: scheduledAt.toISOString(),
-      attempts: row.attempts,
-      reason: "quiet_hours",
+    if (customer.data === null) {
+      return skipRow(input, "customer_missing");
+    }
+
+    customerName = customer.data.fullName;
+
+    const consents = await listConsents(row.customerId);
+
+    if (consents.status === "error") {
+      return retryOrFail(input, "Could not read the customer consents.");
+    }
+
+    let marketingSentAt: string[] = [];
+
+    if (kind === "marketing") {
+      const sent = await listMarketingSentAt(
+        row.customerId,
+        new Date(now.getTime() - MARKETING_LOOKBACK_DAYS * 86_400_000).toISOString(),
+      );
+
+      if (sent.status === "error") {
+        return retryOrFail(input, "Could not read the marketing history.");
+      }
+
+      marketingSentAt = sent.data;
+    }
+
+    const decision = decideMessagePolicy({
+      messageKind: kind,
+      consents: consents.data,
+      now,
+      timeZone: input.timeZone,
+      marketingSentAt,
     });
 
-    return marked.status === "ok" && marked.data ? "deferred" : "lost";
+    if (decision.status === "quiet_hours") {
+      const scheduledAt = nextAllowedTime(now, input.timeZone);
+      const marked = await deferOutboxRow({
+        id: row.id,
+        workerId,
+        scheduledAtIso: scheduledAt.toISOString(),
+        attempts: row.attempts,
+        reason: "quiet_hours",
+      });
+
+      return marked.status === "ok" && marked.data ? "deferred" : "lost";
+    }
+
+    if (decision.status === "blocked") {
+      return skipRow(input, decision.reason);
+    }
   }
 
-  if (decision.status === "blocked") {
-    return skipRow(input, decision.reason);
+  // One typed channel decision before anything is sent (lib/automation/channels).
+  const route = routeMessageChannel({
+    requested: toChannel(row.channel),
+    templateChannel: toChannel(template.data.channel),
+    configured: input.notifier.channels,
+    recipient: row.recipient,
+    audience: messageAudience(ruleCode),
+    kind,
+  });
+
+  if (route.status === "unavailable") {
+    return deadLetter(input, reason("channel_unavailable", route.reason));
   }
 
   const variables = buildTemplateVariables({
     payload: row.payload,
-    customerName: customer.data.fullName,
+    customerName,
     appointmentStartsAt: appointment?.startsAt ?? null,
     timeZone: input.timeZone,
   });
@@ -449,9 +525,13 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
 
   try {
     result = await input.notifier.send({
-      channel: toChannel(row.channel),
+      channel: route.channel,
       recipient: row.recipient,
       templateCode: template.data.code,
+      providerTemplateName: template.data.providerTemplateName ?? undefined,
+      templateVariables: template.data.variables,
+      language: template.data.language,
+      subject: template.data.name,
       body: rendered.text,
       variables,
       idempotencyKey: row.dedupeKey,
@@ -467,6 +547,7 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
       eventType: "sent",
       status: "sent",
       nowIso,
+      channel: route.channel,
       providerMessageId: result.providerMessageId,
     });
     // Even if this write loses the lease, the provider accepted the message:
@@ -487,7 +568,9 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
       eventType: "unknown_outcome",
       status: "unknown",
       nowIso,
+      channel: route.channel,
       error: result.error,
+      payload: { notifierCode: result.code ?? null },
     });
     await markOutboxFailed({
       id: row.id,
@@ -505,8 +588,13 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
       eventType: "failed",
       status: "failed",
       nowIso,
+      channel: route.channel,
       error: result.error,
-      payload: { retryAt: scheduledAt.toISOString() },
+      payload: {
+        retryAt: scheduledAt.toISOString(),
+        notifierCode: result.code ?? null,
+        providerCode: result.providerCode ?? null,
+      },
     });
     const marked = await markOutboxRetry({
       id: row.id,
@@ -518,7 +606,13 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
     return marked.status === "ok" && marked.data ? "retried" : "lost";
   }
 
-  return deadLetter(input, result.error);
+  return deadLetter(input, result.error, {
+    channel: route.channel,
+    payload: {
+      notifierCode: result.code ?? null,
+      providerCode: result.providerCode ?? null,
+    },
+  });
 }
 
 /** Recovers leases that outlived their worker; never resends a started send. */
@@ -613,7 +707,7 @@ export async function runOutboxWorker(
   const nowIso = now.toISOString();
   const batchSize = clamp(input.batchSize ?? OUTBOX_BATCH_SIZE, 1, 100);
   const workerId = input.workerId ?? `outbox-${randomUUID()}`;
-  const notifier = input.notifier ?? createFakeNotifier();
+  const notifier = input.notifier ?? selectNotifier();
   const timeZone = input.timeZone ?? (await shopTimeZone());
 
   const summary: OutboxRunSummary = {

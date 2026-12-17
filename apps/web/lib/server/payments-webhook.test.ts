@@ -56,6 +56,10 @@ const session = vi.hoisted(() => ({ requireSession: vi.fn() }));
 
 vi.mock("@/lib/server/session", () => session);
 
+const automation = vi.hoisted(() => ({ enqueueBookingConfirmation: vi.fn() }));
+
+vi.mock("@/lib/server/booking-automation", () => automation);
+
 const providerSelection = vi.hoisted(() => ({ selectPaymentProvider: vi.fn() }));
 
 vi.mock("@/lib/integrations/payments", async (importOriginal) => {
@@ -209,6 +213,8 @@ beforeEach(() => {
     status: "ok",
     data: { id: "outbox-1", inserted: true },
   });
+
+  automation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
 
   bookingData.findAppointmentById.mockResolvedValue({ status: "ok", data: appointment() });
   bookingData.findCustomerById.mockResolvedValue({
@@ -398,7 +404,7 @@ describe("payment success", () => {
         recipient: "+919876543210",
         appointmentId: APPOINTMENT_ID,
         payload: expect.objectContaining({
-          paymentId: PAYMENT_ID,
+          payment_id: PAYMENT_ID,
           appointmentId: APPOINTMENT_ID,
           amountPaise: 10000,
           status: "captured",
@@ -488,11 +494,11 @@ describe("payment success", () => {
       expect.objectContaining({
         dedupeKey: `a13_refund:${APPOINTMENT_ID}:${REFUND_ID}`,
         payload: expect.objectContaining({
-          refundId: REFUND_ID,
-          paymentId: PAYMENT_ID,
+          refund_id: REFUND_ID,
+          payment_id: PAYMENT_ID,
           appointmentId: APPOINTMENT_ID,
           amountPaise: 10000,
-          refundStatus: "processed",
+          refund_status: "processed",
           // Capped: the message offers a few times, not the whole day.
           alternatives: offered.slice(0, 3),
         }),
@@ -703,7 +709,7 @@ describe("refunds", () => {
       expect.objectContaining({
         dedupeKey: expect.stringContaining("a13_refund:"),
         payload: expect.objectContaining({
-          refundStatus: "processed",
+          refund_status: "processed",
           amountPaise: 10000,
           providerRefundId: "rfnd_9",
         }),

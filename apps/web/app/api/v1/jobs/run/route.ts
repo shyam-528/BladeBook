@@ -1,4 +1,5 @@
 import { jsonError, jsonOk } from "@/lib/server/http";
+import { runDueAutomationScan } from "@/lib/server/automation-scan";
 import { jobSecretFrom, jobSecretsMatch } from "@/lib/server/job-auth";
 import { runOutboxWorker } from "@/lib/server/outbox-worker";
 import { checkOutboxRunnerLimit, clientIp } from "@/lib/server/rate-limit";
@@ -7,19 +8,20 @@ import { checkOutboxRunnerLimit, clientIp } from "@/lib/server/rate-limit";
  * POST /api/v1/jobs/run
  *
  * Internal scheduler entrypoint (docs/SPEC.md §11 "Internal: jobs/run
- * (secret-protected)"). pg_cron (or a developer) calls it; it runs the outbox
- * worker once and returns its summary:
- * `{ claimed, sent, skipped, deferred, retried, failed, recovered }`.
+ * (secret-protected)"). pg_cron (or a developer) calls it once a minute; it
+ * runs the due-automation scan (A2/A3) and then the outbox worker once:
+ * `{ scan: { scannedAt, reminders }, outbox: { claimed, sent, ... } }`.
  *
  * - Authentication: `Authorization: Bearer <JOB_RUNNER_SECRET>` or
  *   `X-Job-Secret: <JOB_RUNNER_SECRET>`, compared in constant time. Missing or
  *   wrong is a 401; no configured secret is a 503 (fail closed).
  * - Rate limited per IP after authentication with its own hourly bucket, sized
  *   for one run a minute.
- * - The body is ignored. Time-based automation scanning (A2/A3 due rows) is a
- *   later task; the worker only drains rows already in the outbox.
- * - Safe to call concurrently: the claim uses FOR UPDATE SKIP LOCKED and a row
- *   is sent at most once.
+ * - The body is ignored. The scan enqueues due reminders idempotently (unique
+ *   dedupe keys), then the drain claims and sends rows due now, so a reminder
+ *   due in this minute can go out in the same pass.
+ * - Safe to call concurrently: the scan inserts at most one row per message key
+ *   and the claim uses FOR UPDATE SKIP LOCKED, so a row is sent at most once.
  */
 
 export async function POST(request: Request) {
@@ -46,7 +48,19 @@ export async function POST(request: Request) {
     );
   }
 
-  const result = await runOutboxWorker({ now: new Date() });
+  const now = new Date();
+  const scan = await runDueAutomationScan({ now });
+
+  if (scan.status === "error") {
+    return jsonError(
+      scan.error.status,
+      scan.error.code,
+      scan.error.message,
+      scan.error.details,
+    );
+  }
+
+  const result = await runOutboxWorker({ now });
 
   if (result.status === "error") {
     return jsonError(
@@ -57,5 +71,5 @@ export async function POST(request: Request) {
     );
   }
 
-  return jsonOk(result.data);
+  return jsonOk({ scan: scan.data, outbox: result.data });
 }

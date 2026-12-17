@@ -30,10 +30,13 @@ export interface AutomationRuleRecord {
   triggerEvent: string;
   channel: MessageChannel | null;
   templateId: string | null;
+  /** Minutes relative to the start (negative = before); null when not timed. */
+  timingOffsetMinutes: number | null;
   isEnabled: boolean;
 }
 
-const RULE_COLUMNS = "id, code, name, trigger_event, channel, template_id, is_enabled";
+const RULE_COLUMNS =
+  "id, code, name, trigger_event, channel, template_id, timing_offset_minutes, is_enabled";
 
 type AutomationRuleRow = {
   id: string;
@@ -42,6 +45,7 @@ type AutomationRuleRow = {
   trigger_event: string;
   channel: string | null;
   template_id: string | null;
+  timing_offset_minutes: number | null;
   is_enabled: boolean;
 };
 
@@ -57,6 +61,7 @@ function mapRule(row: AutomationRuleRow): AutomationRuleRecord {
     triggerEvent: row.trigger_event,
     channel: mapChannel(row.channel),
     templateId: row.template_id,
+    timingOffsetMinutes: row.timing_offset_minutes,
     isEnabled: row.is_enabled,
   };
 }

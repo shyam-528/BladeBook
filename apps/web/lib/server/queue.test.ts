@@ -41,6 +41,17 @@ const queueData = vi.hoisted(() => ({
 
 vi.mock("@/lib/data/queue", () => queueData);
 
+const automation = vi.hoisted(() => ({ enqueueBookingConfirmation: vi.fn() }));
+
+vi.mock("@/lib/server/booking-automation", () => automation);
+
+const operations = vi.hoisted(() => ({
+  enqueueQueueNext: vi.fn(),
+  enqueueWaitlistOffer: vi.fn(),
+}));
+
+vi.mock("@/lib/server/operations-automation", () => operations);
+
 import {
   claimWaitlist,
   getQueueDisplay,
@@ -48,6 +59,7 @@ import {
   joinQueue,
   joinWaitlist,
   offerFreedSlot,
+  scanQueueUpdates,
 } from "./queue";
 import type { ServiceResult } from "./errors";
 
@@ -184,6 +196,10 @@ beforeEach(() => {
   queueData.claimWaitlistOffer.mockResolvedValue({ status: "ok", data: true });
   queueData.closeWaitlistOffer.mockResolvedValue({ status: "ok", data: true });
   queueData.expireStaleWaitlistOffers.mockResolvedValue({ status: "ok", data: 0 });
+
+  automation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
+  operations.enqueueQueueNext.mockResolvedValue("enqueued");
+  operations.enqueueWaitlistOffer.mockResolvedValue("enqueued");
 });
 
 const OFFER = {
@@ -599,6 +615,29 @@ describe("offer freed slot (A6)", () => {
       appointmentId: HOLD_ID,
       expiresAt: "2026-12-14T10:15:00.000Z",
     });
+    // A6: exactly one offer message for the hold that was just made.
+    expect(operations.enqueueWaitlistOffer).toHaveBeenCalledTimes(1);
+    expect(operations.enqueueWaitlistOffer).toHaveBeenCalledWith({
+      waitlistId: WAITLIST_ID,
+      customerId: CUSTOMER_ID,
+      offeredAppointmentId: HOLD_ID,
+      startsAt: "2026-12-14T11:00:00.000Z",
+      claimExpiresAt: "2026-12-14T10:15:00.000Z",
+      claimMinutes: 15,
+      now: NOW,
+    });
+  });
+
+  it("sends no offer when nobody is waiting", async () => {
+    await offerFreedSlot({
+      appointmentId: HOLD_ID,
+      freedStartsAt: "2026-12-14T11:00:00.000Z",
+      freedStaffId: BARBER_ID,
+      now: NOW,
+    });
+
+    expect(queueData.markWaitlistOffered).not.toHaveBeenCalled();
+    expect(operations.enqueueWaitlistOffer).not.toHaveBeenCalled();
   });
 
   it("tries the next candidate when the slot is already taken", async () => {
@@ -617,6 +656,104 @@ describe("offer freed slot (A6)", () => {
 
     expect(bookingData.insertHold).toHaveBeenCalledTimes(2);
     expect(queueData.markWaitlistOffered).toHaveBeenCalledTimes(1);
+    expect(operations.enqueueWaitlistOffer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("queue update scan (A9)", () => {
+  const AHEAD_ID = "d0000000-0000-4000-8000-000000000051";
+  const NEXT_ID = "d0000000-0000-4000-8000-000000000052";
+
+  const AHEAD = {
+    ...ENTRY,
+    id: AHEAD_ID,
+    status: "in_service" as const,
+    joinedAt: "2026-12-14T09:30:00.000Z",
+    startedAt: "2026-12-14T09:35:00.000Z",
+  };
+  const NEXT = {
+    ...ENTRY,
+    id: NEXT_ID,
+    status: "waiting" as const,
+    joinedAt: "2026-12-14T09:40:00.000Z",
+  };
+
+  it("queues one message when exactly one person is ahead", async () => {
+    queueData.listActiveQueueEntries.mockResolvedValue({ status: "ok", data: [AHEAD, NEXT] });
+    bookingData.findCustomerByMobile.mockResolvedValue({
+      status: "ok",
+      data: { id: CUSTOMER_ID, fullName: "Asha" },
+    });
+
+    const summary = await scanQueueUpdates(NOW);
+
+    expect(summary).toMatchObject({ due: 1, enqueued: 1, skipped: 0 });
+    expect(operations.enqueueQueueNext).toHaveBeenCalledTimes(1);
+    expect(operations.enqueueQueueNext).toHaveBeenCalledWith({
+      entryId: NEXT_ID,
+      aheadEntryId: AHEAD_ID,
+      customerId: CUSTOMER_ID,
+      ticket: NEXT_ID.replace(/-/g, "").slice(0, 6).toUpperCase(),
+      position: 2,
+      now: NOW,
+    });
+  });
+
+  it("is idempotent: the same position advance is a duplicate, not a second row", async () => {
+    queueData.listActiveQueueEntries.mockResolvedValue({ status: "ok", data: [AHEAD, NEXT] });
+    bookingData.findCustomerByMobile.mockResolvedValue({
+      status: "ok",
+      data: { id: CUSTOMER_ID, fullName: "Asha" },
+    });
+    operations.enqueueQueueNext
+      .mockResolvedValueOnce("enqueued")
+      .mockResolvedValueOnce("duplicate");
+
+    const first = await scanQueueUpdates(NOW);
+    const second = await scanQueueUpdates(NOW);
+
+    expect(first.enqueued).toBe(1);
+    expect(second).toMatchObject({ enqueued: 0, duplicates: 1 });
+    const calls = operations.enqueueQueueNext.mock.calls.map((call) => call[0]);
+
+    expect(calls[0]).toEqual(calls[1]);
+  });
+
+  it("does not message an entry with two people ahead", async () => {
+    const SECOND_AHEAD = {
+      ...ENTRY,
+      id: "d0000000-0000-4000-8000-000000000053",
+      status: "in_service" as const,
+      joinedAt: "2026-12-14T09:35:00.000Z",
+      startedAt: "2026-12-14T09:36:00.000Z",
+    };
+    queueData.listActiveQueueEntries.mockResolvedValue({
+      status: "ok",
+      data: [AHEAD, SECOND_AHEAD, NEXT],
+    });
+    bookingData.findCustomerByMobile.mockResolvedValue({
+      status: "ok",
+      data: { id: CUSTOMER_ID, fullName: "Asha" },
+    });
+
+    await scanQueueUpdates(NOW);
+
+    const entryIds = operations.enqueueQueueNext.mock.calls.map(
+      (call) => (call[0] as { entryId: string }).entryId,
+    );
+
+    expect(entryIds).not.toContain(NEXT_ID);
+  });
+
+  it("counts a walk-in with no customer row as skipped, not messaged", async () => {
+    queueData.listActiveQueueEntries.mockResolvedValue({ status: "ok", data: [AHEAD, NEXT] });
+    // No customer row for this mobile: there is no stored consent basis.
+    bookingData.findCustomerByMobile.mockResolvedValue({ status: "ok", data: null });
+
+    const summary = await scanQueueUpdates(NOW);
+
+    expect(summary).toMatchObject({ due: 1, enqueued: 0, skipped: 1 });
+    expect(operations.enqueueQueueNext).not.toHaveBeenCalled();
   });
 });
 

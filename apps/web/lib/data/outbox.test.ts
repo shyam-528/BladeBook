@@ -51,6 +51,7 @@ describe("automation lookup", () => {
             trigger_event: "payment.captured",
             channel: "whatsapp",
             template_id: "template-1",
+            timing_offset_minutes: 0,
             is_enabled: false,
           },
           error: null,
@@ -67,6 +68,7 @@ describe("automation lookup", () => {
         triggerEvent: "payment.captured",
         channel: "whatsapp",
         templateId: "template-1",
+        timingOffsetMinutes: 0,
         isEnabled: false,
       },
     });

@@ -21,6 +21,10 @@ import {
 } from "@/lib/data/booking";
 import { alternativesForAppointment } from "@/lib/server/appointment-alternatives";
 import {
+  enqueueBookingChangeNotice,
+  enqueueBookingConfirmation,
+} from "@/lib/server/booking-automation";
+import {
   alternativesFor,
   buildAvailability,
   type AvailabilityResponse,
@@ -474,6 +478,8 @@ async function rescheduleAppointmentRow(
       return details;
     }
 
+    await notifyRescheduled(appointment, appointment, now);
+
     return { status: "ok", data: { ...details.data, previousStartsAt: appointment.startsAt } };
   }
 
@@ -600,6 +606,8 @@ async function rescheduleAppointmentRow(
       return details;
     }
 
+    await notifyRescheduled(appointment, again.data, now);
+
     return { status: "ok", data: { ...details.data, previousStartsAt: appointment.startsAt } };
   }
 
@@ -642,6 +650,9 @@ async function rescheduleAppointmentRow(
     return details;
   }
 
+  // A4: the change notice (customer and barber) and the superseded reminders.
+  await notifyRescheduled(appointment, row, now);
+
   // The old slot is free now. Offer it to the waitlist (A6); best effort and
   // never allowed to turn a successful reschedule into an error.
   await offerFreedSlot({
@@ -652,6 +663,36 @@ async function rescheduleAppointmentRow(
   });
 
   return { status: "ok", data: { ...details.data, previousStartsAt: appointment.startsAt } };
+}
+
+/**
+ * A4 after a move: the customer and barber notices are queued and the old
+ * A2/A3 reminders are superseded. Best effort by design - the booking already
+ * moved, so this never turns a successful change into an error.
+ */
+async function notifyRescheduled(
+  previous: AppointmentRecord,
+  current: AppointmentRecord,
+  now: Date,
+): Promise<void> {
+  await enqueueBookingChangeNotice({
+    appointmentId: current.id,
+    customerId: current.customerId,
+    change: "rescheduled",
+    previousStartsAt: previous.startsAt,
+    now,
+  });
+}
+
+/** A4 after a cancel: the notices are queued and the pending reminders dropped. */
+async function notifyCancelled(cancelled: AppointmentRecord, now: Date): Promise<void> {
+  await enqueueBookingChangeNotice({
+    appointmentId: cancelled.id,
+    customerId: cancelled.customerId,
+    change: "cancelled",
+    previousStartsAt: cancelled.startsAt,
+    now,
+  });
 }
 
 export interface CancelBookingRequest {
@@ -819,6 +860,8 @@ async function cancelAppointmentRow(
     }
 
     if (again.data.status === "cancelled") {
+      await notifyCancelled(again.data, now);
+
       return {
         status: "ok",
         data: {
@@ -847,6 +890,9 @@ async function cancelAppointmentRow(
     before: { status: appointment.status, startsAt: appointment.startsAt },
     after: { status: "cancelled", late, reason },
   });
+
+  // A4: the cancel notice (customer and barber) and the superseded reminders.
+  await notifyCancelled(appointment, now);
 
   // A6: the chair is free; offer it to the first matching waitlist entry. A
   // failed offer must not undo the cancel.
@@ -990,6 +1036,15 @@ async function managedDetails(
   if (details.status === "error") {
     return details;
   }
+
+  // A1: the confirmation is queued, never sent here. Best effort - the booking
+  // already exists and must not fail because a message could not be queued.
+  await enqueueBookingConfirmation({
+    appointmentId: appointment.id,
+    customerId: appointment.customerId,
+    manageToken,
+    now,
+  });
 
   return { status: "ok", data: { ...details.data, manageToken } };
 }

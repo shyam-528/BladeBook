@@ -453,7 +453,11 @@ export interface OutboxTemplate {
   code: string;
   name: string;
   channel: string;
+  language: string;
   body: string;
+  /** Ordered placeholder names for provider body parameters. */
+  variables: string[];
+  providerTemplateName: string | null;
   isActive: boolean;
 }
 
@@ -468,7 +472,9 @@ export async function findOutboxTemplate(id: string): Promise<DataResult<OutboxT
   try {
     const { data, error } = await admin
       .from("message_templates")
-      .select("id, code, name, channel, body, is_active")
+      .select(
+        "id, code, name, channel, language, body, variables, provider_template_name, is_active",
+      )
       .eq("id", id)
       .maybeSingle();
 
@@ -485,7 +491,10 @@ export async function findOutboxTemplate(id: string): Promise<DataResult<OutboxT
       code: string;
       name: string;
       channel: string;
+      language: string;
       body: string;
+      variables: unknown;
+      provider_template_name: string | null;
       is_active: boolean;
     };
 
@@ -494,7 +503,12 @@ export async function findOutboxTemplate(id: string): Promise<DataResult<OutboxT
       code: row.code,
       name: row.name,
       channel: row.channel,
+      language: row.language,
       body: row.body,
+      variables: Array.isArray(row.variables)
+        ? row.variables.filter((entry): entry is string => typeof entry === "string")
+        : [],
+      providerTemplateName: row.provider_template_name,
       isActive: row.is_active,
     });
   } catch {

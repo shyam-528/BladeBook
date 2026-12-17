@@ -1,12 +1,15 @@
 /**
- * Notifier boundary (Phase 3 T3, extended in Phase 5 T1).
+ * Notifier boundary (Phase 3 T3, extended in Phase 5 T1/T2).
  *
  * Every outbound customer message goes through this interface so the worker
- * never talks to a provider directly and tests swap in a fake. Phase 5 T1 only
- * ships the fake; the real WhatsApp/SMS/email adapters are T2.
+ * never talks to a provider directly and tests swap in a fake. The fake lives
+ * here; the WhatsApp, email and SMS adapters live beside it and are selected by
+ * lib/integrations/notifier-factory.ts.
  *
  * Development never messages a real number (docs/SPEC.md §8): the fake logs in
- * development and fails closed in production, where no real adapter exists yet.
+ * development and the factory never builds a real adapter there. A
+ * production-like environment with no configured adapter gets the closed
+ * notifier, which fails every send visibly.
  */
 
 export interface OtpMessage {
@@ -37,6 +40,20 @@ export interface NotificationRequest {
   recipient: string;
   /** Template code, for provider template mapping and logs. */
   templateCode: string;
+  /**
+   * The provider's approved template name (WhatsApp). Without it a template
+   * channel cannot send and fails permanently instead of sending free text.
+   */
+  providerTemplateName?: string;
+  /**
+   * Placeholder names in the order the provider template expects its body
+   * parameters (message_templates.variables). Values come from `variables`.
+   */
+  templateVariables?: readonly string[];
+  /** Template locale, for example "en" or "ta". */
+  language?: string;
+  /** Email subject; the worker passes the template name. */
+  subject?: string;
   /** Rendered plain-text body. */
   body: string;
   /** The values used to render the body (provider template parameters). */
@@ -51,6 +68,24 @@ export interface NotificationRequest {
 }
 
 /**
+ * Why an adapter could not send, in a form the delivery log and the owner can
+ * read without provider knowledge. Optional so older callers and tests keep
+ * working.
+ */
+export type NotifierFailureCode =
+  | "not_configured"
+  | "channel_not_configured"
+  | "invalid_recipient"
+  | "template_incomplete"
+  | "provider_auth"
+  | "provider_rejected"
+  | "rate_limited"
+  | "provider_unavailable"
+  | "network_error"
+  | "invalid_response"
+  | "sms_not_configured";
+
+/**
  * The provider's answer.
  *
  * - `sent`: the provider accepted the message; `providerMessageId` identifies it.
@@ -63,8 +98,15 @@ export interface NotificationRequest {
  */
 export type NotifierSendResult =
   | { status: "sent"; providerMessageId: string }
-  | { status: "failed"; error: string; retryable: boolean }
-  | { status: "uncertain"; error: string };
+  | {
+      status: "failed";
+      error: string;
+      retryable: boolean;
+      code?: NotifierFailureCode;
+      /** The provider's own error code, when it returned one. */
+      providerCode?: string;
+    }
+  | { status: "uncertain"; error: string; code?: NotifierFailureCode };
 
 export interface Notifier {
   /** Channels this notifier can actually deliver. Empty when unconfigured. */
@@ -123,6 +165,60 @@ export function createFakeNotifier(options: FakeNotifierOptions = {}): Notifier 
       );
 
       return { status: "sent", providerMessageId };
+    },
+  };
+}
+
+/**
+ * One notifier over several adapters (Phase 5 T2): each request goes to the
+ * first adapter that declares its channel. Channels are the deduplicated union,
+ * so the worker and channel routing see exactly what can be delivered.
+ *
+ * The composite adds no retry or fallback of its own; a request for a channel
+ * no adapter declares fails permanently with `channel_not_configured`.
+ */
+export function createCompositeNotifier(adapters: readonly Notifier[]): Notifier {
+  const channels: NotificationChannel[] = [];
+
+  for (const adapter of adapters) {
+    for (const channel of adapter.channels) {
+      if (!channels.includes(channel)) {
+        channels.push(channel);
+      }
+    }
+  }
+
+  return {
+    channels,
+    async send(request: NotificationRequest): Promise<NotifierSendResult> {
+      const adapter = adapters.find((candidate) => candidate.channels.includes(request.channel));
+
+      if (adapter === undefined) {
+        return {
+          status: "failed",
+          retryable: false,
+          code: "channel_not_configured",
+          error: `No adapter is configured for ${request.channel}.`,
+        };
+      }
+
+      return adapter.send(request);
+    },
+  };
+}
+
+/**
+ * The fail-closed notifier: no channels, and every send is a permanent
+ * failure. Used when a production-like environment has no adapter configured;
+ * it never pretends a message was sent and never falls back to the fake.
+ */
+export function createClosedNotifier(
+  error = "No messaging adapter is configured.",
+): Notifier {
+  return {
+    channels: [],
+    async send(): Promise<NotifierSendResult> {
+      return { status: "failed", retryable: false, code: "not_configured", error };
     },
   };
 }
