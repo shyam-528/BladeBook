@@ -15,6 +15,7 @@ import { enqueueNotification, type MessageChannel } from "@/lib/data/outbox";
 import { absoluteUrl } from "@/lib/seo";
 import {
   formatInstant,
+  recordAutomationEnqueueFailure,
   resolveRuleMessage,
   shopTimeZone,
   type AutomationEnqueueOutcome,
@@ -30,10 +31,15 @@ import {
  *
  * Best effort by design: a booking that already exists must never fail because
  * a message could not be queued. Failures are reported in the return value for
- * the caller's tests, not thrown. The outbox write is a separate request from
- * the booking write (there is no cross-request transaction over the REST
- * layer), so a crash in between loses the message; dedupe keys make a retry
- * safe, never duplicate.
+ * the caller's tests, not thrown, and every failure is also written to the
+ * audit log (`automation.enqueue_failed`, identifiers and error code only -
+ * see recordAutomationEnqueueFailure) so a lost message is visible rather
+ * than silently discarded by callers that ignore the outcome. The outbox
+ * write is a separate request from the booking write (there is no
+ * cross-request transaction over the REST layer), so a crash in between
+ * loses the message; dedupe keys make a retry safe, never duplicate. The
+ * full transactional-outbox RPC remains backlog work; nothing here claims
+ * otherwise.
  *
  * ## Links
  *
@@ -43,6 +49,22 @@ import {
  * built while the raw manage token is known (the confirm response); later
  * messages (the due scan, the payment webhook) only have its hash and leave
  * the calendar line empty.
+ *
+ * ## Raw manage token at rest (residual risk)
+ *
+ * `calendar_line` embeds the raw manage token, and the outbox payload is
+ * retained in the database. The worker scrubs the payload (scrubOutboxPayload
+ * in lib/automation/payload-scrub.ts) on every terminal transition - sent, dead-lettered,
+ * skipped - and superseded rows are scrubbed when cancelled, so the token
+ * does not persist on a finished row. The residual window is a
+ * pending/processing/backoff row: the token must stay there until the send
+ * decision is final, because a retry still has to send it (scrubbing at
+ * enqueue time would empty the customer's calendar line). Anyone with
+ * service-role/database read access during that window can read the token;
+ * the mitigation is that the window ends at the first terminal transition
+ * and delivery-log events never store the body. Removing the window
+ * entirely would mean holding the token outside the payload (for example
+ * re-deriving it at send time), which this phase does not do.
  */
 
 export interface BookingConfirmationInput {
@@ -85,6 +107,16 @@ export async function enqueueBookingConfirmation(
   try {
     return await enqueueConfirmation(input);
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.bookingConfirmation,
+      dedupeKey: messageKeys.bookingConfirmation(input.appointmentId),
+      errorCode: "enqueue_exception",
+    });
+
     return "failed";
   }
 }
@@ -95,6 +127,16 @@ async function enqueueConfirmation(
   const appointment = await findAppointmentById(input.appointmentId);
 
   if (appointment.status === "error" || appointment.data === null) {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.bookingConfirmation,
+      dedupeKey: messageKeys.bookingConfirmation(input.appointmentId),
+      errorCode: "appointment_unavailable",
+    });
+
     return "failed";
   }
 
@@ -118,6 +160,16 @@ async function enqueueConfirmation(
     services.status === "error" ||
     message.status === "error"
   ) {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: row.id,
+      appointmentId: row.id,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.bookingConfirmation,
+      dedupeKey: messageKeys.bookingConfirmation(row.id),
+      errorCode: "prerequisite_failed",
+    });
+
     return "failed";
   }
 
@@ -152,6 +204,16 @@ async function enqueueConfirmation(
   });
 
   if (enqueued.status === "error") {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: row.id,
+      appointmentId: row.id,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.bookingConfirmation,
+      dedupeKey: messageKeys.bookingConfirmation(row.id),
+      errorCode: "enqueue_failed",
+    });
+
     return "failed";
   }
 
@@ -177,6 +239,24 @@ export async function enqueueBookingChangeNotice(
 
     return { superseded, customer, barber };
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.bookingChange,
+      recipientKind: "customer",
+      errorCode: "enqueue_exception",
+    });
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      ruleCode: AUTOMATION_RULE.barberChange,
+      recipientKind: "barber",
+      errorCode: "enqueue_exception",
+    });
+
     return { superseded, customer: "failed", barber: "failed" };
   }
 }
@@ -186,6 +266,14 @@ export async function supersedePendingReminders(appointmentId: string): Promise<
   const pending = await listPendingMessages(appointmentId);
 
   if (pending.status === "error") {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: appointmentId,
+      appointmentId,
+      ruleCode: AUTOMATION_RULE.bookingChange,
+      errorCode: "supersede_failed",
+    });
+
     return 0;
   }
 
@@ -206,7 +294,19 @@ export async function supersedePendingReminders(appointmentId: string): Promise<
     reason: "superseded_by_booking_change",
   });
 
-  return cancelled.status === "ok" ? cancelled.data : 0;
+  if (cancelled.status === "error") {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: appointmentId,
+      appointmentId,
+      ruleCode: AUTOMATION_RULE.bookingChange,
+      errorCode: "supersede_failed",
+    });
+
+    return 0;
+  }
+
+  return cancelled.data;
 }
 
 async function enqueueChangeMessage(
@@ -214,9 +314,43 @@ async function enqueueChangeMessage(
   recipient: "customer" | "barber",
   timeZone: string,
 ): Promise<AutomationEnqueueOutcome> {
+  try {
+    return await enqueueChangeMessageInner(input, recipient, timeZone);
+  } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      ...(recipient === "customer" ? { customerId: input.customerId } : {}),
+      ruleCode:
+        recipient === "customer" ? AUTOMATION_RULE.bookingChange : AUTOMATION_RULE.barberChange,
+      recipientKind: recipient,
+      errorCode: "enqueue_exception",
+    });
+
+    return "failed";
+  }
+}
+
+async function enqueueChangeMessageInner(
+  input: BookingChangeInput,
+  recipient: "customer" | "barber",
+  timeZone: string,
+): Promise<AutomationEnqueueOutcome> {
   const appointment = await findAppointmentById(input.appointmentId);
 
   if (appointment.status === "error" || appointment.data === null) {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      ...(recipient === "customer" ? { customerId: input.customerId } : {}),
+      ruleCode:
+        recipient === "customer" ? AUTOMATION_RULE.bookingChange : AUTOMATION_RULE.barberChange,
+      recipientKind: recipient,
+      errorCode: "appointment_unavailable",
+    });
+
     return "failed";
   }
 
@@ -238,6 +372,17 @@ async function enqueueChangeMessage(
       customer.data.mobile.trim().length === 0 ||
       message.status === "error"
     ) {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: row.id,
+        appointmentId: row.id,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.bookingChange,
+        dedupeKey: messageKeys.bookingChange(row.id, changePart),
+        recipientKind: "customer",
+        errorCode: "prerequisite_failed",
+      });
+
       return "failed";
     }
 
@@ -267,6 +412,17 @@ async function enqueueChangeMessage(
     });
 
     if (enqueued.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: row.id,
+        appointmentId: row.id,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.bookingChange,
+        dedupeKey: messageKeys.bookingChange(row.id, changePart),
+        recipientKind: "customer",
+        errorCode: "enqueue_failed",
+      });
+
       return "failed";
     }
 
@@ -286,6 +442,16 @@ async function enqueueChangeMessage(
     customer.data === null ||
     message.status === "error"
   ) {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: row.id,
+      appointmentId: row.id,
+      ruleCode: AUTOMATION_RULE.barberChange,
+      dedupeKey: messageKeys.barberChange(row.id, changePart),
+      recipientKind: "barber",
+      errorCode: "prerequisite_failed",
+    });
+
     return "failed";
   }
 
@@ -327,6 +493,16 @@ async function enqueueChangeMessage(
   });
 
   if (enqueued.status === "error") {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: row.id,
+      appointmentId: row.id,
+      ruleCode: AUTOMATION_RULE.barberChange,
+      dedupeKey: messageKeys.barberChange(row.id, changePart),
+      recipientKind: "barber",
+      errorCode: "enqueue_failed",
+    });
+
     return "failed";
   }
 

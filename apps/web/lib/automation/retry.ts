@@ -3,8 +3,9 @@
  *
  * Exponential backoff after a failed send: 1 minute, 2 minutes, 4 minutes ...
  * capped at 1 hour. `max_attempts` is the total attempt budget (the schema
- * default is 3: the first send plus 2 retries), so the last failure is a dead
- * letter. Pure and deterministic: the caller passes the attempt number.
+ * default is 4: the first send plus the 3 retries of docs/SPEC.md §8), so the
+ * last failure is a dead letter. Pure and deterministic: the caller passes
+ * the attempt number.
  */
 
 export const RETRY_BASE_SECONDS = 60;

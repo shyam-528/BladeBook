@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 5 - Automation engine (in progress, paused after the T6 fix round at the developer's request)
+Current phase: Phase 5 - Automation engine - COMPLETE, waiting for developer approval
 
 ## Phase 4 plan
 
@@ -32,11 +32,14 @@ Acceptance: with a fake clock every trigger fires once at the right time; cancel
 - T3: A1-A4 booking automations + due-automation scan - done. A1 on confirmation (incl. paid and waitlist claim), A2/A3 scan with late-booking skip, A4 change notices (customer + barber) that supersede pending reminders, token-authenticated calendar.ics route, seeded A1-A4 templates/rules; 1202 tests. Gaps flagged: outbox write is not in the same DB transaction as the booking write; A12 "deposit due" message not enqueued.
 - T4: A6/A7/A9/A10/A22 automations - done. A6 waitlist offer from offerFreedSlot, A7 late customer + desk scan, A9 next-in-queue scan, A10 absence service (no time-off write path yet), A22 staff schedule scan; shared enqueue plumbing; 7 seeded rules/templates; 1240 tests.
 - T5: Template text document for approval - done. docs/MESSAGE-TEMPLATES.md: all 14 seeded templates (body, ordered variables, utility category), Meta submission checklist, later-phase automation list, OWNER INPUT NEEDED items. Found: 7 bodies end with a parameter (Meta rejection risk), provider_template_name unset, no Tamil rows.
-- T6: Fake-clock verification and fix round - done. The tester found 2 real defects (A22 never fired because PostgREST `HH:MM:SS` times were rejected; enqueue payload keys did not match snake_case template placeholders). Fixed: time parsing accepts `HH:MM:SS`/fractional seconds, payload keys unified with the seeded templates' variables, closing text added to the 7 template bodies that ended with a parameter, A13 grammar corrected. Re-verified: fake-clock integration suite 10/10 against a real DB, 1259 unit tests reported passing, all 9 SQL suites pass (25 migrations). Paused before T7 review. Open question: `max_attempts` is the total attempt budget (schema default 3 = one send + two retries) - confirm or set 4 for three retries.
+- T6: Fake-clock verification and fix round - done. The tester found 2 real defects (A22 never fired because PostgREST `HH:MM:SS` times were rejected; enqueue payload keys did not match snake_case template placeholders). Fixed: time parsing accepts `HH:MM:SS`/fractional seconds, payload keys unified with the seeded templates' variables, closing text added to the 7 template bodies that ended with a parameter, A13 grammar corrected. Re-verified: fake-clock integration suite 10/10 against a real DB, 1259 unit tests reported passing, all 9 SQL suites pass (25 migrations at that point). The retry-budget question was later resolved in T7: the effective budget is now one initial send + three retries.
 
-## Next
+## Developer decision needed
 
-Paused after the T6 fix round. On resume, run T7 (reviewer), fix any findings, run the final phase checks, then ask for Phase 5 approval.
+- T7: Reviewer pass - done, no blockers. Seven should-fix findings in fix rounds: backend/automation first (enqueue-failure audit + A4 replay, queue/waitlist consent persistence, manage-token scrubbing/redacted logs, fail-closed missing rules, retry-budget alignment, A22 catch-up), then the queue consent checkbox UI.
+  - Backend/automation fix round - done: cancelled-replay re-enqueues A4, enqueue failures are audit-logged, queue/waitlist APIs persist explicit booking-message consent, terminal outbox payloads scrub raw manage tokens and dev logs no longer print bodies, missing automation rules fail closed, retry budget aligned to 1 send + 3 retries (migration `20261218100000_outbox_max_attempts.sql`), A22 has a bounded 2-hour catch-up window. Reported: 1297 tests, build, 10 SQL suites and fake-clock integration 11/11 pass.
+  - Frontend queue consent checkbox - done: unticked-by-default booking-message opt-in in the walk-in form; tests verify the submitted value is false when unchecked and true only when checked.
+  - Final lead checks: pnpm lint PASS, pnpm typecheck PASS, pnpm test PASS (1300 tests passed; 11 skipped integration tests), pnpm build PASS. Repository-wide Prettier still reports pre-existing drift in untouched files; run `pnpm format`, inspect the diff, and re-check before committing if a clean format gate is required.
 
 Known caveats: Razorpay test-mode verification still pending real keys; payment.failed terminal-state open question; A26 alert undefined; see docs/BACKLOG.md.
 Open question for the developer: `payment.failed -> payment.captured` for the same payment (documented by Razorpay) is ignored by the domain because `failed` is terminal - should `failed` become non-terminal? Recorded in docs/BACKLOG.md.

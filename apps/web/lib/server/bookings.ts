@@ -806,6 +806,13 @@ async function cancelAppointmentRow(
   // was actually cancelled, so a retry does not change the answer. The refund
   // is idempotent too: a retry finishes a pending refund, never starts another.
   if (appointment.status === "cancelled") {
+    // A4 replay: a crash after the cancel but before the change notice was
+    // queued must not lose the customer/barber notice. Re-running it is
+    // dedupe-safe - the `cancelled` key is once per appointment, so a normal
+    // retry inserts nothing new (docs/SPEC.md §8). This mirrors the
+    // reschedule replay above and the lost-race branch below.
+    await notifyCancelled(appointment, now);
+
     return {
       status: "ok",
       data: {

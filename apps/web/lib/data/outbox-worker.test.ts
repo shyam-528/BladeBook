@@ -164,6 +164,31 @@ describe("owned-row transitions", () => {
     ).resolves.toEqual({ status: "ok", data: false });
   });
 
+  it("scrubs raw-token material when a terminal mark carries the payload", async () => {
+    const query = thenableQuery({ data: [{ id: "outbox-1" }], error: null });
+    useClient({ from: vi.fn(() => query) });
+
+    await markOutboxSent({
+      id: "outbox-1",
+      workerId: "worker-1",
+      providerMessageId: "provider-1",
+      nowIso: "T1",
+      payload: {
+        calendar_line: "Add to calendar: https://example.test/x?token=raw-secret",
+        manage_token: "raw-secret",
+        amountPaise: 10000,
+      },
+    });
+
+    expect(query.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "sent",
+        payload: { calendar_line: "", manage_token: "[redacted]", amountPaise: 10000 },
+      }),
+    );
+    expect(JSON.stringify(query.update.mock.calls)).not.toContain("raw-secret");
+  });
+
   it("marks a sent row with the provider id and timestamp", async () => {
     const query = thenableQuery({ data: [{ id: "outbox-1" }], error: null });
     useClient({ from: vi.fn(() => query) });
@@ -262,8 +287,15 @@ describe("stale leases", () => {
     ).resolves.toEqual({
       status: "ok",
       data: [
-        { id: "outbox-1", lockedBy: "worker-1", attempts: 2, maxAttempts: 3, sendStartedAt: "T1" },
-        { id: "outbox-2", lockedBy: "", attempts: 1, maxAttempts: 3, sendStartedAt: null },
+        {
+          id: "outbox-1",
+          lockedBy: "worker-1",
+          attempts: 2,
+          maxAttempts: 3,
+          sendStartedAt: "T1",
+          payload: {},
+        },
+        { id: "outbox-2", lockedBy: "", attempts: 1, maxAttempts: 3, sendStartedAt: null, payload: {} },
       ],
     });
     expect(query.lt).toHaveBeenCalledWith("locked_at", "T0");
@@ -305,6 +337,23 @@ describe("stale leases", () => {
 
     expect(unsent.is).toHaveBeenCalledWith("send_started_at", null);
     expect(unsent.not).not.toHaveBeenCalled();
+  });
+
+  it("scrubs the payload when dead-lettering a stale lease", async () => {
+    const query = thenableQuery({ data: [{ id: "outbox-1" }], error: null });
+    useClient({ from: vi.fn(() => query) });
+
+    await failStaleOutboxLease({
+      id: "outbox-1",
+      lockedBy: "worker-1",
+      error: "unknown",
+      sendStarted: true,
+      payload: { calendar_line: "Add to calendar: https://example.test/x?token=raw-secret" },
+    });
+
+    expect(query.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "failed", payload: { calendar_line: "" } }),
+    );
   });
 });
 

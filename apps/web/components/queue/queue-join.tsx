@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { CheckboxField } from "@/components/ui/checkbox-field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { apiGet, apiPost, bearer, isUnauthorized } from "@/lib/api-client";
@@ -95,6 +96,9 @@ export function QueueJoin() {
   const [staffId, setStaffId] = useState("");
   const [mobile, setMobile] = useState("");
   const [name, setName] = useState("");
+  // Booking-message consent (SPEC §2 rule 4): unticked by default and sent
+  // explicitly on every join, so no consent is ever granted implicitly.
+  const [consentBookingMessages, setConsentBookingMessages] = useState(false);
   const [status, setStatus] = useState<QueuePublicStatus | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -226,6 +230,7 @@ export function QueueJoin() {
       ...(staffId === "" ? {} : { staffId }),
       mobile,
       ...(name.trim() === "" ? {} : { name: name.trim() }),
+      consentBookingMessages,
     });
     setJoining(false);
 
@@ -254,6 +259,7 @@ export function QueueJoin() {
       setLastUpdated(result.data.joinedAt);
       setMobile("");
       setName("");
+      setConsentBookingMessages(false);
       return;
     }
 
@@ -505,6 +511,14 @@ export function QueueJoin() {
             onChange={(event) => setName(event.target.value)}
           />
         </div>
+
+        <CheckboxField
+          id="queue-consent-booking-messages"
+          label={t("queue.form.consentBookingLabel")}
+          hint={t("queue.form.consentBookingHint")}
+          checked={consentBookingMessages}
+          onChange={(event) => setConsentBookingMessages(event.target.checked)}
+        />
 
         <Button onClick={join} disabled={joining} aria-busy={joining}>
           {joining ? <Spinner label="" /> : null}

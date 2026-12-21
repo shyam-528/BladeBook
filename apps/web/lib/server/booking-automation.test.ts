@@ -5,6 +5,7 @@ const bookingData = vi.hoisted(() => ({
   findCustomerById: vi.fn(),
   findStaffName: vi.fn(),
   getBookingSettings: vi.fn(),
+  insertAuditLog: vi.fn(),
   listAppointmentServices: vi.fn(),
 }));
 
@@ -85,6 +86,7 @@ beforeEach(() => {
     status: "ok",
     data: { timeZone: "Asia/Kolkata" },
   });
+  bookingData.insertAuditLog.mockResolvedValue({ status: "ok", data: true });
   bookingData.listAppointmentServices.mockResolvedValue({
     status: "ok",
     data: [
@@ -203,6 +205,84 @@ describe("enqueueBookingConfirmation (A1)", () => {
         now: NOW,
       }),
     ).resolves.toBe("failed");
+    // The failure is audited (identifiers + error code only), not discarded.
+    expect(bookingData.insertAuditLog).toHaveBeenCalledWith({
+      action: "automation.enqueue_failed",
+      entityTable: "appointments",
+      entityId: APPOINTMENT_ID,
+      actorRole: "system",
+      after: {
+        appointmentId: APPOINTMENT_ID,
+        customerId: CUSTOMER_ID,
+        ruleCode: "a1_booking_confirmation",
+        dedupeKey: `a1_booking_confirmation:${APPOINTMENT_ID}`,
+        errorCode: "enqueue_failed",
+        retryable: true,
+      },
+    });
+    expect(JSON.stringify(bookingData.insertAuditLog.mock.calls)).not.toContain("9876543210");
+    expect(JSON.stringify(bookingData.insertAuditLog.mock.calls)).not.toContain("Asha");
+  });
+
+  it("writes no audit row when the enqueue succeeds or is a duplicate", async () => {
+    await enqueueBookingConfirmation({
+      appointmentId: APPOINTMENT_ID,
+      customerId: CUSTOMER_ID,
+      now: NOW,
+    });
+
+    outboxData.enqueueNotification.mockResolvedValue({
+      status: "ok",
+      data: { id: "outbox-1", inserted: false },
+    });
+    await enqueueBookingConfirmation({
+      appointmentId: APPOINTMENT_ID,
+      customerId: CUSTOMER_ID,
+      now: NOW,
+    });
+
+    expect(bookingData.insertAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("fails closed and audits when the A1 rule row is missing", async () => {
+    outboxData.findAutomationRuleByCode.mockResolvedValue({ status: "ok", data: null });
+
+    await expect(
+      enqueueBookingConfirmation({
+        appointmentId: APPOINTMENT_ID,
+        customerId: CUSTOMER_ID,
+        now: NOW,
+      }),
+    ).resolves.toBe("failed");
+    expect(outboxData.enqueueNotification).not.toHaveBeenCalled();
+    expect(bookingData.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "automation.enqueue_failed",
+        entityId: APPOINTMENT_ID,
+        after: expect.objectContaining({
+          ruleCode: "a1_booking_confirmation",
+          errorCode: "prerequisite_failed",
+        }),
+      }),
+    );
+  });
+
+  it("audits a prerequisite failure (customer row cannot be read)", async () => {
+    bookingData.findCustomerById.mockResolvedValue({ status: "error" });
+
+    await expect(
+      enqueueBookingConfirmation({
+        appointmentId: APPOINTMENT_ID,
+        customerId: CUSTOMER_ID,
+        now: NOW,
+      }),
+    ).resolves.toBe("failed");
+    expect(outboxData.enqueueNotification).not.toHaveBeenCalled();
+    expect(bookingData.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        after: expect.objectContaining({ errorCode: "prerequisite_failed" }),
+      }),
+    );
   });
 });
 
@@ -381,5 +461,74 @@ describe("enqueueBookingChangeNotice (A4)", () => {
       channel: "email",
       recipient: "barber@example.test",
     });
+  });
+
+  it("audits each failed A4 enqueue (customer and barber) without personal data", async () => {
+    outboxData.enqueueNotification.mockResolvedValue({ status: "error" });
+
+    const outcome = await enqueueBookingChangeNotice({
+      appointmentId: APPOINTMENT_ID,
+      customerId: CUSTOMER_ID,
+      change: "cancelled",
+      previousStartsAt: STARTS_AT,
+      now: NOW,
+    });
+
+    expect(outcome.customer).toBe("failed");
+    expect(outcome.barber).toBe("failed");
+
+    const audits = bookingData.insertAuditLog.mock.calls.map((call) => call[0] as Record<string, unknown>);
+
+    expect(audits).toHaveLength(2);
+    expect(audits).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "automation.enqueue_failed",
+          entityId: APPOINTMENT_ID,
+          after: expect.objectContaining({
+            appointmentId: APPOINTMENT_ID,
+            ruleCode: "a4_booking_change",
+            dedupeKey: `a4_booking_change:${APPOINTMENT_ID}:cancelled`,
+            recipientKind: "customer",
+            errorCode: "enqueue_failed",
+          }),
+        }),
+        expect.objectContaining({
+          action: "automation.enqueue_failed",
+          entityId: APPOINTMENT_ID,
+          after: expect.objectContaining({
+            appointmentId: APPOINTMENT_ID,
+            ruleCode: "a4_barber_change",
+            dedupeKey: `a4_barber_change:${APPOINTMENT_ID}:cancelled`,
+            recipientKind: "barber",
+            errorCode: "enqueue_failed",
+          }),
+        }),
+      ]),
+    );
+    expect(JSON.stringify(audits)).not.toContain("9876543210");
+    expect(JSON.stringify(audits)).not.toContain("Asha");
+  });
+
+  it("audits a supersede failure while still queueing the notices", async () => {
+    automationData.listPendingMessages.mockResolvedValue({ status: "error" });
+
+    const outcome = await enqueueBookingChangeNotice({
+      appointmentId: APPOINTMENT_ID,
+      customerId: CUSTOMER_ID,
+      change: "cancelled",
+      previousStartsAt: STARTS_AT,
+      now: NOW,
+    });
+
+    expect(outcome.superseded).toBe(0);
+    expect(outcome.customer).toBe("enqueued");
+    expect(bookingData.insertAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "automation.enqueue_failed",
+        entityId: APPOINTMENT_ID,
+        after: expect.objectContaining({ errorCode: "supersede_failed" }),
+      }),
+    );
   });
 });

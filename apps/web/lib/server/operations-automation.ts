@@ -14,8 +14,10 @@ import { absoluteUrl } from "@/lib/seo";
 import { shop } from "@/lib/shop";
 import {
   formatInstant,
+  recordAutomationEnqueueFailure,
   resolveRuleMessage,
   shopTimeZone,
+  type AutomationEnqueueFailure,
   type AutomationEnqueueOutcome,
 } from "./automation-message";
 
@@ -30,7 +32,9 @@ import {
  *
  * Best effort by design: a queue or booking action that already succeeded
  * must never fail because a message could not be queued. Failures are
- * reported in the return value, never thrown.
+ * reported in the return value, never thrown, and are also written to the
+ * audit log (`automation.enqueue_failed`) so they are not silently dropped
+ * by callers that only count outcomes.
  *
  * ## Channel routing
  *
@@ -64,9 +68,10 @@ async function enqueueOrFail(input: Parameters<typeof enqueueNotification>[0]) {
 }
 
 /**
- * The rule's on/off switch: true when the rule is missing (the message row
- * carries everything needed), its stored value when it exists, and null when
- * it cannot be read. The worker re-checks it before sending anyway.
+ * The rule's on/off switch: its stored value when the rule exists, false
+ * when the rule row is missing (fail closed - not configured, matching the
+ * scans and the worker), and null when it cannot be read. The worker
+ * re-checks it before sending anyway.
  */
 async function ruleEnabled(code: string): Promise<boolean | null> {
   const rule = await findAutomationRuleByCode(code);
@@ -75,7 +80,22 @@ async function ruleEnabled(code: string): Promise<boolean | null> {
     return null;
   }
 
-  return rule.data === null || rule.data.isEnabled;
+  return rule.data !== null && rule.data.isEnabled;
+}
+
+/** Audits a failed enqueue outcome; enqueued/duplicate/skipped pass through. */
+async function auditIfFailed(
+  outcome: AutomationEnqueueOutcome,
+  failure: Omit<AutomationEnqueueFailure, "errorCode"> & { errorCode?: string },
+): Promise<AutomationEnqueueOutcome> {
+  if (outcome === "failed") {
+    await recordAutomationEnqueueFailure({
+      ...failure,
+      errorCode: failure.errorCode ?? "enqueue_failed",
+    });
+  }
+
+  return outcome;
 }
 
 function outcomeOf(result: { status: "ok"; data: { inserted: boolean } } | { status: "error" }): AutomationEnqueueOutcome {
@@ -119,12 +139,37 @@ export async function enqueueWaitlistOffer(
       shopTimeZone(),
     ]);
 
-    if (enabled === null || recipients.status === "error" || message.status === "error") {
+    if (enabled === null) {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: input.offeredAppointmentId,
+        appointmentId: input.offeredAppointmentId,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.waitlistOffer,
+        dedupeKey: messageKeys.waitlistOffer(input.offeredAppointmentId, input.waitlistId),
+        errorCode: "rule_read_failed",
+      });
+
       return "failed";
     }
 
+    // Missing or switched-off rule: not configured/disabled, never queued.
     if (!enabled) {
       return "skipped";
+    }
+
+    if (recipients.status === "error" || message.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: input.offeredAppointmentId,
+        appointmentId: input.offeredAppointmentId,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.waitlistOffer,
+        dedupeKey: messageKeys.waitlistOffer(input.offeredAppointmentId, input.waitlistId),
+        errorCode: "prerequisite_failed",
+      });
+
+      return "failed";
     }
 
     const customer = recipients.data[0];
@@ -152,8 +197,25 @@ export async function enqueueWaitlistOffer(
       scheduledAt: input.now.toISOString(),
     });
 
-    return outcomeOf(enqueued);
+    return await auditIfFailed(outcomeOf(enqueued), {
+      entityTable: "appointments",
+      entityId: input.offeredAppointmentId,
+      appointmentId: input.offeredAppointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.waitlistOffer,
+      dedupeKey: messageKeys.waitlistOffer(input.offeredAppointmentId, input.waitlistId),
+    });
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.offeredAppointmentId,
+      appointmentId: input.offeredAppointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.waitlistOffer,
+      dedupeKey: messageKeys.waitlistOffer(input.offeredAppointmentId, input.waitlistId),
+      errorCode: "enqueue_exception",
+    });
+
     return "failed";
   }
 }
@@ -183,12 +245,34 @@ export async function enqueueQueueNext(
       resolveRuleMessage(AUTOMATION_RULE.queueNext, AUTOMATION_RULE.queueNext),
     ]);
 
-    if (enabled === null || recipients.status === "error" || message.status === "error") {
+    if (enabled === null) {
+      await recordAutomationEnqueueFailure({
+        entityTable: "walkin_queue",
+        entityId: input.entryId,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.queueNext,
+        dedupeKey: messageKeys.queueNext(input.entryId, input.aheadEntryId),
+        errorCode: "rule_read_failed",
+      });
+
       return "failed";
     }
 
     if (!enabled) {
       return "skipped";
+    }
+
+    if (recipients.status === "error" || message.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "walkin_queue",
+        entityId: input.entryId,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.queueNext,
+        dedupeKey: messageKeys.queueNext(input.entryId, input.aheadEntryId),
+        errorCode: "prerequisite_failed",
+      });
+
+      return "failed";
     }
 
     const customer = recipients.data[0];
@@ -211,8 +295,23 @@ export async function enqueueQueueNext(
       scheduledAt: input.now.toISOString(),
     });
 
-    return outcomeOf(enqueued);
+    return await auditIfFailed(outcomeOf(enqueued), {
+      entityTable: "walkin_queue",
+      entityId: input.entryId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.queueNext,
+      dedupeKey: messageKeys.queueNext(input.entryId, input.aheadEntryId),
+    });
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "walkin_queue",
+      entityId: input.entryId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.queueNext,
+      dedupeKey: messageKeys.queueNext(input.entryId, input.aheadEntryId),
+      errorCode: "enqueue_exception",
+    });
+
     return "failed";
   }
 }
@@ -241,12 +340,36 @@ export async function enqueueLateAlert(
       resolveRuleMessage(AUTOMATION_RULE.lateAlert, AUTOMATION_RULE.lateAlert),
     ]);
 
-    if (enabled === null || recipients.status === "error" || message.status === "error") {
+    if (enabled === null) {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: input.appointmentId,
+        appointmentId: input.appointmentId,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.lateAlert,
+        dedupeKey: messageKeys.lateAlert(input.appointmentId),
+        errorCode: "rule_read_failed",
+      });
+
       return "failed";
     }
 
     if (!enabled) {
       return "skipped";
+    }
+
+    if (recipients.status === "error" || message.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: input.appointmentId,
+        appointmentId: input.appointmentId,
+        customerId: input.customerId,
+        ruleCode: AUTOMATION_RULE.lateAlert,
+        dedupeKey: messageKeys.lateAlert(input.appointmentId),
+        errorCode: "prerequisite_failed",
+      });
+
+      return "failed";
     }
 
     const customer = recipients.data[0];
@@ -272,8 +395,25 @@ export async function enqueueLateAlert(
       scheduledAt: input.now.toISOString(),
     });
 
-    return outcomeOf(enqueued);
+    return await auditIfFailed(outcomeOf(enqueued), {
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.lateAlert,
+      dedupeKey: messageKeys.lateAlert(input.appointmentId),
+    });
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      customerId: input.customerId,
+      ruleCode: AUTOMATION_RULE.lateAlert,
+      dedupeKey: messageKeys.lateAlert(input.appointmentId),
+      errorCode: "enqueue_exception",
+    });
+
     return "failed";
   }
 }
@@ -303,12 +443,34 @@ export async function enqueueLateDeskAlerts(
       resolveRuleMessage(AUTOMATION_RULE.lateDeskAlert, AUTOMATION_RULE.lateDeskAlert),
     ]);
 
-    if (enabled === null || message.status === "error") {
+    if (enabled === null) {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: input.appointmentId,
+        appointmentId: input.appointmentId,
+        ruleCode: AUTOMATION_RULE.lateDeskAlert,
+        recipientKind: "desk",
+        errorCode: "rule_read_failed",
+      });
+
       return input.contacts.map(() => "failed");
     }
 
     if (!enabled) {
       return input.contacts.map(() => "skipped");
+    }
+
+    if (message.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "appointments",
+        entityId: input.appointmentId,
+        appointmentId: input.appointmentId,
+        ruleCode: AUTOMATION_RULE.lateDeskAlert,
+        recipientKind: "desk",
+        errorCode: "prerequisite_failed",
+      });
+
+      return input.contacts.map(() => "failed");
     }
 
     const outcomes: AutomationEnqueueOutcome[] = [];
@@ -337,11 +499,29 @@ export async function enqueueLateDeskAlerts(
         scheduledAt: input.now.toISOString(),
       });
 
-      outcomes.push(outcomeOf(enqueued));
+      outcomes.push(
+        await auditIfFailed(outcomeOf(enqueued), {
+          entityTable: "appointments",
+          entityId: input.appointmentId,
+          appointmentId: input.appointmentId,
+          ruleCode: AUTOMATION_RULE.lateDeskAlert,
+          dedupeKey: messageKeys.lateDeskAlert(input.appointmentId, contact.id),
+          recipientKind: "desk",
+        }),
+      );
     }
 
     return outcomes;
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "appointments",
+      entityId: input.appointmentId,
+      appointmentId: input.appointmentId,
+      ruleCode: AUTOMATION_RULE.lateDeskAlert,
+      recipientKind: "desk",
+      errorCode: "enqueue_exception",
+    });
+
     return input.contacts.map(() => "failed");
   }
 }
@@ -373,12 +553,32 @@ export async function enqueueStaffSchedule(input: {
       shopTimeZone(),
     ]);
 
-    if (enabled === null || message.status === "error") {
+    if (enabled === null) {
+      await recordAutomationEnqueueFailure({
+        entityTable: "staff",
+        entityId: input.staff.id,
+        ruleCode: AUTOMATION_RULE.staffSchedule,
+        dedupeKey: messageKeys.staffSchedule(input.staff.id, input.dateKey),
+        errorCode: "rule_read_failed",
+      });
+
       return "failed";
     }
 
     if (!enabled) {
       return "skipped";
+    }
+
+    if (message.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "staff",
+        entityId: input.staff.id,
+        ruleCode: AUTOMATION_RULE.staffSchedule,
+        dedupeKey: messageKeys.staffSchedule(input.staff.id, input.dateKey),
+        errorCode: "prerequisite_failed",
+      });
+
+      return "failed";
     }
 
     const route = contactRoute(input.staff);
@@ -410,8 +610,21 @@ export async function enqueueStaffSchedule(input: {
       scheduledAt: input.now.toISOString(),
     });
 
-    return outcomeOf(enqueued);
+    return await auditIfFailed(outcomeOf(enqueued), {
+      entityTable: "staff",
+      entityId: input.staff.id,
+      ruleCode: AUTOMATION_RULE.staffSchedule,
+      dedupeKey: messageKeys.staffSchedule(input.staff.id, input.dateKey),
+    });
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "staff",
+      entityId: input.staff.id,
+      ruleCode: AUTOMATION_RULE.staffSchedule,
+      dedupeKey: messageKeys.staffSchedule(input.staff.id, input.dateKey),
+      errorCode: "enqueue_exception",
+    });
+
     return "failed";
   }
 }
@@ -479,6 +692,13 @@ export async function runBarberAbsenceAutomation(
     ]);
 
     if (affected.status === "error") {
+      await recordAutomationEnqueueFailure({
+        entityTable: "staff",
+        entityId: input.staffId,
+        ruleCode: AUTOMATION_RULE.barberAbsence,
+        errorCode: "prerequisite_failed",
+      });
+
       return outcomes;
     }
 
@@ -505,6 +725,17 @@ export async function runBarberAbsenceAutomation(
       customerMessage.status === "error" ||
       customerEnabled === null
     ) {
+      // Missing/disabled is "not configured" (the per-row branch below owns
+      // the message for a disabled rule); a read failure is audited.
+      if (customerEnabled === null || customerEnabled === true) {
+        await recordAutomationEnqueueFailure({
+          entityTable: "staff",
+          entityId: input.staffId,
+          ruleCode: AUTOMATION_RULE.barberAbsence,
+          errorCode: customerEnabled === null ? "rule_read_failed" : "prerequisite_failed",
+        });
+      }
+
       outcomes.unresolved = rows.length;
       return outcomes;
     }
@@ -546,7 +777,14 @@ export async function runBarberAbsenceAutomation(
         scheduledAt: input.now.toISOString(),
       });
 
-      const outcome = outcomeOf(enqueued);
+      const outcome = await auditIfFailed(outcomeOf(enqueued), {
+        entityTable: "appointments",
+        entityId: row.id,
+        appointmentId: row.id,
+        customerId: customer.id,
+        ruleCode: AUTOMATION_RULE.barberAbsence,
+        dedupeKey: messageKeys.barberAbsence(row.id, absenceKey),
+      });
 
       if (outcome === "enqueued" || outcome === "duplicate") {
         outcomes.offered += 1;
@@ -568,6 +806,20 @@ export async function runBarberAbsenceAutomation(
       ownerEnabled === null ||
       !ownerEnabled
     ) {
+      // A missing/disabled owner rule is "not configured", not a failure to
+      // audit; a read failure is.
+      if (
+        ownerEnabled === null ||
+        (ownerEnabled && (desk.status === "error" || ownerMessage.status === "error"))
+      ) {
+        await recordAutomationEnqueueFailure({
+          entityTable: "staff",
+          entityId: input.staffId,
+          ruleCode: AUTOMATION_RULE.barberAbsenceOwner,
+          errorCode: ownerEnabled === null ? "rule_read_failed" : "prerequisite_failed",
+        });
+      }
+
       return outcomes;
     }
 
@@ -603,7 +855,13 @@ export async function runBarberAbsenceAutomation(
         scheduledAt: input.now.toISOString(),
       });
 
-      const outcome = outcomeOf(enqueued);
+      const outcome = await auditIfFailed(outcomeOf(enqueued), {
+        entityTable: "staff",
+        entityId: input.staffId,
+        ruleCode: AUTOMATION_RULE.barberAbsenceOwner,
+        dedupeKey: messageKeys.barberAbsenceOwner(absenceKey, contact.id),
+        recipientKind: "desk",
+      });
 
       if (outcome === "enqueued" || outcome === "duplicate") {
         outcomes.ownerAlerts += 1;
@@ -612,6 +870,13 @@ export async function runBarberAbsenceAutomation(
 
     return outcomes;
   } catch {
+    await recordAutomationEnqueueFailure({
+      entityTable: "staff",
+      entityId: input.staffId,
+      ruleCode: AUTOMATION_RULE.barberAbsence,
+      errorCode: "enqueue_exception",
+    });
+
     return outcomes;
   }
 }

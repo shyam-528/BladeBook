@@ -160,8 +160,11 @@ export function createFakeNotifier(options: FakeNotifierOptions = {}): Notifier 
       const providerMessageId = `fake-${counter}`;
       providerIds.set(request.idempotencyKey, providerMessageId);
 
+      // Dev diagnostics only: channel, template code, recipient suffix and
+      // status. Never the rendered body or variables - A1's body carries a
+      // raw manage-token calendar URL, and bodies carry customer detail.
       log(
-        `[fake-notifier] ${request.channel} to ${maskMobile(request.recipient)} (${request.templateCode}): ${request.body}`,
+        `[fake-notifier] ${request.channel} to ${maskMobile(request.recipient)} (${request.templateCode}) status=sent`,
       );
 
       return { status: "sent", providerMessageId };

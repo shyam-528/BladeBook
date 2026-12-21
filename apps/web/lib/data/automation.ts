@@ -1,4 +1,5 @@
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { scrubOutboxPayload } from "@/lib/automation/payload-scrub";
 
 /**
  * Automation scheduling persistence (Phase 5 T3).
@@ -350,10 +351,21 @@ export async function listPendingMessages(
   }
 }
 
+function asPayloadRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
 /**
  * Moves queued rows to `cancelled` with a visible reason. Only `pending` rows
  * match: a row already claimed by a worker is left alone (its send is decided
  * by the worker's own just-before-send checks).
+ *
+ * `cancelled` is terminal, so payloads are scrubbed of raw-token material on
+ * the way out (see scrubOutboxPayload in lib/automation/payload-scrub.ts). Rows whose payload needs
+ * no scrubbing keep the single bulk update; token-bearing rows are updated
+ * one by one with their scrubbed payload.
  */
 export async function cancelPendingMessages(input: {
   ids: readonly string[];
@@ -370,18 +382,64 @@ export async function cancelPendingMessages(input: {
   }
 
   try {
-    const { data, error } = await admin
+    const pending = await admin
       .from("notification_outbox")
-      .update({ status: "cancelled", last_error: input.reason })
+      .select("id, payload")
       .in("id", [...input.ids])
-      .eq("status", "pending")
-      .select("id");
+      .eq("status", "pending");
 
-    if (error) {
+    if (pending.error) {
       return FAILED;
     }
 
-    return ok(((data ?? []) as { id: string }[]).length);
+    const rows = (pending.data ?? []) as { id: string; payload: unknown }[];
+    const cleanIds: string[] = [];
+    const tokenBearing: { id: string; payload: Record<string, unknown> }[] = [];
+
+    for (const row of rows) {
+      const payload = asPayloadRecord(row.payload);
+      const scrubbed = scrubOutboxPayload(payload);
+
+      if (JSON.stringify(scrubbed) === JSON.stringify(payload)) {
+        cleanIds.push(row.id);
+      } else {
+        tokenBearing.push({ id: row.id, payload: scrubbed });
+      }
+    }
+
+    let cancelled = 0;
+
+    if (cleanIds.length > 0) {
+      const { data, error } = await admin
+        .from("notification_outbox")
+        .update({ status: "cancelled", last_error: input.reason })
+        .in("id", cleanIds)
+        .eq("status", "pending")
+        .select("id");
+
+      if (error) {
+        return FAILED;
+      }
+
+      cancelled += ((data ?? []) as { id: string }[]).length;
+    }
+
+    for (const row of tokenBearing) {
+      const { data, error } = await admin
+        .from("notification_outbox")
+        .update({ status: "cancelled", last_error: input.reason, payload: row.payload })
+        .eq("id", row.id)
+        .eq("status", "pending")
+        .select("id");
+
+      if (error) {
+        return FAILED;
+      }
+
+      cancelled += ((data ?? []) as { id: string }[]).length;
+    }
+
+    return ok(cancelled);
   } catch {
     return FAILED;
   }

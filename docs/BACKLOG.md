@@ -51,3 +51,17 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - A12 only enqueues the receipt half; the "deposit due" payment-link message is not queued.
 - Webhook body has no size cap and the stored payload has no retention policy (DPDP) - harden later.
 - Latent `payment_method` enum mismatch in `transitionPaymentStatus` (no caller passes it today).
+
+## Deferred from Phase 5 (automation engine)
+
+- Transactional outbox: enqueue writes are separate REST requests from booking writes. Dedupe keys and replay paths prevent duplicates, but a crash between writes can still lose a notice; implement the SPEC §8 DB-function/RPC approach later.
+- WhatsApp inbound webhook/STOP ingestion and delivery receipts (`delivery_events.provider_event_id` is not populated by the worker); must land before marketing (Phase 7).
+- A10 has an automation service but no time-off write path yet; Phase 6 time-off management must call it after insert (rules currently disabled).
+- A22 uses shop opening rather than each barber's shift start; decide whether per-barber timing is wanted.
+- Scheduler purge sweeps for expired holds/offers and old OTP/rate-limit rows are not built.
+- Marketing monthly cap is read-then-send and can race under concurrent workers; reserve/count atomically before Phase 7 marketing.
+- Worker rechecks appointment status/consent before send, but not queue-entry status, hold claim expiry, or A22 snapshot freshness in every case.
+- Real WhatsApp sends still need approved Meta `provider_template_name` values, Tamil templates, and a real domain for links; see docs/MESSAGE-TEMPLATES.md.
+- A12 receipt payload includes a full receipt object and a path that still needs token/session access; A13 customer text currently exposes internal UUID references.
+- Dead production helpers found by review (`lib/server/templates.ts`, `listDeliveryEvents`, `createUnconfiguredSmsNotifier`) should be wired into Phase 6 or removed.
+- Pending refunds have no background retry and can be skipped by reconciliation; a refund created one day and processed the next can produce a false `missing_remotely` in the next report.

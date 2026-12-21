@@ -107,12 +107,27 @@ function mockFetch(options: Options = {}) {
 }
 
 async function chooseServiceAndMobile() {
-  fireEvent.change(await screen.findByLabelText("Service"), {
+  // Wait for the catalogue option itself: setting the select before the
+  // services response lands drops the value in jsdom.
+  await screen.findByRole("option", { name: "Haircut" });
+  fireEvent.change(screen.getByLabelText("Service"), {
     target: { value: "haircut" },
   });
   fireEvent.change(screen.getByLabelText("Mobile number"), {
     target: { value: "9876543210" },
   });
+}
+
+function joinRequestBody(fetchMock: ReturnType<typeof mockFetch>): Record<string, unknown> {
+  const call = [...fetchMock.mock.calls]
+    .reverse()
+    .find(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+
+  if (call === undefined) {
+    throw new Error("Expected a POST to join the queue");
+  }
+
+  return JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
 }
 
 beforeEach(() => {
@@ -131,6 +146,49 @@ describe("Queue join", () => {
     expect(await screen.findByText("Open now")).toBeInTheDocument();
     expect(screen.getByText("Estimated wait: 20 min")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Join queue" })).toBeInTheDocument();
+  });
+
+  it("shows the booking-message consent unticked by default, with no marketing opt-in", async () => {
+    mockFetch();
+    render(<QueueJoin />);
+
+    await screen.findByRole("option", { name: "Haircut" });
+
+    const checkbox = screen.getByRole("checkbox", { name: /WhatsApp queue updates/ });
+
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox.closest("label")).toHaveClass("min-h-touch");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    expect(screen.queryByRole("checkbox", { name: /offers|marketing/i })).toBeNull();
+    expect(
+      screen.getByText("Optional. Your position is shown on screen either way."),
+    ).toBeInTheDocument();
+  });
+
+  it("sends consentBookingMessages false when the checkbox is left unticked", async () => {
+    const fetchMock = mockFetch();
+    render(<QueueJoin />);
+    await chooseServiceAndMobile();
+
+    fireEvent.click(screen.getByRole("button", { name: "Join queue" }));
+
+    expect(await screen.findByText("You are #1 in line")).toBeInTheDocument();
+    expect(joinRequestBody(fetchMock)).toHaveProperty("consentBookingMessages", false);
+  });
+
+  it("sends consentBookingMessages true only when the checkbox is ticked", async () => {
+    const fetchMock = mockFetch();
+    render(<QueueJoin />);
+    await chooseServiceAndMobile();
+
+    const checkbox = screen.getByRole("checkbox", { name: /WhatsApp queue updates/ });
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Join queue" }));
+
+    expect(await screen.findByText("You are #1 in line")).toBeInTheDocument();
+    expect(joinRequestBody(fetchMock)).toHaveProperty("consentBookingMessages", true);
   });
 
   it("validates the service and the mobile before joining", async () => {

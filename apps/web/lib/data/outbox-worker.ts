@@ -1,4 +1,5 @@
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { scrubOutboxPayload } from "@/lib/automation/payload-scrub";
 
 /**
  * Outbox worker persistence (Phase 5 T1).
@@ -114,6 +115,8 @@ export interface StaleOutboxLease {
   attempts: number;
   maxAttempts: number;
   sendStartedAt: string | null;
+  /** Current payload, so a terminal (dead-letter) recovery can scrub it. */
+  payload: Record<string, unknown>;
 }
 
 /** Processing rows whose lease expired (the worker crashed or hung). */
@@ -130,7 +133,7 @@ export async function listStaleOutboxLeases(input: {
   try {
     const { data, error } = await admin
       .from("notification_outbox")
-      .select("id, locked_by, attempts, max_attempts, send_started_at")
+      .select("id, locked_by, attempts, max_attempts, send_started_at, payload")
       .eq("status", "processing")
       .lt("locked_at", input.lockedBeforeIso)
       .order("locked_at", { ascending: true })
@@ -147,12 +150,14 @@ export async function listStaleOutboxLeases(input: {
         attempts: number;
         max_attempts: number;
         send_started_at: string | null;
+        payload: unknown;
       }[]).map((row) => ({
         id: row.id,
         lockedBy: row.locked_by ?? "",
         attempts: row.attempts,
         maxAttempts: row.max_attempts,
         sendStartedAt: row.send_started_at,
+        payload: asPayload(row.payload),
       })),
     );
   } catch {
@@ -195,12 +200,19 @@ export async function markOutboxSendStarted(input: {
   }
 }
 
-/** Records the accepted send. False when the lease was lost meanwhile. */
+/**
+ * Records the accepted send. False when the lease was lost meanwhile.
+ *
+ * `sent` is terminal: when the caller supplies the row's payload it is
+ * written back scrubbed (see scrubOutboxPayload), so a raw manage token in
+ * `calendar_line` is not retained after the send decision.
+ */
 export async function markOutboxSent(input: {
   id: string;
   workerId: string;
   providerMessageId: string;
   nowIso: string;
+  payload?: Record<string, unknown>;
 }): Promise<DataResult<boolean>> {
   const admin = getSupabaseAdminClient();
 
@@ -217,6 +229,9 @@ export async function markOutboxSent(input: {
         provider_message_id: input.providerMessageId,
         locked_at: null,
         locked_by: null,
+        ...(input.payload === undefined
+          ? {}
+          : { payload: scrubOutboxPayload(input.payload) }),
       })
       .eq("id", input.id)
       .eq("status", "processing")
@@ -269,31 +284,45 @@ export async function deferOutboxRow(input: {
   });
 }
 
-/** Dead letter: no further automatic attempt. */
+/**
+ * Dead letter: no further automatic attempt. Terminal, so a supplied
+ * payload is written back scrubbed (see markOutboxSent).
+ */
 export async function markOutboxFailed(input: {
   id: string;
   workerId: string;
   error: string;
+  payload?: Record<string, unknown>;
 }): Promise<DataResult<boolean>> {
   return markOwnedRow(input.id, input.workerId, {
     status: "failed",
     last_error: input.error,
     locked_at: null,
     locked_by: null,
+    ...(input.payload === undefined
+      ? {}
+      : { payload: scrubOutboxPayload(input.payload) }),
   });
 }
 
-/** Owner-visible skip (cancelled booking, missing consent, disabled rule...). */
+/**
+ * Owner-visible skip (cancelled booking, missing consent, disabled rule...).
+ * Terminal, so a supplied payload is written back scrubbed.
+ */
 export async function markOutboxSkipped(input: {
   id: string;
   workerId: string;
   reason: string;
+  payload?: Record<string, unknown>;
 }): Promise<DataResult<boolean>> {
   return markOwnedRow(input.id, input.workerId, {
     status: "skipped",
     last_error: input.reason,
     locked_at: null,
     locked_by: null,
+    ...(input.payload === undefined
+      ? {}
+      : { payload: scrubOutboxPayload(input.payload) }),
   });
 }
 
@@ -346,6 +375,8 @@ export async function failStaleOutboxLease(input: {
   lockedBy: string;
   error: string;
   sendStarted: boolean;
+  /** The lease's payload; written back scrubbed because `failed` is terminal. */
+  payload?: Record<string, unknown>;
 }): Promise<DataResult<boolean>> {
   const admin = getSupabaseAdminClient();
 
@@ -361,6 +392,9 @@ export async function failStaleOutboxLease(input: {
         last_error: input.error,
         locked_at: null,
         locked_by: null,
+        ...(input.payload === undefined
+          ? {}
+          : { payload: scrubOutboxPayload(input.payload) }),
       })
       .eq("id", input.id)
       .eq("status", "processing")

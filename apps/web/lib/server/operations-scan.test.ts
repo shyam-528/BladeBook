@@ -298,10 +298,52 @@ describe("scanStaffSchedule (A22)", () => {
     expect(summary.due).toBe(0);
   });
 
-  it("does not fire after opening", async () => {
+  it("fires in the catch-up window after opening (opening + 1h)", async () => {
+    // Opening is 07:00 IST = 01:30Z; 02:30Z is 08:00 IST, inside the bounded
+    // catch-up (opening + 2h) that covers scheduler downtime at the trigger.
+    const summary = await scanStaffSchedule({ now: new Date("2026-12-21T02:30:00.000Z") });
+
+    expect(operations.enqueueStaffSchedule).toHaveBeenCalledTimes(1);
+    expect(summary).toMatchObject({ enabled: true, due: 1, enqueued: 1 });
+  });
+
+  it("fires at exactly opening time (the catch-up includes the old boundary)", async () => {
     await scanStaffSchedule({ now: new Date("2026-12-21T01:30:00.000Z") });
 
+    expect(operations.enqueueStaffSchedule).toHaveBeenCalledTimes(1);
+  });
+
+  it("is still exactly once when the catch-up pass follows a pre-opening pass", async () => {
+    operations.enqueueStaffSchedule
+      .mockResolvedValueOnce("enqueued")
+      .mockResolvedValueOnce("duplicate");
+
+    const first = await scanStaffSchedule({ now: MONDAY_0630 });
+    const second = await scanStaffSchedule({ now: new Date("2026-12-21T02:00:00.000Z") });
+
+    expect(first.enqueued).toBe(1);
+    expect(second).toMatchObject({ enqueued: 0, duplicates: 1 });
+    // Same staff and shop-local day at both instants: the dedupe key
+    // (a22_staff_schedule:<staff>:<date>) is what guarantees exactly once.
+    const calls = operations.enqueueStaffSchedule.mock.calls.map(
+      (call) => (call[0] as { staff: { id: string }; dateKey: string }).staff.id,
+    );
+    const dateKeys = operations.enqueueStaffSchedule.mock.calls.map(
+      (call) => (call[0] as { dateKey: string }).dateKey,
+    );
+
+    expect(calls).toEqual([STAFF_ID, STAFF_ID]);
+    expect(dateKeys).toEqual(["2026-12-21", "2026-12-21"]);
+  });
+
+  it("does not fire at or after the end of the catch-up window", async () => {
+    // Window ends at opening + 2h = 03:30Z (09:00 IST); the end is exclusive.
+    const atEnd = await scanStaffSchedule({ now: new Date("2026-12-21T03:30:00.000Z") });
+    const afterEnd = await scanStaffSchedule({ now: new Date("2026-12-21T04:00:00.000Z") });
+
     expect(operations.enqueueStaffSchedule).not.toHaveBeenCalled();
+    expect(atEnd.due).toBe(0);
+    expect(afterEnd.due).toBe(0);
   });
 
   it("sends nothing on a closed day", async () => {

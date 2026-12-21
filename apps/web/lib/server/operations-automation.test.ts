@@ -11,6 +11,7 @@ vi.mock("@/lib/data/automation", () => automationData);
 const bookingData = vi.hoisted(() => ({
   findStaffName: vi.fn(),
   getBookingSettings: vi.fn(),
+  insertAuditLog: vi.fn(),
 }));
 
 vi.mock("@/lib/data/booking", () => bookingData);
@@ -77,6 +78,7 @@ beforeEach(() => {
     data: { timeZone: "Asia/Kolkata" },
   });
   bookingData.findStaffName.mockResolvedValue({ status: "ok", data: "Barber A" });
+  bookingData.insertAuditLog.mockResolvedValue({ status: "ok", data: true });
   outboxData.findAutomationRuleByCode.mockImplementation(async (code: string) => ({
     status: "ok",
     data: rule(code),
@@ -176,6 +178,36 @@ describe("enqueueWaitlistOffer (A6)", () => {
     await expect(enqueueWaitlistOffer(INPUT)).resolves.toBe("skipped");
     expect(outboxData.enqueueNotification).not.toHaveBeenCalled();
   });
+
+  it("fails closed as skipped (not configured) when the rule row is missing", async () => {
+    outboxData.findAutomationRuleByCode.mockResolvedValue({ status: "ok", data: null });
+
+    await expect(enqueueWaitlistOffer(INPUT)).resolves.toBe("skipped");
+    expect(outboxData.enqueueNotification).not.toHaveBeenCalled();
+    expect(bookingData.insertAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("audits a failed enqueue with identifiers and an error code only", async () => {
+    outboxData.enqueueNotification.mockResolvedValue({ status: "error" });
+
+    await expect(enqueueWaitlistOffer(INPUT)).resolves.toBe("failed");
+    expect(bookingData.insertAuditLog).toHaveBeenCalledWith({
+      action: "automation.enqueue_failed",
+      entityTable: "appointments",
+      entityId: HOLD_ID,
+      actorRole: "system",
+      after: {
+        appointmentId: HOLD_ID,
+        customerId: CUSTOMER_ID,
+        ruleCode: "a6_waitlist_offer",
+        dedupeKey: `a6_waitlist_offer:${HOLD_ID}:${WAITLIST_ID}`,
+        errorCode: "enqueue_failed",
+        retryable: true,
+      },
+    });
+    expect(JSON.stringify(bookingData.insertAuditLog.mock.calls)).not.toContain("9876543210");
+    expect(JSON.stringify(bookingData.insertAuditLog.mock.calls)).not.toContain("Asha");
+  });
 });
 
 describe("enqueueQueueNext (A9)", () => {
@@ -199,6 +231,13 @@ describe("enqueueQueueNext (A9)", () => {
       recipient: "+919876543210",
     });
     expect(input?.payload).toMatchObject({ ticket: "ABC123", position: 2 });
+  });
+
+  it("fails closed as skipped when the A9 rule row is missing", async () => {
+    outboxData.findAutomationRuleByCode.mockResolvedValue({ status: "ok", data: null });
+
+    await expect(enqueueQueueNext(INPUT)).resolves.toBe("skipped");
+    expect(outboxData.enqueueNotification).not.toHaveBeenCalled();
   });
 });
 

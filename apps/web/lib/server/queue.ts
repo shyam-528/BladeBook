@@ -28,6 +28,7 @@ import {
   listStaffServices,
   listTimeOff,
   listWorkingHours,
+  upsertConsent,
   type AppointmentRecord,
   type BookingSettings,
   type BusyAppointmentRecord,
@@ -523,6 +524,12 @@ export interface JoinQueueRequest {
   staffId?: string;
   mobile: string;
   name?: string;
+  /**
+   * Explicit booking-messages opt-in ticked on the join form. Only `true`
+   * grants; false/absent grants nothing and never downgrades an existing
+   * consent.
+   */
+  consentBookingMessages?: boolean;
 }
 
 export interface JoinQueueResponse {
@@ -568,6 +575,38 @@ function queueAlreadyJoined(existing: QueueEntryRecord): ServiceResult<never> {
       },
     ),
   };
+}
+
+/**
+ * Persists an explicit booking-messages opt-in from a queue/waitlist join.
+ *
+ * Only `true` writes: false/absent means no grant and - crucially - no
+ * downgrade of a consent the customer granted earlier (booking flow or My
+ * bookings preferences). Reuses `upsertConsent`, the same writer those flows
+ * use, so the grant-timestamp semantics stay in one place: granting sets
+ * `granted_at = now` and clears `revoked_at`. Returns false when a requested
+ * grant could not be persisted, so the caller can fail closed instead of
+ * silently dropping an explicit opt-in.
+ */
+async function grantBookingMessageConsent(input: {
+  customerId: string;
+  consentBookingMessages?: boolean;
+  source: string;
+  nowIso: string;
+}): Promise<boolean> {
+  if (input.consentBookingMessages !== true) {
+    return true;
+  }
+
+  const saved = await upsertConsent({
+    customerId: input.customerId,
+    type: "booking_messages",
+    granted: true,
+    source: input.source,
+    nowIso: input.nowIso,
+  });
+
+  return saved.status === "ok";
 }
 
 /**
@@ -635,6 +674,44 @@ export async function joinQueue(
       status: "error",
       error: serviceError("QUEUE_CLOSED", "The shop is closed right now.", 409),
     };
+  }
+
+  // An explicit opt-in needs a customer row to attach the consent to: a
+  // walk-in guest otherwise has none, and A9 consent is read from that row
+  // (scanQueueUpdates resolves it by mobile). False/absent creates nothing
+  // and writes no consent, preserving the guest-only join exactly.
+  if (request.consentBookingMessages === true) {
+    const existingCustomer = await findCustomerByMobile(request.mobile);
+
+    if (existingCustomer.status === "error") {
+      return unavailable();
+    }
+
+    let consentCustomerId = existingCustomer.data?.id ?? null;
+
+    if (consentCustomerId === null) {
+      const created = await createCustomer({
+        fullName: request.name ?? "Customer",
+        mobile: request.mobile,
+      });
+
+      if (created.status === "error") {
+        return unavailable();
+      }
+
+      consentCustomerId = created.data;
+    }
+
+    const granted = await grantBookingMessageConsent({
+      customerId: consentCustomerId,
+      consentBookingMessages: true,
+      source: "queue",
+      nowIso: now.toISOString(),
+    });
+
+    if (!granted) {
+      return unavailable();
+    }
   }
 
   const joinedAt = now.toISOString();
@@ -721,6 +798,8 @@ export interface JoinWaitlistRequest {
   name?: string;
   desiredFrom: string;
   desiredTo: string;
+  /** Explicit booking-messages opt-in; only `true` grants (see joinQueue). */
+  consentBookingMessages?: boolean;
 }
 
 function waitlistAlreadyJoined(existing: WaitlistRecord): ServiceResult<never> {
@@ -859,6 +938,19 @@ export async function joinWaitlist(
 
   if (active.data !== null) {
     return waitlistAlreadyJoined(active.data);
+  }
+
+  // Explicit opt-in only (see grantBookingMessageConsent): the customer row
+  // above (found or just created) carries the consent A6 later relies on.
+  const granted = await grantBookingMessageConsent({
+    customerId,
+    consentBookingMessages: request.consentBookingMessages,
+    source: "waitlist",
+    nowIso: now.toISOString(),
+  });
+
+  if (!granted) {
+    return unavailable();
   }
 
   let claimToken = createManageToken();

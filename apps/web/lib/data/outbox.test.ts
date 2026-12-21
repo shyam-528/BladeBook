@@ -4,7 +4,12 @@ const mocks = vi.hoisted(() => ({ getSupabaseAdminClient: vi.fn() }));
 
 vi.mock("@/lib/supabase/admin", () => mocks);
 
-import { enqueueNotification, findAutomationRuleByCode, findMessageTemplateById } from "./outbox";
+import {
+  enqueueNotification,
+  findAutomationRuleByCode,
+  findMessageTemplateById,
+  scrubOutboxPayload,
+} from "./outbox";
 
 type QueryResult = { data: unknown; error: unknown };
 
@@ -151,5 +156,47 @@ describe("enqueueNotification", () => {
     useClient(null);
 
     await expect(enqueueNotification(INPUT)).resolves.toEqual({ status: "error" });
+  });
+});
+
+describe("scrubOutboxPayload", () => {
+  it("empties calendar_line and redacts token keys and token= values", () => {
+    const payload = {
+      calendar_line: "Add to calendar: https://example.test/calendar.ics?token=raw-secret",
+      manage_token: "raw-secret",
+      accessToken: "raw-secret",
+      manage_url: "https://example.test/my-bookings?token=raw-secret&from=a1",
+      startsAt: "2026-12-18T04:30:00.000Z",
+      amountPaise: 20000,
+    };
+
+    expect(scrubOutboxPayload(payload)).toEqual({
+      calendar_line: "",
+      manage_token: "[redacted]",
+      accessToken: "[redacted]",
+      manage_url: "https://example.test/my-bookings?token=[redacted]&from=a1",
+      startsAt: "2026-12-18T04:30:00.000Z",
+      amountPaise: 20000,
+    });
+    // The caller's object is never mutated (the worker still needs it to send).
+    expect(payload.calendar_line).toContain("raw-secret");
+  });
+
+  it("scrubs nested objects and arrays", () => {
+    expect(
+      scrubOutboxPayload({
+        nested: { calendar_line: "x?token=raw-secret", note: "keep" },
+        list: ["https://example.test/?token=raw-secret", "plain"],
+      }),
+    ).toEqual({
+      nested: { calendar_line: "", note: "keep" },
+      list: ["https://example.test/?token=[redacted]", "plain"],
+    });
+  });
+
+  it("leaves a token-free payload unchanged in value", () => {
+    const payload = { appointmentId: "appointment-1", staff_name: "Barber A", count: 2 };
+
+    expect(scrubOutboxPayload(payload)).toEqual(payload);
   });
 });

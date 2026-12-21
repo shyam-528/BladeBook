@@ -187,6 +187,8 @@ describe("runOutboxWorker", () => {
       workerId: WORKER,
       providerMessageId: "provider-1",
       nowIso: NOW.toISOString(),
+      // Terminal rows carry the scrubbed payload (see scrubOutboxPayload).
+      payload: { amountPaise: 10000, payment_id: "payment-1" },
     });
     expect(workerData.insertOutboxDeliveryEvent).toHaveBeenCalledWith(
       expect.objectContaining({ outboxId: "outbox-1", eventType: "sent", status: "sent" }),
@@ -282,6 +284,7 @@ describe("runOutboxWorker", () => {
       id: "outbox-1",
       workerId: WORKER,
       reason: "appointment_cancelled",
+      payload: { amountPaise: 10000, payment_id: "payment-1" },
     });
     expect(summary.skipped).toBe(1);
   });
@@ -321,6 +324,87 @@ describe("runOutboxWorker", () => {
       expect.objectContaining({ reason: "automation_disabled" }),
     );
     expect(summary.skipped).toBe(1);
+  });
+
+  it("dead-letters with automation_missing when the rule row is missing (fail closed)", async () => {
+    setup();
+    outboxData.findAutomationRuleByCode.mockResolvedValue({ status: "ok", data: null });
+
+    const { summary, notifier } = await run();
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "outbox-1", error: "automation_missing" }),
+    );
+    expect(workerData.markOutboxSkipped).not.toHaveBeenCalled();
+    expect(summary.failed).toBe(1);
+    expect(summary.sent).toBe(0);
+  });
+
+  it("dead-letters with automation_missing when the dedupe key carries no rule code", async () => {
+    setup({ row: { dedupeKey: ":no-rule" } });
+
+    const { summary, notifier } = await run();
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ error: "automation_missing" }),
+    );
+    expect(summary.failed).toBe(1);
+  });
+
+  it("scrubs raw-token material from the payload on a terminal sent row", async () => {
+    setup({
+      row: {
+        payload: {
+          amountPaise: 10000,
+          calendar_line:
+            "Add to calendar: https://example.test/api/v1/bookings/appointment-1/calendar.ics?token=raw-secret",
+          manage_token: "raw-secret",
+          manage_url: "https://example.test/my-bookings?token=raw-secret&from=a1",
+        },
+      },
+    });
+
+    const { summary } = await run();
+
+    expect(summary.sent).toBe(1);
+    expect(workerData.markOutboxSent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: {
+          amountPaise: 10000,
+          calendar_line: "",
+          manage_token: "[redacted]",
+          manage_url: "https://example.test/my-bookings?token=[redacted]&from=a1",
+        },
+      }),
+    );
+    expect(JSON.stringify(workerData.markOutboxSent.mock.calls)).not.toContain("raw-secret");
+  });
+
+  it("scrubs the payload on a terminal skipped row too", async () => {
+    setup({
+      row: {
+        payload: {
+          amountPaise: 10000,
+          calendar_line: "Add to calendar: https://example.test/x?token=raw-secret",
+        },
+      },
+    });
+    workerData.findOutboxAppointment.mockResolvedValue({
+      status: "ok",
+      data: { id: "appointment-1", status: "cancelled", startsAt: "2026-12-17T10:00:00.000Z" },
+    });
+
+    await run();
+
+    expect(workerData.markOutboxSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "appointment_cancelled",
+        payload: { amountPaise: 10000, calendar_line: "" },
+      }),
+    );
+    expect(JSON.stringify(workerData.markOutboxSkipped.mock.calls)).not.toContain("raw-secret");
   });
 
   it("skips when the customer no longer exists", async () => {
@@ -439,6 +523,37 @@ describe("runOutboxWorker", () => {
     expect(notifier.send).toHaveBeenCalledTimes(3);
   });
 
+  it("honours a total budget of 4: attempt 3 retries, attempt 4 dead-letters (SPEC §8)", async () => {
+    setup({ row: { attempts: 3, maxAttempts: 4 } });
+    const notifier = createNotifier({
+      send: vi.fn(async () => ({
+        status: "failed" as const,
+        error: "provider down",
+        retryable: true,
+      })),
+    });
+
+    // Attempt 3 of 4: one retry remains (the third retry of §8).
+    const third = await run(notifier);
+    expect(workerData.markOutboxRetry).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduledAtIso: "2026-12-16T10:04:00.000Z" }),
+    );
+    expect(third.summary.retried).toBe(1);
+    expect(workerData.markOutboxFailed).not.toHaveBeenCalled();
+
+    // Attempt 4 of 4: budget spent.
+    workerData.claimOutboxBatch.mockResolvedValue({
+      status: "ok",
+      data: [{ ...ROW, attempts: 4, maxAttempts: 4 }],
+    });
+    const fourth = await run(notifier);
+
+    expect(workerData.markOutboxFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "outbox-1", error: "provider down" }),
+    );
+    expect(fourth.summary.failed).toBe(1);
+  });
+
   it("records that the SMS fallback is not configured when no adapter exists", async () => {
     setup();
     const notifier = createNotifier({
@@ -508,7 +623,14 @@ describe("runOutboxWorker", () => {
     workerData.listStaleOutboxLeases.mockResolvedValue({
       status: "ok",
       data: [
-        { id: "outbox-1", lockedBy: WORKER, attempts: 1, maxAttempts: 3, sendStartedAt: "T1" },
+        {
+          id: "outbox-1",
+          lockedBy: WORKER,
+          attempts: 1,
+          maxAttempts: 4,
+          sendStartedAt: "T1",
+          payload: { calendar_line: "Add to calendar: https://example.test/x?token=raw-secret" },
+        },
       ],
     });
     workerData.failStaleOutboxLease.mockResolvedValue({ status: "ok", data: true });
@@ -517,7 +639,12 @@ describe("runOutboxWorker", () => {
 
     expect(notifier.send).toHaveBeenCalledTimes(1);
     expect(workerData.failStaleOutboxLease).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "outbox-1", sendStarted: true }),
+      expect.objectContaining({
+        id: "outbox-1",
+        sendStarted: true,
+        // Terminal stale-lease dead-letter: payload scrubbed, token not retained.
+        payload: { calendar_line: "" },
+      }),
     );
     expect(second.summary.failed).toBe(1);
   });

@@ -3,6 +3,8 @@ import type { ZodError } from "zod";
 import {
   availabilityQuerySchema,
   createHoldSchema,
+  joinQueueSchema,
+  joinWaitlistSchema,
   otpRequestSchema,
   sessionRequestSchema,
   updatePreferencesSchema,
@@ -305,6 +307,40 @@ describe("updatePreferencesSchema", () => {
       updatePreferencesSchema.safeParse({ consents: { marketingMessages: "yes" } }).success,
     ).toBe(false);
     expect(updatePreferencesSchema.safeParse({ consents: { sms: true } }).success).toBe(false);
+  });
+});
+
+describe("queue and waitlist consent", () => {
+  const queueBody = { service: "haircut", mobile: "9876543210" };
+  const waitlistBody = {
+    service: "haircut",
+    mobile: "9876543210",
+    desiredFrom: "2026-12-15T09:00:00.000+05:30",
+    desiredTo: "2026-12-15T18:00:00.000+05:30",
+  };
+
+  it("accepts an explicit true, an explicit false, and an absent consent", () => {
+    expect(joinQueueSchema.parse({ ...queueBody, consentBookingMessages: true })).toMatchObject({
+      consentBookingMessages: true,
+    });
+    expect(joinQueueSchema.parse({ ...queueBody, consentBookingMessages: false })).toMatchObject({
+      consentBookingMessages: false,
+    });
+    expect(joinQueueSchema.parse(queueBody)).not.toHaveProperty("consentBookingMessages");
+
+    expect(
+      joinWaitlistSchema.parse({ ...waitlistBody, consentBookingMessages: true }),
+    ).toMatchObject({ consentBookingMessages: true });
+    expect(joinWaitlistSchema.parse(waitlistBody)).not.toHaveProperty("consentBookingMessages");
+  });
+
+  it("rejects a non-boolean consent on both joins", () => {
+    expect(
+      joinQueueSchema.safeParse({ ...queueBody, consentBookingMessages: "yes" }).success,
+    ).toBe(false);
+    expect(
+      joinWaitlistSchema.safeParse({ ...waitlistBody, consentBookingMessages: 1 }).success,
+    ).toBe(false);
   });
 });
 

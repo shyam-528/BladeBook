@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { messageAudience, routeMessageChannel } from "@/lib/automation/channels";
 import { decideMessagePolicy, nextAllowedTime, type MessageKind } from "@/lib/automation/consent";
 import { ruleCodeFromDedupeKey } from "@/lib/automation/keys";
+import { scrubOutboxPayload } from "@/lib/automation/payload-scrub";
 import { nextAttemptAt } from "@/lib/automation/retry";
 import { renderTemplate } from "@/lib/automation/templates";
 import { findCustomerById, getBookingSettings } from "@/lib/data/booking";
@@ -62,7 +63,7 @@ import { formatPaise } from "@/lib/money";
  *
  * ## Just-before-send checks
  *
- * Rule enabled, template active, appointment not cancelled/expired/no-show
+ * Rule exists and is enabled, template active, appointment not cancelled/expired/no-show
  * (unless the message is a change notice or refund), the appointment not
  * rescheduled since the row was queued, customer exists, consent (booking or
  * marketing), marketing quiet hours and monthly cap. They are re-read after
@@ -82,10 +83,23 @@ import { formatPaise } from "@/lib/money";
  * ## Retries
  *
  * A definitive failure retries with exponential backoff while
- * `attempts < max_attempts` (the schema default 3 is the total budget: one
- * send plus two retries), then dead-letters. Essential (utility) messages
- * record the SMS fallback state: no SMS adapter exists, so "not configured" is
- * written to the delivery log. An uncertain outcome is never retried.
+ * `attempts < max_attempts`. `max_attempts` is the total attempt budget and
+ * its schema default is 4 - one initial send plus the three retries of
+ * docs/SPEC.md §8 (migration `20261218100000_outbox_max_attempts.sql`); a
+ * row's explicit value, when a sender set one, is honoured as written. At
+ * the budget the row dead-letters. Essential (utility) messages record the
+ * SMS fallback state: no SMS adapter exists, so "not configured" is written
+ * to the delivery log. An uncertain outcome is never retried.
+ *
+ * ## Missing rules and retained payloads
+ *
+ * A row whose automation rule no longer exists (or whose dedupe key carries
+ * no rule code) fails closed: dead-lettered with `automation_missing`,
+ * never sent. On every terminal transition (sent, dead-letter, skipped -
+ * including stale-lease dead-letters) the payload is written back scrubbed,
+ * so the raw manage token in A1's `calendar_line` is not retained on a
+ * finished row; pending/backoff rows keep it, as the residual-risk note in
+ * lib/server/booking-automation.ts explains.
  *
  * The clock is always an input (`now`), so tests use a fake clock.
  */
@@ -281,6 +295,8 @@ async function skipRow(input: ProcessInput, why: string): Promise<RowOutcome> {
     id: input.row.id,
     workerId: input.workerId,
     reason: why,
+    // Terminal: do not retain raw-token material on the finished row.
+    payload: scrubOutboxPayload(input.row.payload),
   });
 
   return marked.status === "ok" && marked.data ? "skipped" : "lost";
@@ -326,7 +342,13 @@ async function deadLetter(
     ...(details.channel === undefined ? {} : { channel: details.channel }),
     ...(details.payload === undefined ? {} : { payload: details.payload }),
   });
-  await markOutboxFailed({ id: input.row.id, workerId: input.workerId, error: why });
+  await markOutboxFailed({
+    id: input.row.id,
+    workerId: input.workerId,
+    error: why,
+    // Terminal: do not retain raw-token material on the finished row.
+    payload: scrubOutboxPayload(input.row.payload),
+  });
   await recordFallback(input);
 
   return "failed";
@@ -358,21 +380,29 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
   const { row, workerId, now, nowIso } = input;
   const kind = messageKind(row.messageKind);
 
-  // Owner on/off switch. A rule that no longer exists does not block: the row
-  // carries everything needed to send it.
+  // Owner on/off switch, fail closed: a missing rule row (or a dedupe key
+  // with no rule code) dead-letters as `automation_missing` instead of
+  // sending a message nobody configured. A read error is transient and
+  // retries within the attempt budget.
   const ruleCode = ruleCodeFromDedupeKey(row.dedupeKey);
   const audience = messageAudience(ruleCode);
 
-  if (ruleCode !== null) {
-    const rule = await findAutomationRuleByCode(ruleCode);
+  if (ruleCode === null) {
+    return deadLetter(input, "automation_missing");
+  }
 
-    if (rule.status === "error") {
-      return retryOrFail(input, "Could not read the automation rule.");
-    }
+  const rule = await findAutomationRuleByCode(ruleCode);
 
-    if (rule.data !== null && !rule.data.isEnabled) {
-      return skipRow(input, "automation_disabled");
-    }
+  if (rule.status === "error") {
+    return retryOrFail(input, "Could not read the automation rule.");
+  }
+
+  if (rule.data === null) {
+    return deadLetter(input, "automation_missing");
+  }
+
+  if (!rule.data.isEnabled) {
+    return skipRow(input, "automation_disabled");
   }
 
   if (row.templateId === null) {
@@ -557,6 +587,8 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
       workerId,
       providerMessageId: result.providerMessageId,
       nowIso,
+      // Terminal: the customer has the calendar line; do not retain its token.
+      payload: scrubOutboxPayload(row.payload),
     });
 
     return "sent";
@@ -576,6 +608,7 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
       id: row.id,
       workerId,
       error: reason("send_outcome_unknown", result.error),
+      payload: scrubOutboxPayload(row.payload),
     });
 
     return "failed";
@@ -637,6 +670,7 @@ async function recoverStaleLeases(input: {
         lockedBy: lease.lockedBy,
         error: UNKNOWN_OUTCOME,
         sendStarted: true,
+        payload: scrubOutboxPayload(lease.payload ?? {}),
       });
 
       if (failed.status === "ok" && failed.data) {
@@ -661,6 +695,7 @@ async function recoverStaleLeases(input: {
         lockedBy: lease.lockedBy,
         error,
         sendStarted: false,
+        payload: scrubOutboxPayload(lease.payload ?? {}),
       });
 
       if (failed.status === "ok" && failed.data) {

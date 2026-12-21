@@ -925,6 +925,15 @@ describe("cancelBooking", () => {
     expect(cancelled.status).toBe("cancelled");
     expect(cancelled.late).toBe(false);
     expect(data.cancelAppointment).not.toHaveBeenCalled();
+    // The replay re-runs the A4 cancellation notice (dedupe-safe), so a
+    // crash after the cancel cannot lose the customer/barber notice.
+    expect(automation.enqueueBookingChangeNotice).toHaveBeenCalledWith({
+      appointmentId: HOLD_ID,
+      customerId: GUEST_ID,
+      change: "cancelled",
+      previousStartsAt: "2026-12-14T04:30:00.000Z",
+      now: NOW,
+    });
   });
 
   it("refuses once the appointment has started", async () => {

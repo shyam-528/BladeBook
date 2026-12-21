@@ -40,6 +40,32 @@ describe("createFakeNotifier", () => {
     expect(log.mock.calls[0]?.[0]).not.toContain("9876543210");
   });
 
+  it("never logs the rendered body or a token URL (channel/template/suffix/status only)", async () => {
+    const log = vi.fn();
+    const notifier = createFakeNotifier({ environment: "development", log });
+    const tokenUrl =
+      "Add to calendar: https://example.test/api/v1/bookings/appointment-1/calendar.ics?token=raw-secret";
+
+    await notifier.send(
+      request({
+        templateCode: "a1_booking_confirmation",
+        body: `Hi Asha, confirmed. ${tokenUrl}`,
+        variables: { calendar_line: tokenUrl },
+      }),
+    );
+
+    const line = log.mock.calls[0]?.[0] as string;
+
+    expect(line).toContain("whatsapp");
+    expect(line).toContain("a1_booking_confirmation");
+    expect(line).toContain(`${"*".repeat(9)}3210`);
+    expect(line).toContain("status=sent");
+    expect(line).not.toContain("raw-secret");
+    expect(line).not.toContain("calendar.ics");
+    expect(line).not.toContain("Hi Asha");
+    expect(line).not.toContain("9876543210");
+  });
+
   it("returns the first provider id for a repeated idempotency key", async () => {
     const log = vi.fn();
     const notifier = createFakeNotifier({ environment: "test", log });

@@ -710,6 +710,8 @@ export const en = {
       mobileLabel: "Mobile number",
       mobilePlaceholder: "10-digit number",
       nameLabel: "Name (optional)",
+      consentBookingLabel: "WhatsApp queue updates",
+      consentBookingHint: "Optional. Your position is shown on screen either way.",
       submit: "Join queue",
       submitting: "Joining",
       note: "Booked appointments come first. You get a position and an estimate.",

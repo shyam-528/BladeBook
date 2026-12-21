@@ -1,6 +1,7 @@
 import {
   LATE_ALERT_GRACE_MINUTES,
   LATE_ALERT_LOOKBACK_MINUTES,
+  STAFF_SCHEDULE_CATCH_UP_MINUTES,
   STAFF_SCHEDULE_LEAD_MINUTES,
   AUTOMATION_RULE,
 } from "@/lib/automation/rules";
@@ -267,12 +268,15 @@ export function shopOpeningTime(input: {
  * A22: 30 minutes before opening, each barber gets their appointments for the
  * day as one message.
  *
- * The window is `[opening - lead, opening)`: the scheduler runs every minute,
- * so one pass lands in it. The dedupe key
- * (`a22_staff_schedule:<staff>:<date>`) is per staff and shop-local day, so a
- * repeated pass and a second barber's message never collide. Staff with no
- * appointments that day get nothing (an empty message would also consume the
- * day's key before a later booking).
+ * The window is `[opening - lead, opening + catchUp)`: the scheduler runs
+ * every minute, so one pass normally lands before opening, and the bounded
+ * two-hour catch-up means downtime around the trigger does not lose the
+ * day's schedule. The dedupe key (`a22_staff_schedule:<staff>:<date>`) is
+ * per staff and shop-local day, so a repeated pass - including a catch-up
+ * pass after a pre-opening pass already enqueued - and a second barber's
+ * message never collide. Staff with no appointments that day get nothing
+ * (an empty message would also consume the day's key before a later
+ * booking).
  */
 export async function scanStaffSchedule(input: {
   now: Date;
@@ -339,8 +343,11 @@ export async function scanStaffSchedule(input: {
   const leadMs =
     Math.abs(rule.data.timingOffsetMinutes ?? STAFF_SCHEDULE_LEAD_MINUTES) * 60_000;
   const triggerAt = new Date(openingInstant.getTime() - leadMs);
+  const catchUpEndsAt = new Date(
+    openingInstant.getTime() + STAFF_SCHEDULE_CATCH_UP_MINUTES * 60_000,
+  );
 
-  if (now.getTime() < triggerAt.getTime() || now.getTime() >= openingInstant.getTime()) {
+  if (now.getTime() < triggerAt.getTime() || now.getTime() >= catchUpEndsAt.getTime()) {
     return summary;
   }
 

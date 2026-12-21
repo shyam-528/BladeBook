@@ -64,3 +64,11 @@ export const LATE_ALERT_LOOKBACK_MINUTES = 60;
 
 /** Minutes before opening the staff schedule goes out (SPEC §7 A22). */
 export const STAFF_SCHEDULE_LEAD_MINUTES = 30;
+
+/**
+ * Bounded catch-up after opening for A22: the scan window is
+ * `[opening - lead, opening + catchUp)`, so scheduler downtime around the
+ * trigger does not lose the day's staff schedule. The per-staff/per-day
+ * dedupe key still guarantees exactly one schedule per barber per day.
+ */
+export const STAFF_SCHEDULE_CATCH_UP_MINUTES = 120;

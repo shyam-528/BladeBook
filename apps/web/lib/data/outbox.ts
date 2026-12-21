@@ -150,6 +150,9 @@ export async function findMessageTemplateById(
   }
 }
 
+/** Pure payload scrubbing lives with the other automation rules; re-exported here for data-layer callers. */
+export { scrubOutboxPayload } from "@/lib/automation/payload-scrub";
+
 export interface EnqueueNotificationInput {
   dedupeKey: string;
   customerId?: string | null;

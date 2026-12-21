@@ -71,6 +71,7 @@ const APPOINTMENT = {
   cancelBefore: uuid(107),
   workerGuard: uuid(108),
   reschedule: uuid(109),
+  tokenScrub: uuid(110),
 } as const;
 
 const QUEUE_ENTRY = { first: uuid(201), second: uuid(202), third: uuid(203) } as const;
@@ -85,6 +86,8 @@ const FAKE = {
   a22Before: "2031-03-13T02:59:00.000Z", // 08:29 IST
   a22At: "2031-03-13T03:00:00.000Z", // 08:30 IST
   a22After: "2031-03-13T03:30:00.000Z", // 09:00 IST (opening)
+  a22CatchUp: "2031-03-13T04:30:00.000Z", // 10:00 IST (opening + 1h, inside catch-up)
+  a22AfterWindow: "2031-03-13T05:31:00.000Z", // 11:01 IST (opening + 2h + 1m, outside)
   a9Now: "2031-03-14T04:30:00.000Z", // 10:00 IST
   a6Freed: "2031-03-15T05:00:00.000Z", // 10:30 IST
   cancelAfterStart: "2031-03-16T05:00:00.000Z",
@@ -92,6 +95,7 @@ const FAKE = {
   workerGuardStart: "2031-03-18T05:00:00.000Z",
   rescheduleOld: "2031-03-19T05:00:00.000Z",
   rescheduleNew: "2031-03-20T05:00:00.000Z",
+  tokenScrubStart: "2031-03-21T05:00:00.000Z",
 } as const;
 
 /** Booked well before any reminder window (created_at of every fixture). */
@@ -549,7 +553,7 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
     ).toHaveLength(1);
   });
 
-  it("A22: nothing at 08:29, one schedule at 08:30, nothing at opening or later", async () => {
+  it("A22: nothing at 08:29, one at 08:30, catch-up after opening, nothing after the window", async () => {
     await insertAppointment({
       id: APPOINTMENT.a22Schedule,
       customerId: CUSTOMER_A,
@@ -580,6 +584,23 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
 
     await scan(new Date(FAKE.a22After));
     expect.soft(await a22Rows(), "A22 does not fire again at opening time").toHaveLength(1);
+
+    // Catch-up: with the pre-opening pass lost (scheduler downtime at the
+    // trigger), a pass inside the bounded catch-up window still fires the
+    // day's schedule exactly once, and not again after the window closes.
+    await resetOutbox();
+    await scan(new Date(FAKE.a22CatchUp));
+    expect
+      .soft(await a22Rows(), "A22 catch-up fires after opening when the trigger pass was missed")
+      .toHaveLength(1);
+
+    await scan(new Date(FAKE.a22CatchUp));
+    expect.soft(await a22Rows(), "a repeated catch-up pass adds no second A22 row").toHaveLength(1);
+
+    await scan(new Date(FAKE.a22AfterWindow));
+    expect
+      .soft(await a22Rows(), "A22 does not fire after the catch-up window closes")
+      .toHaveLength(1);
   });
 
   it("A9: no message before exactly one person is ahead, once per person ahead", async () => {
@@ -815,6 +836,35 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
       ),
       "no reminder was delivered",
     ).toHaveLength(0);
+
+    // A4 replay: simulate a crash after the cancel whose notice rows never
+    // landed (outbox cleared), then replay the cancel. The already-cancelled
+    // replay re-runs the dedupe-safe A4 path, recreating customer + barber
+    // notices exactly once; a further replay adds nothing.
+    await resetOutbox();
+    const replayed = await cancelBooking(
+      APPOINTMENT.cancelBefore,
+      manageTokenFor(APPOINTMENT.cancelBefore),
+      {},
+      now,
+    );
+    expect(replayed.status, "the cancel replay succeeds").toBe("ok");
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.cancelBefore, dedupePrefix: "a4_" }),
+      "the replay recreates the customer and barber A4 notices",
+    ).toHaveLength(2);
+
+    const replayedAgain = await cancelBooking(
+      APPOINTMENT.cancelBefore,
+      manageTokenFor(APPOINTMENT.cancelBefore),
+      {},
+      now,
+    );
+    expect(replayedAgain.status, "a second replay also succeeds").toBe("ok");
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.cancelBefore, dedupePrefix: "a4_" }),
+      "a second replay adds no duplicate A4 rows (dedupe-safe)",
+    ).toHaveLength(2);
   });
 
   it("worker re-check: a pending row for a cancelled or moved appointment is not sent", async () => {
@@ -885,6 +935,65 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
     const pendingAfter = rows.find((row) => row.dedupe_key.endsWith(":101"));
     expect(pendingAfter?.status).toBe("skipped");
     expect(pendingAfter?.last_error).toBe("appointment_cancelled");
+  });
+
+  it("terminal scrub: a sent A1 row does not retain the raw manage token", async () => {
+    const startsAt = FAKE.tokenScrubStart;
+    const now = instant(startsAt, -24 * HOUR_MS);
+    await insertAppointment({
+      id: APPOINTMENT.tokenScrub,
+      customerId: CUSTOMER_A,
+      startsAt,
+      status: "confirmed",
+    });
+    await resetOutbox();
+
+    const { data: rule } = await db()
+      .from("automation_rules")
+      .select("template_id")
+      .eq("code", "a1_booking_confirmation")
+      .single();
+    const templateId = (rule as { template_id: string | null }).template_id;
+
+    if (templateId === null) {
+      throw new Error("A1 rule has no template");
+    }
+
+    const rawToken = manageTokenFor(APPOINTMENT.tokenScrub);
+    const enqueued = await enqueueNotification({
+      dedupeKey: `a1_booking_confirmation:${APPOINTMENT.tokenScrub}`,
+      customerId: CUSTOMER_A,
+      appointmentId: APPOINTMENT.tokenScrub,
+      templateId,
+      channel: "whatsapp",
+      recipient: "+919500000001",
+      payload: {
+        appointmentId: APPOINTMENT.tokenScrub,
+        startsAt,
+        staff_name: "Phase Five Barber",
+        services: "Haircut",
+        amountPaise: 20000,
+        manage_url: "http://localhost:3000/my-bookings",
+        calendar_line: `Add to calendar: http://localhost:3000/api/v1/bookings/${APPOINTMENT.tokenScrub}/calendar.ics?token=${rawToken}`,
+      },
+      scheduledAt: now.toISOString(),
+    });
+    expect(enqueued.status, "the A1 row enqueues").toBe("ok");
+
+    const { sends } = await drain(now);
+    const a1Sends = sends.filter((send) =>
+      send.idempotencyKey.startsWith("a1_booking_confirmation"),
+    );
+    expect(a1Sends, "the customer receives the calendar link").toHaveLength(1);
+    expect(a1Sends[0]?.body).toContain("calendar.ics?token=");
+
+    const rows = await outboxRows({ appointmentId: APPOINTMENT.tokenScrub });
+    expect(rows[0]?.status, "the A1 row is sent").toBe("sent");
+    expect(rows[0]?.payload.calendar_line, "the terminal payload is scrubbed").toBe("");
+    expect(
+      JSON.stringify(rows[0]?.payload ?? {}),
+      "the raw manage token is not retained on the sent row",
+    ).not.toContain(rawToken);
   });
 
   it("reschedule: the old reminders never send, the new ones do", async () => {

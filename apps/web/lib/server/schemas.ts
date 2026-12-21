@@ -319,6 +319,11 @@ export const joinQueueSchema = z.object({
   staffId: z.uuid().optional(),
   mobile,
   name: z.string().trim().min(1).max(120).optional(),
+  /**
+   * Explicit booking-messages opt-in for this join. Absent/false means "no
+   * grant" (and never revokes an existing consent); only `true` grants.
+   */
+  consentBookingMessages: z.boolean("consentBookingMessages must be a boolean").optional(),
 });
 
 export type JoinQueueBody = z.infer<typeof joinQueueSchema>;
@@ -330,6 +335,8 @@ export const joinWaitlistSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   desiredFrom: instant,
   desiredTo: instant,
+  /** Explicit booking-messages opt-in; absent/false means "no grant". */
+  consentBookingMessages: z.boolean("consentBookingMessages must be a boolean").optional(),
 });
 
 export type JoinWaitlistBody = z.infer<typeof joinWaitlistSchema>;

@@ -19,6 +19,7 @@ const bookingData = vi.hoisted(() => ({
   insertAppointmentService: vi.fn(),
   deleteAppointment: vi.fn(),
   insertAuditLog: vi.fn(),
+  upsertConsent: vi.fn(),
   expireStaleHolds: vi.fn(),
 }));
 
@@ -182,6 +183,7 @@ beforeEach(() => {
   bookingData.insertAppointmentService.mockResolvedValue({ status: "ok", data: true });
   bookingData.deleteAppointment.mockResolvedValue({ status: "ok", data: true });
   bookingData.insertAuditLog.mockResolvedValue({ status: "ok", data: true });
+  bookingData.upsertConsent.mockResolvedValue({ status: "ok", data: true });
   bookingData.expireStaleHolds.mockResolvedValue({ status: "ok", data: 0 });
 
   queueData.listActiveQueueEntries.mockResolvedValue({ status: "ok", data: [] });
@@ -375,6 +377,114 @@ describe("join queue", () => {
     expect(joined.estimatedWaitMinutes).toBe(60);
     expect(joined.staffId).toBe(BARBER_ID);
   });
+
+  it("persists booking-message consent only on an explicit true", async () => {
+    bookingData.findCustomerByMobile.mockResolvedValue({
+      status: "ok",
+      data: { id: CUSTOMER_ID, fullName: "Asha" },
+    });
+
+    const joined = ok(
+      await joinQueue(
+        { service: SERVICE_ID, mobile: "+919876543210", consentBookingMessages: true },
+        NOW,
+      ),
+    );
+
+    expect(joined.status).toBe("waiting");
+    expect(bookingData.upsertConsent).toHaveBeenCalledTimes(1);
+    expect(bookingData.upsertConsent).toHaveBeenCalledWith({
+      customerId: CUSTOMER_ID,
+      type: "booking_messages",
+      granted: true,
+      source: "queue",
+      nowIso: NOW.toISOString(),
+    });
+    expect(bookingData.createCustomer).not.toHaveBeenCalled();
+  });
+
+  it("creates the customer when an explicit true arrives for a new mobile", async () => {
+    const joined = ok(
+      await joinQueue(
+        {
+          service: SERVICE_ID,
+          mobile: "+919876543210",
+          name: "Guest",
+          consentBookingMessages: true,
+        },
+        NOW,
+      ),
+    );
+
+    expect(joined.status).toBe("waiting");
+    expect(bookingData.createCustomer).toHaveBeenCalledWith({
+      fullName: "Guest",
+      mobile: "+919876543210",
+    });
+    expect(bookingData.upsertConsent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: CUSTOMER_ID,
+        type: "booking_messages",
+        granted: true,
+        source: "queue",
+      }),
+    );
+  });
+
+  it("grants nothing on false or absent - and never downgrades existing consent", async () => {
+    // Absent and explicit false both mean "no grant": the consent writer is
+    // not called at all, so an existing booking_messages consent (granted via
+    // a booking or preferences) cannot be downgraded by a queue join. No
+    // customer row is created for a guest join either.
+    for (const consentBookingMessages of [false, undefined] as const) {
+      vi.clearAllMocks();
+      bookingData.findPublishedService.mockResolvedValue({ status: "ok", data: SERVICE });
+      bookingData.getBookingSettings.mockResolvedValue({ status: "ok", data: SETTINGS });
+      bookingData.listBookableStaff.mockResolvedValue({ status: "ok", data: [STAFF] });
+      bookingData.listStaffServices.mockResolvedValue({
+        status: "ok",
+        data: [{ staffId: BARBER_ID, serviceId: SERVICE_ID }],
+      });
+      bookingData.listWorkingHours.mockResolvedValue({
+        status: "ok",
+        data: [{ staffId: null, weekday: 1, opensAt: "09:00", closesAt: "18:00" }],
+      });
+      bookingData.listHolidays.mockResolvedValue({ status: "ok", data: [] });
+      bookingData.listTimeOff.mockResolvedValue({ status: "ok", data: [] });
+      bookingData.listBusyAppointments.mockResolvedValue({ status: "ok", data: [] });
+      bookingData.findCustomerByMobile.mockResolvedValue({
+        status: "ok",
+        data: { id: CUSTOMER_ID, fullName: "Asha" },
+      });
+      bookingData.upsertConsent.mockResolvedValue({ status: "ok", data: true });
+      queueData.listActiveQueueEntries.mockResolvedValue({ status: "ok", data: [] });
+      queueData.findActiveQueueEntryByMobile.mockResolvedValue({ status: "ok", data: null });
+      queueData.insertQueueEntry.mockResolvedValue({ status: "ok", id: ENTRY_ID });
+
+      const joined = ok(
+        await joinQueue(
+          { service: SERVICE_ID, mobile: "+919876543210", consentBookingMessages },
+          NOW,
+        ),
+      );
+
+      expect(joined.status).toBe("waiting");
+      expect(bookingData.upsertConsent).not.toHaveBeenCalled();
+      expect(bookingData.createCustomer).not.toHaveBeenCalled();
+    }
+  });
+
+  it("fails closed without joining when an explicit consent cannot be persisted", async () => {
+    bookingData.upsertConsent.mockResolvedValue({ status: "error" });
+
+    const result = await joinQueue(
+      { service: SERVICE_ID, mobile: "+919876543210", consentBookingMessages: true },
+      NOW,
+    );
+
+    expect(errorCode(result)).toBe("QUEUE_UNAVAILABLE");
+    expect(queueData.insertQueueEntry).not.toHaveBeenCalled();
+  });
 });
 
 describe("waitlist", () => {
@@ -398,6 +508,76 @@ describe("waitlist", () => {
       fullName: "+919876543210",
       mobile: "+919876543210",
     });
+    expect(bookingData.upsertConsent).not.toHaveBeenCalled();
+  });
+
+  it("persists booking-message consent only on an explicit true", async () => {
+    bookingData.findCustomerByMobile.mockResolvedValue({
+      status: "ok",
+      data: { id: CUSTOMER_ID, fullName: "Asha" },
+    });
+
+    const joined = ok(
+      await joinWaitlist(
+        {
+          service: SERVICE_ID,
+          mobile: "+919876543210",
+          desiredFrom: "2026-12-15T09:00:00.000Z",
+          desiredTo: "2026-12-15T18:00:00.000Z",
+          consentBookingMessages: true,
+        },
+        NOW,
+      ),
+    );
+
+    expect(joined.status).toBe("waiting");
+    expect(bookingData.upsertConsent).toHaveBeenCalledTimes(1);
+    expect(bookingData.upsertConsent).toHaveBeenCalledWith({
+      customerId: CUSTOMER_ID,
+      type: "booking_messages",
+      granted: true,
+      source: "waitlist",
+      nowIso: NOW.toISOString(),
+    });
+    expect(bookingData.createCustomer).not.toHaveBeenCalled();
+  });
+
+  it("grants nothing on false or absent waitlist joins", async () => {
+    for (const consentBookingMessages of [false, undefined] as const) {
+      vi.clearAllMocks();
+      bookingData.findPublishedService.mockResolvedValue({ status: "ok", data: SERVICE });
+      bookingData.getBookingSettings.mockResolvedValue({ status: "ok", data: SETTINGS });
+      bookingData.listBookableStaff.mockResolvedValue({ status: "ok", data: [STAFF] });
+      bookingData.listStaffServices.mockResolvedValue({
+        status: "ok",
+        data: [{ staffId: BARBER_ID, serviceId: SERVICE_ID }],
+      });
+      bookingData.findCustomerByMobile.mockResolvedValue({
+        status: "ok",
+        data: { id: CUSTOMER_ID, fullName: "Asha" },
+      });
+      bookingData.upsertConsent.mockResolvedValue({ status: "ok", data: true });
+      bookingData.createCustomer.mockResolvedValue({ status: "ok", data: CUSTOMER_ID });
+      queueData.expireStaleWaitlistOffers.mockResolvedValue({ status: "ok", data: 0 });
+      queueData.findActiveWaitlistEntry.mockResolvedValue({ status: "ok", data: null });
+      queueData.insertWaitlistEntry.mockResolvedValue({ status: "ok", id: WAITLIST_ID });
+
+      const joined = ok(
+        await joinWaitlist(
+          {
+            service: SERVICE_ID,
+            mobile: "+919876543210",
+            desiredFrom: "2026-12-15T09:00:00.000Z",
+            desiredTo: "2026-12-15T18:00:00.000Z",
+            consentBookingMessages,
+          },
+          NOW,
+        ),
+      );
+
+      expect(joined.status).toBe("waiting");
+      expect(bookingData.upsertConsent).not.toHaveBeenCalled();
+    }
   });
 
   it("refuses a second active entry for the same customer and service", async () => {
