@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const automationData = vi.hoisted(() => ({
   listCustomerRecipients: vi.fn(),
   listReminderCandidates: vi.fn(),
+  listConfirmedAppointmentsMissingConfirmation: vi.fn(),
 }));
 
 vi.mock("@/lib/data/automation", () => automationData);
@@ -33,7 +34,11 @@ const queueScan = vi.hoisted(() => ({ scanQueueUpdates: vi.fn() }));
 
 vi.mock("@/lib/server/queue", () => queueScan);
 
-import { runDueAutomationScan } from "./automation-scan";
+const bookingAutomation = vi.hoisted(() => ({ enqueueBookingConfirmation: vi.fn() }));
+
+vi.mock("@/lib/server/booking-automation", () => bookingAutomation);
+
+import { queueMissingConfirmedAppointmentMessages, runDueAutomationScan } from "./automation-scan";
 
 function emptyOperationSummary(ruleCode: string) {
   return {
@@ -90,6 +95,11 @@ beforeEach(() => {
   }));
   // A2's query runs first, then A3's.
   automationData.listReminderCandidates.mockResolvedValue({ status: "ok", data: [] });
+  automationData.listConfirmedAppointmentsMissingConfirmation.mockResolvedValue({
+    status: "ok",
+    data: [],
+  });
+  bookingAutomation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
   automationData.listCustomerRecipients.mockResolvedValue({
     status: "ok",
     data: [{ id: CUSTOMER_ID, fullName: "Asha", mobile: "+919876543210" }],
@@ -335,5 +345,120 @@ describe("runDueAutomationScan", () => {
       status: "error",
       error: { code: "AUTOMATION_UNAVAILABLE", status: 503 },
     });
+  });
+
+  it("reports an unavailable scan when the missing-confirmation list cannot be read", async () => {
+    automationData.listConfirmedAppointmentsMissingConfirmation.mockResolvedValue({
+      status: "error",
+    });
+
+    const result = await runDueAutomationScan({ now: NOW });
+
+    expect(result).toMatchObject({
+      status: "error",
+      error: { code: "AUTOMATION_UNAVAILABLE", status: 503 },
+    });
+    expect(bookingAutomation.enqueueBookingConfirmation).not.toHaveBeenCalled();
+  });
+});
+
+describe("queueMissingConfirmedAppointmentMessages (healing sweep)", () => {
+  it("queues the missing A1 and the due A2 for a confirmed appointment with no outbox rows", async () => {
+    automationData.listConfirmedAppointmentsMissingConfirmation.mockResolvedValue({
+      status: "ok",
+      data: [candidate()],
+    });
+    // A2 due (candidate starts exactly 24 h out); A3 not due.
+    automationData.listReminderCandidates
+      .mockResolvedValueOnce({ status: "ok", data: [candidate()] })
+      .mockResolvedValueOnce({ status: "ok", data: [] });
+
+    const result = await queueMissingConfirmedAppointmentMessages(NOW);
+
+    expect(result.status).toBe("ok");
+
+    if (result.status !== "ok") {
+      throw new Error("expected ok");
+    }
+
+    expect(automationData.listConfirmedAppointmentsMissingConfirmation).toHaveBeenCalledWith({
+      statuses: ["confirmed", "checked_in"],
+      limit: 50,
+    });
+    expect(bookingAutomation.enqueueBookingConfirmation).toHaveBeenCalledWith({
+      appointmentId: APPOINTMENT_ID,
+      customerId: CUSTOMER_ID,
+      now: NOW,
+    });
+    expect(result.data.confirmations).toEqual({
+      scanned: 1,
+      enqueued: 1,
+      duplicates: 0,
+      skipped: 0,
+      failed: 0,
+    });
+    expect(result.data.reminders[0]).toMatchObject({ due: 1, enqueued: 1 });
+  });
+
+  it("is idempotent: a repeat sweep reports duplicates, never second rows", async () => {
+    automationData.listConfirmedAppointmentsMissingConfirmation.mockResolvedValue({
+      status: "ok",
+      data: [candidate()],
+    });
+    bookingAutomation.enqueueBookingConfirmation.mockResolvedValue("duplicate");
+    automationData.listReminderCandidates
+      .mockResolvedValueOnce({ status: "ok", data: [candidate()] })
+      .mockResolvedValueOnce({ status: "ok", data: [] })
+      .mockResolvedValueOnce({ status: "ok", data: [candidate()] })
+      .mockResolvedValueOnce({ status: "ok", data: [] });
+    outboxData.enqueueNotification
+      .mockResolvedValueOnce({ status: "ok", data: { id: "outbox-1", inserted: true } })
+      .mockResolvedValueOnce({ status: "ok", data: { id: "outbox-1", inserted: false } });
+
+    const first = await queueMissingConfirmedAppointmentMessages(NOW);
+    const second = await queueMissingConfirmedAppointmentMessages(NOW);
+
+    expect(first.status === "ok" ? first.data.confirmations : null).toMatchObject({
+      enqueued: 0,
+      duplicates: 1,
+    });
+    expect(second.status === "ok" ? second.data.confirmations : null).toMatchObject({
+      enqueued: 0,
+      duplicates: 1,
+    });
+    expect(second.status === "ok" ? second.data.reminders[0] : null).toMatchObject({
+      enqueued: 0,
+      duplicates: 1,
+    });
+
+    const keys = outboxData.enqueueNotification.mock.calls.map(
+      (call) => (call[0] as { dedupeKey: string }).dedupeKey,
+    );
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it("never queues anything when no confirmed appointment is missing its A1", async () => {
+    // A cancelled/completed/no-show appointment is excluded by the candidate
+    // query (statuses above) and by the reminder scan alike: with no
+    // candidates there is nothing to enqueue.
+    const result = await queueMissingConfirmedAppointmentMessages(NOW);
+
+    expect(result.status).toBe("ok");
+    expect(bookingAutomation.enqueueBookingConfirmation).not.toHaveBeenCalled();
+    expect(outboxData.enqueueNotification).not.toHaveBeenCalled();
+    expect(result.status === "ok" ? result.data.confirmations.scanned : null).toBe(0);
+  });
+
+  it("counts a failed A1 heal without throwing or stopping the reminders", async () => {
+    automationData.listConfirmedAppointmentsMissingConfirmation.mockResolvedValue({
+      status: "ok",
+      data: [candidate()],
+    });
+    bookingAutomation.enqueueBookingConfirmation.mockResolvedValue("failed");
+
+    const result = await queueMissingConfirmedAppointmentMessages(NOW);
+
+    expect(result.status === "ok" ? result.data.confirmations.failed : null).toBe(1);
+    expect(result.status).toBe("ok");
   });
 });

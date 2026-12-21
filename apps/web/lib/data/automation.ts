@@ -85,6 +85,63 @@ export async function listReminderCandidates(input: {
   }
 }
 
+/** One confirmed/checked-in appointment with no A1 outbox row (healing sweep). */
+export type MissingConfirmationCandidateRecord = ReminderCandidateRecord;
+
+type MissingConfirmationRow = {
+  id: string;
+  customer_id: string;
+  staff_id: string;
+  status: string;
+  starts_at: string;
+  created_at: string;
+};
+
+/**
+ * Confirmed (or checked-in) appointments that have no A1 (`a1_booking_confirmation`)
+ * outbox row in any state, oldest start first, at most `limit`. Backed by the
+ * `list_confirmed_appointments_missing_a1` SQL function (migration
+ * 20261219090000): the anti-join lives in the database because PostgREST has
+ * no portable NOT EXISTS, and filtering after a plain list would starve the
+ * sweep on the first page forever. Cancelled, completed and no-show rows are
+ * excluded by the status filter, and an appointment whose A1 row exists - even
+ * cancelled or dead-lettered - is never offered again.
+ */
+export async function listConfirmedAppointmentsMissingConfirmation(input: {
+  statuses: readonly string[];
+  limit: number;
+}): Promise<DataResult<MissingConfirmationCandidateRecord[]>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin.rpc("list_confirmed_appointments_missing_a1", {
+      p_statuses: [...input.statuses],
+      p_limit: input.limit,
+    });
+
+    if (error) {
+      return FAILED;
+    }
+
+    return ok(
+      ((data ?? []) as MissingConfirmationRow[]).map((row) => ({
+        id: row.id,
+        customerId: row.customer_id,
+        staffId: row.staff_id,
+        status: row.status,
+        startsAt: row.starts_at,
+        createdAt: row.created_at,
+      })),
+    );
+  } catch {
+    return FAILED;
+  }
+}
+
 export interface CustomerRecipientRecord {
   id: string;
   fullName: string;

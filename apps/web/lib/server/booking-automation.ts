@@ -34,12 +34,17 @@ import {
  * the caller's tests, not thrown, and every failure is also written to the
  * audit log (`automation.enqueue_failed`, identifiers and error code only -
  * see recordAutomationEnqueueFailure) so a lost message is visible rather
- * than silently discarded by callers that ignore the outcome. The outbox
- * write is a separate request from the booking write (there is no
- * cross-request transaction over the REST layer), so a crash in between
- * loses the message; dedupe keys make a retry safe, never duplicate. The
- * full transactional-outbox RPC remains backlog work; nothing here claims
- * otherwise.
+ * than silently discarded by callers that ignore the outcome.
+ *
+ * Normal booking mutations no longer use this best-effort path: confirm,
+ * cancel and reschedule write their A1/A4 rows inside the booking
+ * transaction (lib/data/booking.ts RPC wrappers, migration 20261219090000).
+ * This module remains for the paths that cannot join that transaction -
+ * idempotent replays of an already-applied change, the waitlist claim, the
+ * signature-verified payment webhook's confirmation, and the healing sweep's
+ * missing-A1 queueing - where the dedupe keys make a retry safe, never
+ * duplicate, and the sweep (lib/server/automation-scan.ts) re-offers any
+ * confirmation a crash still manages to lose.
  *
  * ## Links
  *

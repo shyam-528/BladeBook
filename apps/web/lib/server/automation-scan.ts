@@ -5,12 +5,17 @@ import {
   REMINDER_RULES,
   type ReminderRuleDefinition,
 } from "@/lib/automation/rules";
-import { listCustomerRecipients, listReminderCandidates } from "@/lib/data/automation";
+import {
+  listConfirmedAppointmentsMissingConfirmation,
+  listCustomerRecipients,
+  listReminderCandidates,
+} from "@/lib/data/automation";
 import { findAutomationRuleByCode, enqueueNotification } from "@/lib/data/outbox";
 import { findActiveTemplate } from "@/lib/data/templates";
 import { listStaffDisplayNames } from "@/lib/data/customer";
 import { absoluteUrl } from "@/lib/seo";
 import { shop } from "@/lib/shop";
+import { enqueueBookingConfirmation } from "./booking-automation";
 import { serviceError, type ServiceResult } from "./errors";
 import {
   scanLateAlerts,
@@ -27,6 +32,11 @@ import { scanQueueUpdates, type QueueUpdateScanSummary } from "./queue";
  * the start) is due for and enqueues one outbox row each. It runs from
  * POST /api/v1/jobs/run before the outbox drain, so a reminder due in this pass
  * can be claimed and sent in the same minute. Nothing is sent here.
+ *
+ * Since the pre-Phase-6 hardening the pass starts with the healing sweep
+ * (queueMissingConfirmedAppointmentMessages): confirmed appointments that
+ * lost their A1 confirmation in the old separate-write era get it queued
+ * again, and the reminder scans below then treat them like any other booking.
  *
  * ## Idempotency
  *
@@ -68,8 +78,28 @@ export interface ReminderScanSummary {
   failed: number;
 }
 
+export interface MissingConfirmationSummary {
+  /** Confirmed/checked-in appointments with no A1 row, before per-row checks. */
+  scanned: number;
+  enqueued: number;
+  /** An A1 row for this appointment already existed (a concurrent sweep won). */
+  duplicates: number;
+  /** Not confirmed/checked-in any more by the time the row was rebuilt. */
+  skipped: number;
+  failed: number;
+}
+
+export interface QueueMissingMessagesSummary {
+  /** A1 healing for confirmed appointments that had lost their confirmation. */
+  confirmations: MissingConfirmationSummary;
+  /** The same A2/A3 reminder pass runDueAutomationScan reports at the top level. */
+  reminders: ReminderScanSummary[];
+}
+
 export interface AutomationScanSummary {
   scannedAt: string;
+  /** Healing sweep: missing A1s queued, then the due A2/A3 reminders below. */
+  missingMessages: QueueMissingMessagesSummary;
   reminders: ReminderScanSummary[];
   /** A7 late alert to the customer and to the desk/owner. */
   lateAlerts: LateAlertScanSummary;
@@ -266,23 +296,98 @@ async function scanReminder(input: {
 }
 
 /**
- * Runs one scan pass for every time-based reminder and returns what happened
- * per rule. Repeated runs are idempotent through the dedupe keys.
+ * Healing sweep for A1 (pre-Phase-6 hardening).
  *
- * The front-desk and operations scans (A7, A9, A22) run in the same pass. Each
- * section degrades on its own: a queue read failure is counted in that
- * section's summary instead of stopping the reminders or the outbox drain.
+ * Normal confirms now write their A1 row in the same transaction as the
+ * booking, but confirmations queued by the older separate-write code - and
+ * the paths that still confirm separately (the paid webhook, the waitlist
+ * claim) - can still be missing when a process dies between the two writes.
+ * This finds confirmed/checked-in appointments with no A1 row at all and
+ * queues the missing confirmation through the same enqueue path as every
+ * other A1, so payload, consent and audit behaviour is unchanged. A healed
+ * A1 has no calendar line (the raw manage token is not recoverable from its
+ * hash), exactly like a webhook-confirmed booking.
+ *
+ * Only `confirmed`/`checked_in` are candidates (REMINDER_APPOINTMENT_STATUSES,
+ * the same states that may receive reminders): cancelled, completed and
+ * no-show appointments are never offered, the candidate query excludes them,
+ * and the enqueue re-checks the status before writing. An appointment whose
+ * A1 row exists in any state is not a candidate, and the dedupe key makes a
+ * concurrent sweep a duplicate rather than a second row. Batched oldest
+ * start first; healed rows drop out of the next pass, so repeated runs make
+ * progress instead of rescanning the same page.
  */
-export async function runDueAutomationScan(
-  input: RunAutomationScanInput,
-): Promise<ServiceResult<AutomationScanSummary>> {
-  const now = input.now;
+async function healMissingConfirmations(
+  now: Date,
+  batchSize: number,
+): Promise<ServiceResult<MissingConfirmationSummary>> {
+  const summary: MissingConfirmationSummary = {
+    scanned: 0,
+    enqueued: 0,
+    duplicates: 0,
+    skipped: 0,
+    failed: 0,
+  };
+
+  const candidates = await listConfirmedAppointmentsMissingConfirmation({
+    statuses: REMINDER_APPOINTMENT_STATUSES,
+    limit: batchSize,
+  });
+
+  if (candidates.status === "error") {
+    return unavailable();
+  }
+
+  summary.scanned = candidates.data.length;
+
+  for (const candidate of candidates.data) {
+    const outcome = await enqueueBookingConfirmation({
+      appointmentId: candidate.id,
+      customerId: candidate.customerId,
+      now,
+    });
+
+    if (outcome === "enqueued") {
+      summary.enqueued += 1;
+    } else if (outcome === "duplicate") {
+      summary.duplicates += 1;
+    } else if (outcome === "skipped") {
+      summary.skipped += 1;
+    } else {
+      summary.failed += 1;
+    }
+  }
+
+  return { status: "ok", data: summary };
+}
+
+/**
+ * Queues what a confirmed booking is missing: its A1 confirmation when none
+ * was ever queued, and any A2/A3 reminder that is due for it now.
+ *
+ * The reminders reuse scanReminder unchanged - same windows, same
+ * late-booking rule (`created_at` after `starts_at - offset` skips), same
+ * dedupe keys - so a healed appointment is treated exactly like one that
+ * never lost its messages, and a repeat sweep is a duplicate, not a second
+ * row. Cancelled/completed/no-show appointments are excluded at every step.
+ */
+export async function queueMissingConfirmedAppointmentMessages(
+  now: Date,
+  batchSize?: number,
+): Promise<ServiceResult<QueueMissingMessagesSummary>> {
+  const limit = clamp(batchSize ?? AUTOMATION_SCAN_BATCH_SIZE, 1, 100);
   const nowIso = now.toISOString();
-  const batchSize = clamp(input.batchSize ?? AUTOMATION_SCAN_BATCH_SIZE, 1, 100);
+
+  const confirmations = await healMissingConfirmations(now, limit);
+
+  if (confirmations.status === "error") {
+    return confirmations;
+  }
+
   const reminders: ReminderScanSummary[] = [];
 
   for (const definition of REMINDER_RULES) {
-    const scanned = await scanReminder({ definition, now, nowIso, batchSize });
+    const scanned = await scanReminder({ definition, now, nowIso, batchSize: limit });
 
     if (scanned.status === "error") {
       return scanned;
@@ -291,12 +396,46 @@ export async function runDueAutomationScan(
     reminders.push(scanned.data);
   }
 
+  return { status: "ok", data: { confirmations: confirmations.data, reminders } };
+}
+
+/**
+ * Runs one scan pass for every time-based reminder and returns what happened
+ * per rule. Repeated runs are idempotent through the dedupe keys.
+ *
+ * The pass starts with the healing sweep (missing A1 confirmations, then the
+ * same reminder scans - their summaries are reported both nested under
+ * `missingMessages` and at the top level as `reminders`). The front-desk and
+ * operations scans (A7, A9, A22) run in the same pass. Each section degrades
+ * on its own: a queue read failure is counted in that section's summary
+ * instead of stopping the reminders or the outbox drain.
+ */
+export async function runDueAutomationScan(
+  input: RunAutomationScanInput,
+): Promise<ServiceResult<AutomationScanSummary>> {
+  const now = input.now;
+  const nowIso = now.toISOString();
+  const batchSize = clamp(input.batchSize ?? AUTOMATION_SCAN_BATCH_SIZE, 1, 100);
+
+  const missingMessages = await queueMissingConfirmedAppointmentMessages(now, batchSize);
+
+  if (missingMessages.status === "error") {
+    return missingMessages;
+  }
+
   const lateAlerts = await scanLateAlerts({ now, batchSize });
   const queueUpdates = await scanQueueUpdates(now);
   const staffSchedule = await scanStaffSchedule({ now, batchSize });
 
   return {
     status: "ok",
-    data: { scannedAt: nowIso, reminders, lateAlerts, queueUpdates, staffSchedule },
+    data: {
+      scannedAt: nowIso,
+      missingMessages: missingMessages.data,
+      reminders: missingMessages.data.reminders,
+      lateAlerts,
+      queueUpdates,
+      staffSchedule,
+    },
   };
 }

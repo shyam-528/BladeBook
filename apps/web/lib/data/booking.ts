@@ -1176,6 +1176,56 @@ export async function confirmAppointment(
   }
 }
 
+export interface ConfirmWithConfirmationInput {
+  appointmentId: string;
+  customerId: string;
+  nowIso: string;
+  /** Absolute My bookings URL for the A1 payload (built by the caller). */
+  manageUrl: string;
+  /** A1 calendar line; empty when the raw manage token is not known. */
+  calendarLine: string;
+}
+
+/**
+ * held -> confirmed plus the A1 outbox row, in one database transaction
+ * (`confirm_booking_with_confirmation`, migration 20261219090000). The
+ * function re-checks the held/live-hold guard under a row lock and resolves
+ * the A1 rule inside the transaction: when the outbox row cannot be queued
+ * the whole call fails and the appointment is left untouched, so the caller
+ * answers an error and the customer can retry. Returns false when another
+ * request changed the row first (the caller's re-read decides what that
+ * means), and FAILED on any database error, including the missing-rule
+ * raise. The older plain `confirmAppointment` above stays for the waitlist
+ * claim, whose A1 enqueue remains a separate best-effort step.
+ */
+export async function confirmAppointmentWithConfirmation(
+  input: ConfirmWithConfirmationInput,
+): Promise<DataResult<boolean>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const { data, error } = await admin.rpc("confirm_booking_with_confirmation", {
+      p_appointment_id: input.appointmentId,
+      p_customer_id: input.customerId,
+      p_now: input.nowIso,
+      p_manage_url: input.manageUrl,
+      p_calendar_line: input.calendarLine,
+    });
+
+    if (error) {
+      return FAILED;
+    }
+
+    return ok(data === true);
+  } catch {
+    return FAILED;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Payment support (Phase 4 T2)
 // ---------------------------------------------------------------------------
@@ -1420,14 +1470,23 @@ export interface RescheduleAppointmentInput {
   staffId: string;
   durationMinutes: number;
   pricePaise: number;
+  nowIso: string;
+  /** Absolute My bookings URL for the A4 payload (built by the caller). */
+  manageUrl: string;
+  /** Shop time zone for the A4 change-summary text. */
+  timeZone: string;
 }
 
 /**
- * Moves a confirmed appointment. The `status = 'confirmed'` filter and the
- * exclusion constraint are the concurrency guard: a conflicting move fails
- * with 23P01 and changes nothing.
+ * Moves a confirmed appointment, supersedes its pending A2/A3 reminders and
+ * queues the A4 customer/barber notices - all in one database transaction
+ * (`reschedule_booking_with_change_notices`, migration 20261219090000). The
+ * `status = 'confirmed'` guard runs under a row lock and the exclusion
+ * constraint still decides races: a conflicting move fails with 23P01 and
+ * changes nothing, and a missing A4 rule rolls the move back too, so the
+ * times, the pending reminders and the notices always agree.
  */
-export async function rescheduleAppointment(
+export async function rescheduleAppointmentWithChangeNotices(
   input: RescheduleAppointmentInput,
 ): Promise<DataResult<RescheduleOutcome>> {
   const admin = getSupabaseAdminClient();
@@ -1437,25 +1496,24 @@ export async function rescheduleAppointment(
   }
 
   try {
-    const { data, error } = await admin
-      .from("appointments")
-      .update({
-        starts_at: input.startsAt,
-        blocked_until: input.blockedUntil,
-        staff_id: input.staffId,
-        duration_minutes: input.durationMinutes,
-        price_paise: input.pricePaise,
-      })
-      .eq("id", input.id)
-      .eq("status", "confirmed")
-      .select("id");
+    const { data, error } = await admin.rpc("reschedule_booking_with_change_notices", {
+      p_appointment_id: input.id,
+      p_now: input.nowIso,
+      p_starts_at: input.startsAt,
+      p_blocked_until: input.blockedUntil,
+      p_staff_id: input.staffId,
+      p_duration_minutes: input.durationMinutes,
+      p_price_paise: input.pricePaise,
+      p_manage_url: input.manageUrl,
+      p_time_zone: input.timeZone,
+    });
 
     if (error) {
       // 23P01: the exclusion constraint - another appointment owns that time.
       return error.code === "23P01" ? ok("conflict") : FAILED;
     }
 
-    return ok(((data ?? []) as { id: string }[]).length === 1 ? "ok" : "not_found");
+    return ok(data === "ok" ? "ok" : "not_found");
   } catch {
     return FAILED;
   }
@@ -1465,13 +1523,21 @@ export interface CancelAppointmentInput {
   id: string;
   nowIso: string;
   cancelReason: string;
+  /** Absolute My bookings URL for the A4 payload (built by the caller). */
+  manageUrl: string;
+  /** Shop time zone for the A4 change-summary text. */
+  timeZone: string;
 }
 
 /**
- * confirmed -> cancelled, the transition the schema allows. The status filter
- * makes a double cancel harmless: the second update matches no row.
+ * confirmed -> cancelled, its pending A2/A3 reminders superseded and the A4
+ * customer/barber notices queued - all in one database transaction
+ * (`cancel_booking_with_change_notices`, migration 20261219090000). Returns
+ * false when the row is gone or no longer confirmed (a double cancel can
+ * never start a second transition or notice); a failed notice rolls the
+ * cancel back with it.
  */
-export async function cancelAppointment(
+export async function cancelAppointmentWithChangeNotices(
   input: CancelAppointmentInput,
 ): Promise<DataResult<boolean>> {
   const admin = getSupabaseAdminClient();
@@ -1481,22 +1547,19 @@ export async function cancelAppointment(
   }
 
   try {
-    const { data, error } = await admin
-      .from("appointments")
-      .update({
-        status: "cancelled",
-        cancelled_at: input.nowIso,
-        cancel_reason: input.cancelReason,
-      })
-      .eq("id", input.id)
-      .eq("status", "confirmed")
-      .select("id");
+    const { data, error } = await admin.rpc("cancel_booking_with_change_notices", {
+      p_appointment_id: input.id,
+      p_now: input.nowIso,
+      p_cancel_reason: input.cancelReason,
+      p_manage_url: input.manageUrl,
+      p_time_zone: input.timeZone,
+    });
 
     if (error) {
       return FAILED;
     }
 
-    return ok(((data ?? []) as { id: string }[]).length === 1);
+    return ok(data === true);
   } catch {
     return FAILED;
   }

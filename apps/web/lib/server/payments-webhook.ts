@@ -311,6 +311,15 @@ async function handlePaymentCaptured(
       // A1: the booking is confirmed by the verified payment. The raw manage
       // token is gone by now (only its hash is stored), so this message has no
       // calendar line; My bookings is the manage path.
+      //
+      // Deliberately NOT folded into the transactional confirm RPC: that RPC
+      // guards on a live hold, while a captured payment is honoured after
+      // the hold lapses (the exclusion constraint re-checks the slot), and
+      // settlePaymentSuccess would read an A1 failure as "slot lost" and
+      // refund captured money. Here a lost A1 enqueue is audit-logged and
+      // the healing sweep re-queues it for the confirmed booking
+      // (queueMissingConfirmedAppointmentMessages), and a replayed webhook
+      // re-runs this same dedupe-safe enqueue.
       if (payment.appointmentId !== null && payment.customerId !== null) {
         await enqueueBookingConfirmation({
           appointmentId: payment.appointmentId,

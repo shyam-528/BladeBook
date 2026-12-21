@@ -17,15 +17,15 @@ const data = vi.hoisted(() => ({
   findCustomerByMobile: vi.fn(),
   findCustomerById: vi.fn(),
   createCustomer: vi.fn(),
-  confirmAppointment: vi.fn(),
+  confirmAppointmentWithConfirmation: vi.fn(),
   upsertConsent: vi.fn(),
   findStaffName: vi.fn(),
   expireHoldRow: vi.fn(),
   getBookingSettings: vi.fn(),
   listNoShowStartsAt: vi.fn(),
   listUpcomingAppointments: vi.fn(),
-  rescheduleAppointment: vi.fn(),
-  cancelAppointment: vi.fn(),
+  rescheduleAppointmentWithChangeNotices: vi.fn(),
+  cancelAppointmentWithChangeNotices: vi.fn(),
   insertAuditLog: vi.fn(),
   insertHold: vi.fn(),
   insertAppointmentService: vi.fn(),
@@ -186,15 +186,15 @@ beforeEach(() => {
     data: { id: CUSTOMER_ID, fullName: "Test Customer", mobile: "+919876543210" },
   });
   data.createCustomer.mockResolvedValue({ status: "ok", data: CUSTOMER_ID });
-  data.confirmAppointment.mockResolvedValue({ status: "ok", data: true });
+  data.confirmAppointmentWithConfirmation.mockResolvedValue({ status: "ok", data: true });
   data.upsertConsent.mockResolvedValue({ status: "ok", data: true });
   data.findStaffName.mockResolvedValue({ status: "ok", data: "Barber A" });
   data.expireHoldRow.mockResolvedValue({ status: "ok", data: true });
   data.getBookingSettings.mockResolvedValue({ status: "ok", data: FULL_SETTINGS });
   data.listNoShowStartsAt.mockResolvedValue({ status: "ok", data: [] });
   data.listUpcomingAppointments.mockResolvedValue({ status: "ok", data: [] });
-  data.rescheduleAppointment.mockResolvedValue({ status: "ok", data: "ok" });
-  data.cancelAppointment.mockResolvedValue({ status: "ok", data: true });
+  data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "ok" });
+  data.cancelAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: true });
   data.insertAuditLog.mockResolvedValue({ status: "ok", data: true });
   data.expireStaleHolds.mockResolvedValue({ status: "ok", data: 0 });
   queueData.expireStaleWaitlistOffers.mockResolvedValue({ status: "ok", data: 0 });
@@ -267,7 +267,17 @@ describe("confirmBooking", () => {
 
     const booking = ok(await confirmBooking(VALID, NOW));
 
-    expect(data.confirmAppointment).toHaveBeenCalledWith(HOLD_ID, CUSTOMER_ID, NOW.toISOString());
+    expect(data.confirmAppointmentWithConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        customerId: CUSTOMER_ID,
+        nowIso: NOW.toISOString(),
+        manageUrl: expect.stringContaining("/my-bookings"),
+        calendarLine: expect.stringContaining(
+          `/api/v1/bookings/${HOLD_ID}/calendar.ics?token=${TOKEN}`,
+        ),
+      }),
+    );
     expect(data.upsertConsent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "booking_messages", granted: true }),
     );
@@ -283,13 +293,22 @@ describe("confirmBooking", () => {
       pricePaise: 20000,
       services: [{ name: "Haircut", pricePaise: 20000 }],
     });
-    expect(automation.enqueueBookingConfirmation).toHaveBeenCalledWith(
-      expect.objectContaining({
-        appointmentId: HOLD_ID,
-        manageToken: TOKEN,
-        now: NOW,
-      }),
-    );
+    // The transactional confirm queued A1 itself; the service must not also
+    // enqueue it on the fresh-confirm path.
+    expect(automation.enqueueBookingConfirmation).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 and consumes no OTP when the transactional confirm fails", async () => {
+    data.confirmAppointmentWithConfirmation.mockResolvedValue({ status: "error" });
+
+    const result = await confirmBooking(VALID, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("INTERNAL_ERROR");
+    expect(result.status === "error" ? result.error.status : null).toBe(500);
+    // The booking transaction rolled back in the database; here the service
+    // contract is that nothing after it runs: no OTP consumption, no enqueue.
+    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
+    expect(automation.enqueueBookingConfirmation).not.toHaveBeenCalled();
   });
 
   it("records no marketing consent when the customer was not asked", async () => {
@@ -319,7 +338,7 @@ describe("confirmBooking", () => {
 
     expect(data.expireHoldRow).toHaveBeenCalledWith(HOLD_ID);
     expect(otp.checkOtpCode).not.toHaveBeenCalled();
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
   });
 
   it("returns an already-confirmed booking unchanged on retry, without a second OTP", async () => {
@@ -333,7 +352,7 @@ describe("confirmBooking", () => {
     expect(booking.manageToken).toBe(TOKEN);
     expect(otp.checkOtpCode).not.toHaveBeenCalled();
     expect(otp.consumeOtpCode).not.toHaveBeenCalled();
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
   });
 
   it("answers a wrong manage token exactly like an unknown hold", async () => {
@@ -345,7 +364,7 @@ describe("confirmBooking", () => {
   });
 
   it("still succeeds when a concurrent confirm won the claim", async () => {
-    data.confirmAppointment.mockResolvedValue({ status: "ok", data: false });
+    data.confirmAppointmentWithConfirmation.mockResolvedValue({ status: "ok", data: false });
     data.findAppointmentById
       .mockResolvedValueOnce({ status: "ok", data: appointment() })
       .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
@@ -365,7 +384,7 @@ describe("confirmBooking", () => {
     const result = await confirmBooking(VALID, NOW);
 
     expect(result.status === "error" ? result.error.code : null).toBe("OTP_INVALID");
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
     expect(otp.consumeOtpCode).not.toHaveBeenCalled();
   });
 
@@ -415,7 +434,7 @@ describe("confirmBooking", () => {
       expect(result.error.details).toEqual({ limit: 2, upcoming: 2 });
     }
 
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
     expect(otp.consumeOtpCode).not.toHaveBeenCalled();
   });
 
@@ -431,7 +450,7 @@ describe("confirmBooking", () => {
     const booking = ok(await confirmBooking(VALID, NOW));
 
     expect(booking.status).toBe("confirmed");
-    expect(data.confirmAppointment).toHaveBeenCalledTimes(1);
+    expect(data.confirmAppointmentWithConfirmation).toHaveBeenCalledTimes(1);
   });
 
   it("does not count an expired hold or a started appointment against the limit", async () => {
@@ -460,7 +479,13 @@ describe("confirmBooking", () => {
     await confirmBooking(VALID, NOW);
 
     expect(data.listUpcomingAppointments).toHaveBeenCalledWith(CUSTOMER_ID, NOW.toISOString());
-    expect(data.confirmAppointment).toHaveBeenCalledWith(HOLD_ID, CUSTOMER_ID, NOW.toISOString());
+    expect(data.confirmAppointmentWithConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        customerId: CUSTOMER_ID,
+        nowIso: NOW.toISOString(),
+      }),
+    );
   });
 
   it("does not count the hold being confirmed against the limit", async () => {
@@ -512,7 +537,7 @@ describe("confirmBooking", () => {
 
     const booking = ok(await confirmBooking(VALID, NOW));
 
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
     expect(otp.consumeOtpCode).toHaveBeenCalledWith("otp-1", 5, NOW);
     expect(booking.status).toBe("held");
     expect(booking.payment).toEqual(PAYMENT);
@@ -530,7 +555,7 @@ describe("confirmBooking", () => {
 
     const booking = ok(await confirmBooking(VALID, NOW));
 
-    expect(data.confirmAppointment).toHaveBeenCalledTimes(1);
+    expect(data.confirmAppointmentWithConfirmation).toHaveBeenCalledTimes(1);
     expect(booking.status).toBe("confirmed");
     expect(booking.payment).toBeUndefined();
   });
@@ -541,7 +566,7 @@ describe("confirmBooking", () => {
     const booking = ok(await confirmBooking(VALID, NOW));
 
     expect(otp.checkOtpCode).not.toHaveBeenCalled();
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
     expect(booking.status).toBe("held");
     expect(booking.payment).toEqual(PAYMENT);
   });
@@ -559,7 +584,7 @@ describe("confirmBooking", () => {
     const result = await confirmBooking(VALID, NOW);
 
     expect(result.status === "error" ? result.error.code : null).toBe("PAYMENT_UNAVAILABLE");
-    expect(data.confirmAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
     expect(otp.consumeOtpCode).not.toHaveBeenCalled();
   });
 });
@@ -622,28 +647,39 @@ describe("rescheduleBooking", () => {
 
     const moved = ok(await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW));
 
-    expect(data.rescheduleAppointment).toHaveBeenCalledWith({
-      id: HOLD_ID,
-      startsAt: TARGET,
-      blockedUntil: "2026-12-14T05:35:00.000Z", // 30 min service + 5 min buffer
-      staffId: BARBER_ID,
-      durationMinutes: 30,
-      pricePaise: 20000,
-    });
+    expect(data.rescheduleAppointmentWithChangeNotices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: HOLD_ID,
+        startsAt: TARGET,
+        blockedUntil: "2026-12-14T05:35:00.000Z", // 30 min service + 5 min buffer
+        staffId: BARBER_ID,
+        durationMinutes: 30,
+        pricePaise: 20000,
+        nowIso: NOW.toISOString(),
+        manageUrl: expect.stringContaining("/my-bookings"),
+        timeZone: "Asia/Kolkata",
+      }),
+    );
     expect(data.insertAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: "booking.reschedule", entityId: HOLD_ID }),
     );
     expect(moved.previousStartsAt).toBe("2026-12-14T04:30:00.000Z");
     expect(moved.status).toBe("confirmed");
     expect(moved.startsAt).toBe(TARGET);
-    expect(automation.enqueueBookingChangeNotice).toHaveBeenCalledWith(
-      expect.objectContaining({
-        appointmentId: HOLD_ID,
-        change: "rescheduled",
-        previousStartsAt: "2026-12-14T04:30:00.000Z",
-        now: NOW,
-      }),
-    );
+    // The transactional move queued A4 and superseded the reminders itself.
+    expect(automation.enqueueBookingChangeNotice).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 with no audit row when the transactional reschedule fails", async () => {
+    withSlot();
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "error" });
+
+    const result = await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("INTERNAL_ERROR");
+    expect(data.insertAuditLog).not.toHaveBeenCalled();
+    expect(automation.enqueueBookingChangeNotice).not.toHaveBeenCalled();
   });
 
   it("excludes the appointment itself from the busy intervals", async () => {
@@ -669,7 +705,7 @@ describe("rescheduleBooking", () => {
     const moved = ok(await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW));
 
     expect(moved.startsAt).toBe(TARGET);
-    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+    expect(data.rescheduleAppointmentWithChangeNotices).not.toHaveBeenCalled();
     expect(data.insertAuditLog).not.toHaveBeenCalled();
   });
 
@@ -683,7 +719,7 @@ describe("rescheduleBooking", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("RESCHEDULE_WINDOW_CLOSED");
     expect(result.status === "error" ? result.error.status : null).toBe(409);
-    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+    expect(data.rescheduleAppointmentWithChangeNotices).not.toHaveBeenCalled();
   });
 
   it("answers a taken slot with 409 and alternatives", async () => {
@@ -696,13 +732,13 @@ describe("rescheduleBooking", () => {
     expect(result.status === "error" ? result.error.details : null).toEqual({
       alternatives: [ALTERNATIVE],
     });
-    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+    expect(data.rescheduleAppointmentWithChangeNotices).not.toHaveBeenCalled();
   });
 
   it("maps an exclusion-constraint race to 409", async () => {
     withSlot();
     data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
-    data.rescheduleAppointment.mockResolvedValue({ status: "ok", data: "conflict" });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "conflict" });
 
     const result = await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW);
 
@@ -718,7 +754,7 @@ describe("rescheduleBooking", () => {
         status: "ok",
         data: confirmed({ startsAt: TARGET, blockedUntil: "2026-12-14T05:35:00.000Z" }),
       });
-    data.rescheduleAppointment.mockResolvedValue({ status: "ok", data: "not_found" });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "not_found" });
 
     const moved = ok(await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW));
 
@@ -767,24 +803,34 @@ describe("cancelBooking", () => {
 
     const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
 
-    expect(data.cancelAppointment).toHaveBeenCalledWith({
-      id: HOLD_ID,
-      nowIso: NOW.toISOString(),
-      cancelReason: "customer_cancelled",
-    });
+    expect(data.cancelAppointmentWithChangeNotices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: HOLD_ID,
+        nowIso: NOW.toISOString(),
+        cancelReason: "customer_cancelled",
+        manageUrl: expect.stringContaining("/my-bookings"),
+        timeZone: "Asia/Kolkata",
+      }),
+    );
     expect(cancelled).toMatchObject({ id: HOLD_ID, status: "cancelled", late: false });
     expect(cancelled.freeCancellationUntil).toBe("2026-12-14T02:30:00.000Z");
     expect(data.insertAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: "booking.cancel", entityId: HOLD_ID }),
     );
-    expect(automation.enqueueBookingChangeNotice).toHaveBeenCalledWith(
-      expect.objectContaining({
-        appointmentId: HOLD_ID,
-        change: "cancelled",
-        previousStartsAt: "2026-12-14T04:30:00.000Z",
-        now: NOW,
-      }),
-    );
+    // The transactional cancel queued A4 and superseded the reminders itself.
+    expect(automation.enqueueBookingChangeNotice).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 and starts no refund when the transactional cancel fails", async () => {
+    data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
+    data.cancelAppointmentWithChangeNotices.mockResolvedValue({ status: "error" });
+
+    const result = await cancelBooking(HOLD_ID, TOKEN, {}, NOW);
+
+    expect(result.status === "error" ? result.error.code : null).toBe("INTERNAL_ERROR");
+    expect(data.insertAuditLog).not.toHaveBeenCalled();
+    expect(automation.enqueueBookingChangeNotice).not.toHaveBeenCalled();
+    expect(payments.refundForCancellation).not.toHaveBeenCalled();
   });
 
   it("still cancels after the free window but flags it late", async () => {
@@ -796,7 +842,7 @@ describe("cancelBooking", () => {
     const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
 
     expect(cancelled.late).toBe(true);
-    expect(data.cancelAppointment).toHaveBeenCalledWith(
+    expect(data.cancelAppointmentWithChangeNotices).toHaveBeenCalledWith(
       expect.objectContaining({ cancelReason: "customer_cancelled_late" }),
     );
     // The refund service decides: it sees the closed window and refunds nothing.
@@ -909,7 +955,7 @@ describe("cancelBooking", () => {
 
     await cancelBooking(HOLD_ID, TOKEN, { reason: "feeling unwell" }, NOW);
 
-    expect(data.cancelAppointment).toHaveBeenCalledWith(
+    expect(data.cancelAppointmentWithChangeNotices).toHaveBeenCalledWith(
       expect.objectContaining({ cancelReason: "feeling unwell" }),
     );
   });
@@ -924,7 +970,7 @@ describe("cancelBooking", () => {
 
     expect(cancelled.status).toBe("cancelled");
     expect(cancelled.late).toBe(false);
-    expect(data.cancelAppointment).not.toHaveBeenCalled();
+    expect(data.cancelAppointmentWithChangeNotices).not.toHaveBeenCalled();
     // The replay re-runs the A4 cancellation notice (dedupe-safe), so a
     // crash after the cancel cannot lose the customer/barber notice.
     expect(automation.enqueueBookingChangeNotice).toHaveBeenCalledWith({
@@ -946,7 +992,7 @@ describe("cancelBooking", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("CANCEL_WINDOW_CLOSED");
     expect(result.status === "error" ? result.error.status : null).toBe(409);
-    expect(data.cancelAppointment).not.toHaveBeenCalled();
+    expect(data.cancelAppointmentWithChangeNotices).not.toHaveBeenCalled();
   });
 
   it("answers a wrong manage token exactly like an unknown booking", async () => {
@@ -955,7 +1001,7 @@ describe("cancelBooking", () => {
     const result = await cancelBooking(HOLD_ID, "wrong-token", {}, NOW);
 
     expect(result.status === "error" ? result.error.code : null).toBe("BOOKING_NOT_FOUND");
-    expect(data.cancelAppointment).not.toHaveBeenCalled();
+    expect(data.cancelAppointmentWithChangeNotices).not.toHaveBeenCalled();
   });
 
   it("treats a lost race where another request cancelled as success", async () => {
@@ -965,7 +1011,7 @@ describe("cancelBooking", () => {
         status: "ok",
         data: confirmed({ status: "cancelled", cancelledAt: NOW.toISOString() }),
       });
-    data.cancelAppointment.mockResolvedValue({ status: "ok", data: false });
+    data.cancelAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: false });
 
     const cancelled = ok(await cancelBooking(HOLD_ID, TOKEN, {}, NOW));
 
@@ -990,14 +1036,19 @@ describe("rescheduleMyAppointment", () => {
     const moved = ok(await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW));
 
     expect(session.requireSession).toHaveBeenCalledWith(TOKEN, NOW);
-    expect(data.rescheduleAppointment).toHaveBeenCalledWith({
-      id: HOLD_ID,
-      startsAt: TARGET,
-      blockedUntil: "2026-12-14T05:35:00.000Z",
-      staffId: BARBER_ID,
-      durationMinutes: 30,
-      pricePaise: 20000,
-    });
+    expect(data.rescheduleAppointmentWithChangeNotices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: HOLD_ID,
+        startsAt: TARGET,
+        blockedUntil: "2026-12-14T05:35:00.000Z",
+        staffId: BARBER_ID,
+        durationMinutes: 30,
+        pricePaise: 20000,
+        nowIso: NOW.toISOString(),
+        timeZone: "Asia/Kolkata",
+      }),
+    );
+    expect(automation.enqueueBookingChangeNotice).not.toHaveBeenCalled();
     expect(data.insertAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "booking.reschedule",
@@ -1019,7 +1070,7 @@ describe("rescheduleMyAppointment", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("BOOKING_NOT_FOUND");
     expect(result.status === "error" ? result.error.status : null).toBe(404);
-    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+    expect(data.rescheduleAppointmentWithChangeNotices).not.toHaveBeenCalled();
     expect(data.insertAuditLog).not.toHaveBeenCalled();
   });
 
@@ -1045,7 +1096,7 @@ describe("rescheduleMyAppointment", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("RESCHEDULE_WINDOW_CLOSED");
     expect(result.status === "error" ? result.error.status : null).toBe(409);
-    expect(data.rescheduleAppointment).not.toHaveBeenCalled();
+    expect(data.rescheduleAppointmentWithChangeNotices).not.toHaveBeenCalled();
   });
 
   it("answers a taken slot with 409 and alternatives", async () => {
@@ -1063,7 +1114,7 @@ describe("rescheduleMyAppointment", () => {
   it("maps an exclusion-constraint race to 409", async () => {
     withSlot();
     data.findAppointmentById.mockResolvedValue({ status: "ok", data: owned() });
-    data.rescheduleAppointment.mockResolvedValue({ status: "ok", data: "conflict" });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "conflict" });
 
     const result = await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW);
 
@@ -1095,11 +1146,15 @@ describe("cancelMyAppointment", () => {
     const cancelled = ok(await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW));
 
     expect(session.requireSession).toHaveBeenCalledWith(TOKEN, NOW);
-    expect(data.cancelAppointment).toHaveBeenCalledWith({
-      id: HOLD_ID,
-      nowIso: NOW.toISOString(),
-      cancelReason: "customer_cancelled",
-    });
+    expect(data.cancelAppointmentWithChangeNotices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: HOLD_ID,
+        nowIso: NOW.toISOString(),
+        cancelReason: "customer_cancelled",
+        timeZone: "Asia/Kolkata",
+      }),
+    );
+    expect(automation.enqueueBookingChangeNotice).not.toHaveBeenCalled();
     expect(data.insertAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         action: "booking.cancel",
@@ -1120,7 +1175,7 @@ describe("cancelMyAppointment", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("BOOKING_NOT_FOUND");
     expect(result.status === "error" ? result.error.status : null).toBe(404);
-    expect(data.cancelAppointment).not.toHaveBeenCalled();
+    expect(data.cancelAppointmentWithChangeNotices).not.toHaveBeenCalled();
     expect(data.insertAuditLog).not.toHaveBeenCalled();
   });
 
@@ -1145,7 +1200,7 @@ describe("cancelMyAppointment", () => {
     const cancelled = ok(await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW));
 
     expect(cancelled.late).toBe(true);
-    expect(data.cancelAppointment).toHaveBeenCalledWith(
+    expect(data.cancelAppointmentWithChangeNotices).toHaveBeenCalledWith(
       expect.objectContaining({ cancelReason: "customer_cancelled_late" }),
     );
   });
@@ -1159,6 +1214,6 @@ describe("cancelMyAppointment", () => {
     const cancelled = ok(await cancelMyAppointment(TOKEN, HOLD_ID, {}, NOW));
 
     expect(cancelled.status).toBe("cancelled");
-    expect(data.cancelAppointment).not.toHaveBeenCalled();
+    expect(data.cancelAppointmentWithChangeNotices).not.toHaveBeenCalled();
   });
 });

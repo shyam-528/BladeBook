@@ -4,7 +4,10 @@ const mocks = vi.hoisted(() => ({ getSupabaseAdminClient: vi.fn() }));
 
 vi.mock("@/lib/supabase/admin", () => mocks);
 
-import { cancelPendingMessages } from "./automation";
+import {
+  cancelPendingMessages,
+  listConfirmedAppointmentsMissingConfirmation,
+} from "./automation";
 
 type QueryResult = { data: unknown; error: unknown };
 
@@ -87,5 +90,62 @@ describe("cancelPendingMessages", () => {
       status: "ok",
       data: 0,
     });
+  });
+});
+
+describe("listConfirmedAppointmentsMissingConfirmation", () => {
+  it("calls the anti-join RPC with the reminder statuses and maps snake_case rows", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: [
+        {
+          id: "appt-1",
+          customer_id: "cust-1",
+          staff_id: "staff-1",
+          status: "checked_in",
+          starts_at: "2026-12-18T04:30:00.000Z",
+          created_at: "2026-12-10T04:30:00.000Z",
+        },
+      ],
+      error: null,
+    });
+    useClient({ rpc });
+
+    await expect(
+      listConfirmedAppointmentsMissingConfirmation({
+        statuses: ["confirmed", "checked_in"],
+        limit: 50,
+      }),
+    ).resolves.toEqual({
+      status: "ok",
+      data: [
+        {
+          id: "appt-1",
+          customerId: "cust-1",
+          staffId: "staff-1",
+          status: "checked_in",
+          startsAt: "2026-12-18T04:30:00.000Z",
+          createdAt: "2026-12-10T04:30:00.000Z",
+        },
+      ],
+    });
+
+    expect(rpc).toHaveBeenCalledWith("list_confirmed_appointments_missing_a1", {
+      p_statuses: ["confirmed", "checked_in"],
+      p_limit: 50,
+    });
+  });
+
+  it("fails on a database error and without a client", async () => {
+    useClient({ rpc: vi.fn().mockResolvedValue({ data: null, error: { code: "P0001" } }) });
+
+    await expect(
+      listConfirmedAppointmentsMissingConfirmation({ statuses: ["confirmed"], limit: 10 }),
+    ).resolves.toEqual({ status: "error" });
+
+    useClient(null);
+
+    await expect(
+      listConfirmedAppointmentsMissingConfirmation({ statuses: ["confirmed"], limit: 10 }),
+    ).resolves.toEqual({ status: "error" });
   });
 });

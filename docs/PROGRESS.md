@@ -39,6 +39,23 @@ Acceptance: with a fake clock every trigger fires once at the right time; cancel
 - T7: Reviewer pass - done, no blockers. Seven should-fix findings in fix rounds: backend/automation first (enqueue-failure audit + A4 replay, queue/waitlist consent persistence, manage-token scrubbing/redacted logs, fail-closed missing rules, retry-budget alignment, A22 catch-up), then the queue consent checkbox UI.
   - Backend/automation fix round - done: cancelled-replay re-enqueues A4, enqueue failures are audit-logged, queue/waitlist APIs persist explicit booking-message consent, terminal outbox payloads scrub raw manage tokens and dev logs no longer print bodies, missing automation rules fail closed, retry budget aligned to 1 send + 3 retries (migration `20261218100000_outbox_max_attempts.sql`), A22 has a bounded 2-hour catch-up window. Reported: 1297 tests, build, 10 SQL suites and fake-clock integration 11/11 pass.
   - Frontend queue consent checkbox - done: unticked-by-default booking-message opt-in in the walk-in form; tests verify the submitted value is false when unchecked and true only when checked.
+  - Pre-Phase-6 hardening part 1 - done: booking confirm/cancel/reschedule and their outbox writes are atomic Postgres RPCs; a healing sweep queues missing A1 and due A2/A3 messages for confirmed appointments; rollback tests prove forced outbox failures leave appointments unchanged (SQL suite `phase5_t8_booking_outbox_transactions.sql`, integration suite 16/16 on a fresh DB, 27 migrations).
+  - Pre-Phase-6 hardening part 2 - **BLOCKED by the provider free usage limit** (2026-12-21), no files written yet. Remaining: marketing fail-closed gate until inbound STOP exists (with test), durable pending-refund retries, captured-wins payment status.
+
+## Pre-Phase-6 hardening status (2026-12-21)
+
+Done:
+- Transactional outbox: booking confirm/cancel/reschedule and their outbox writes are atomic Postgres RPCs (migration `20261219090000_booking_outbox_transactions.sql`); healing sweep queues missing A1 and due A2/A3 for confirmed appointments; rollback tests force the outbox insert to fail and prove the appointment is unchanged (SQL suite `phase5_t8_booking_outbox_transactions.sql`; integration suite 16/16 on a fresh DB). Paid-webhook confirmation intentionally stays non-transactional (different guard; backstopped by replay dedupe, audit and the sweep).
+
+Still missing (code work blocked by quota):
+- Marketing fail-closed gate until inbound STOP handling exists - not implemented.
+- Pending-refund retries - not implemented; reconciliation still marks pending refunds as in flight.
+- Captured-wins payment status - not implemented: `failed` is terminal (`canTransitionPayment` has `failed: []`), so a Razorpay `failed` -> `captured` sequence is ignored.
+- Manage-link page - not built: no route under `app/**/manage/**`; customers manage bookings via the OTP session or the raw manage token APIs.
+
+Verified on the final code (run by the lead):
+- `pnpm test:e2e` - **45 passed, 2 skipped** (44 s). Skipped e2e: `booking.spec.ts` "completes a booking against the local catalogue" and `services.spec.ts` "every listed service has a book link carrying the service" - both need a configured local Supabase catalogue.
+- Skipped unit tests - **16**, not 11 (the gated suite grew): all in `lib/server/__integration__/phase5-fake-clock.test.ts`, skipped because `PHASE5_INTEGRATION` is not set. They need Docker + local Supabase plus `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`. They cover A2, A3, A7, A22, A9, A6, cancel-after/before-reminders, worker re-check, terminal token scrub, reschedule, healing sweep (2), and transactional cancel/reschedule/confirm rollback (3).
   - Final lead checks: pnpm lint PASS, pnpm typecheck PASS, pnpm test PASS (1300 tests passed; 11 skipped integration tests), pnpm build PASS. Repository-wide Prettier still reports pre-existing drift in untouched files; run `pnpm format`, inspect the diff, and re-check before committing if a clean format gate is required.
 
 Known caveats: Razorpay test-mode verification still pending real keys; payment.failed terminal-state open question; A26 alert undefined; see docs/BACKLOG.md.

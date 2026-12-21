@@ -1,8 +1,8 @@
 import { localDateKey } from "@/lib/domain/assignment";
 import { countUpcomingBookings } from "@/lib/domain/policies";
 import {
-  cancelAppointment,
-  confirmAppointment,
+  cancelAppointmentWithChangeNotices,
+  confirmAppointmentWithConfirmation,
   createCustomer,
   expireHoldRow,
   findAppointmentById,
@@ -13,7 +13,7 @@ import {
   insertAuditLog,
   listAppointmentServices,
   listUpcomingAppointments,
-  rescheduleAppointment,
+  rescheduleAppointmentWithChangeNotices,
   upsertConsent,
   type AppointmentRecord,
   type BookingSettings,
@@ -42,6 +42,7 @@ import {
   type PaymentSummary,
 } from "@/lib/server/payments";
 import { offerFreedSlot } from "@/lib/server/queue";
+import { absoluteUrl } from "@/lib/seo";
 import { requireSession } from "@/lib/server/session";
 import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/validation";
 
@@ -51,10 +52,13 @@ import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/valida
  * Confirming is the only place a hold becomes a real booking. It re-checks
  * everything: the manage token hash, that the row is still held and not
  * expired (otherwise 409 with alternatives), and the mobile OTP. The database
- * does the final serialisation: `confirmAppointment` only updates a row that
- * is still `held` with a live expiry, so two concurrent confirms cannot both
- * win. A retry of an already-confirmed booking returns the same details
- * without checking or consuming a second OTP.
+ * does the final serialisation: the confirm RPC only updates a row that is
+ * still `held` with a live expiry, so two concurrent confirms cannot both
+ * win - and it writes the A1 confirmation row in the same transaction, so a
+ * booking is never confirmed without its message (or rolled back by a failed
+ * one). Cancel and reschedule are transactional the same way (A4 notices
+ * included; migration 20261219090000). A retry of an already-confirmed
+ * booking returns the same details without checking or consuming a second OTP.
  *
  * Reschedule and cancel use one set of rules behind two authentications: the
  * per-booking manage token (public booking link) and the signed-in customer
@@ -293,11 +297,25 @@ export async function confirmBooking(
     };
   }
 
-  const confirmed = await confirmAppointment(appointment.id, customer.data.id, nowIso);
+  // Transactional confirm: the held -> confirmed update and the A1 outbox
+  // row commit together (confirm_booking_with_confirmation). If the A1 row
+  // cannot be queued the appointment stays held, this answers 500 below and
+  // the OTP is not consumed, so the customer can simply retry once the
+  // missing rule/template is fixed. The manage/calendar URLs are built here
+  // because only the server knows the site origin and the raw token.
+  const confirmed = await confirmAppointmentWithConfirmation({
+    appointmentId: appointment.id,
+    customerId: customer.data.id,
+    nowIso,
+    manageUrl: absoluteUrl("/my-bookings"),
+    calendarLine: calendarLineFor(appointment.id, request.manageToken),
+  });
 
   if (confirmed.status === "error") {
     return internalError();
   }
+
+  const confirmedByThisRequest = confirmed.data;
 
   if (!confirmed.data) {
     // Another request changed the row first. If it confirmed the booking,
@@ -321,6 +339,14 @@ export async function confirmBooking(
   const latest = await findAppointmentById(appointment.id);
   const confirmedRow = latest.status === "ok" && latest.data !== null ? latest.data : appointment;
 
+  if (confirmedByThisRequest) {
+    // The RPC already queued A1 atomically with the confirm; do not enqueue
+    // a second time here.
+    return detailsWithManageToken(confirmedRow, request.manageToken, customer.data, now);
+  }
+
+  // Lost the race above: the winner queued A1 when it confirmed. The replay
+  // through managedDetails is dedupe-safe (it can only ever insert nothing).
   return managedDetails(confirmedRow, request.manageToken, customer.data, now);
 }
 
@@ -561,13 +587,20 @@ async function rescheduleAppointmentRow(
     startsAtMs + (durationMinutes + settings.cleanupBufferMinutes) * MINUTE_MS,
   );
 
-  const updated = await rescheduleAppointment({
+  // Transactional move: the time/staff update, the superseded A2/A3 rows and
+  // the A4 customer/barber notices commit together. A failed notice (for
+  // example a missing A4 rule) rolls the move back, so the booking and its
+  // reminders can never disagree about when it starts.
+  const updated = await rescheduleAppointmentWithChangeNotices({
     id: appointment.id,
     startsAt: targetStart.toISOString(),
     blockedUntil: blockedUntil.toISOString(),
     staffId: targetStaffId,
     durationMinutes,
     pricePaise,
+    nowIso: now.toISOString(),
+    manageUrl: absoluteUrl("/my-bookings"),
+    timeZone: settings.timeZone,
   });
 
   if (updated.status === "error") {
@@ -650,8 +683,9 @@ async function rescheduleAppointmentRow(
     return details;
   }
 
-  // A4: the change notice (customer and barber) and the superseded reminders.
-  await notifyRescheduled(appointment, row, now);
+  // A4 already committed with the move above (superseded reminders included);
+  // the audit row and the A6 offer below stay separate best-effort writes, as
+  // before - neither is part of the booking/outbox transaction.
 
   // The old slot is free now. Offer it to the waitlist (A6); best effort and
   // never allowed to turn a successful reschedule into an error.
@@ -666,9 +700,12 @@ async function rescheduleAppointmentRow(
 }
 
 /**
- * A4 after a move: the customer and barber notices are queued and the old
- * A2/A3 reminders are superseded. Best effort by design - the booking already
- * moved, so this never turns a successful change into an error.
+ * A4 replay after a move that already happened (idempotent retry at the target
+ * time, or a lost race someone else won): the customer and barber notices are
+ * queued and the old A2/A3 reminders superseded. Best effort by design - the
+ * booking already moved, so this never turns a successful change into an
+ * error, and the dedupe keys make a replay insert nothing new. The normal
+ * move queues A4 inside its transaction instead (see the reschedule RPC).
  */
 async function notifyRescheduled(
   previous: AppointmentRecord,
@@ -684,7 +721,11 @@ async function notifyRescheduled(
   });
 }
 
-/** A4 after a cancel: the notices are queued and the pending reminders dropped. */
+/**
+ * A4 replay after a cancel that already happened (idempotent retry or lost
+ * race): queue the notices and drop the pending reminders, dedupe-safe. The
+ * normal cancel queues A4 inside its transaction instead.
+ */
 async function notifyCancelled(cancelled: AppointmentRecord, now: Date): Promise<void> {
   await enqueueBookingChangeNotice({
     appointmentId: cancelled.id,
@@ -844,10 +885,17 @@ async function cancelAppointmentRow(
 
   const late = now.getTime() > deadlineMs;
   const reason = request.reason ?? (late ? "customer_cancelled_late" : "customer_cancelled");
-  const cancelled = await cancelAppointment({
+  // Transactional cancel: the status change, the superseded A2/A3 reminders
+  // and the A4 customer/barber notices commit together. A failed notice
+  // rolls the cancel back and answers 500 here; the booking stays confirmed
+  // and the customer can retry. (The refund and the A6 offer below remain
+  // separate idempotent steps after the commit, as before.)
+  const cancelled = await cancelAppointmentWithChangeNotices({
     id: appointment.id,
     nowIso: now.toISOString(),
     cancelReason: reason,
+    manageUrl: absoluteUrl("/my-bookings"),
+    timeZone: settings.data.timeZone,
   });
 
   if (cancelled.status === "error") {
@@ -898,8 +946,7 @@ async function cancelAppointmentRow(
     after: { status: "cancelled", late, reason },
   });
 
-  // A4: the cancel notice (customer and barber) and the superseded reminders.
-  await notifyCancelled(appointment, now);
+  // A4 already committed with the cancel above (superseded reminders included).
 
   // A6: the chair is free; offer it to the first matching waitlist entry. A
   // failed offer must not undo the cancel.
@@ -1032,6 +1079,41 @@ async function findOrCreateCustomer(
   return { status: "ok", data: { id: created.data, fullName: name, mobile } };
 }
 
+/**
+ * The A1 calendar line for a raw manage token. Mirrors the payload built by
+ * enqueueBookingConfirmation (lib/server/booking-automation.ts) so the
+ * transactional confirm writes exactly the row the enqueue path would have.
+ */
+function calendarLineFor(appointmentId: string, manageToken: string): string {
+  return `Add to calendar: ${absoluteUrl(
+    `/api/v1/bookings/${appointmentId}/calendar.ics?token=${encodeURIComponent(manageToken)}`,
+  )}`;
+}
+
+/** Booking details plus the manage token, without queueing anything. */
+async function detailsWithManageToken(
+  appointment: AppointmentRecord,
+  manageToken: string,
+  customer?: CustomerDetails,
+  now: Date = new Date(),
+): Promise<ServiceResult<BookingDetails>> {
+  const details = await detailsFor(appointment, customer, now);
+
+  if (details.status === "error") {
+    return details;
+  }
+
+  return { status: "ok", data: { ...details.data, manageToken } };
+}
+
+/**
+ * Replay path only (an already-confirmed retry, or a confirm lost race): the
+ * booking exists and its A1 was queued by whoever confirmed it, so this
+ * best-effort enqueue can only ever be a dedupe-safe duplicate - it exists so
+ * a crash after a non-transactional confirm (payment webhook, waitlist claim)
+ * cannot lose the confirmation. The normal fresh confirm does not use it: the
+ * confirming transaction already wrote the A1 row.
+ */
 async function managedDetails(
   appointment: AppointmentRecord,
   manageToken: string,

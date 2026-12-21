@@ -10,7 +10,10 @@ import type {
   NotifierSendResult,
 } from "@/lib/integrations/notifier";
 import { loadBookingContext } from "@/lib/server/booking-context";
-import { runDueAutomationScan } from "@/lib/server/automation-scan";
+import {
+  queueMissingConfirmedAppointmentMessages,
+  runDueAutomationScan,
+} from "@/lib/server/automation-scan";
 import { cancelBooking, rescheduleBooking } from "@/lib/server/bookings";
 import { hashManageToken } from "@/lib/server/manage-token";
 import { runOutboxWorker } from "@/lib/server/outbox-worker";
@@ -72,6 +75,11 @@ const APPOINTMENT = {
   workerGuard: uuid(108),
   reschedule: uuid(109),
   tokenScrub: uuid(110),
+  sweepMissing: uuid(111),
+  sweepCancelled: uuid(112),
+  txCancel: uuid(113),
+  txReschedule: uuid(114),
+  txConfirm: uuid(115),
 } as const;
 
 const QUEUE_ENTRY = { first: uuid(201), second: uuid(202), third: uuid(203) } as const;
@@ -96,6 +104,12 @@ const FAKE = {
   rescheduleOld: "2031-03-19T05:00:00.000Z",
   rescheduleNew: "2031-03-20T05:00:00.000Z",
   tokenScrubStart: "2031-03-21T05:00:00.000Z",
+  sweepStart: "2031-03-22T05:00:00.000Z",
+  sweepCancelledStart: "2031-03-23T05:00:00.000Z",
+  txCancelStart: "2031-03-24T05:00:00.000Z",
+  txRescheduleOld: "2031-03-25T05:00:00.000Z",
+  txRescheduleNew: "2031-03-26T05:00:00.000Z",
+  txConfirmStart: "2031-03-27T05:00:00.000Z",
 } as const;
 
 /** Booked well before any reminder window (created_at of every fixture). */
@@ -154,6 +168,66 @@ async function updateRows(
 ): Promise<void> {
   const { error } = await db().from(table).update(values).eq(column, value);
   check(`update ${table}`, error);
+}
+
+type AutomationRuleRow = Record<string, unknown>;
+
+/** Reads one seeded rule row so a rollback test can delete and restore it. */
+async function readAutomationRule(code: string): Promise<AutomationRuleRow | null> {
+  const { data, error } = await db().from("automation_rules").select("*").eq("code", code).maybeSingle();
+  check(`read automation rule ${code}`, error);
+
+  return (data ?? null) as AutomationRuleRow | null;
+}
+
+async function deleteAutomationRule(code: string): Promise<AutomationRuleRow> {
+  const saved = await readAutomationRule(code);
+
+  if (saved === null) {
+    throw new Error(`automation rule ${code} is missing before the rollback test`);
+  }
+
+  const { error } = await db().from("automation_rules").delete().eq("code", code);
+  check(`delete automation rule ${code}`, error);
+
+  return saved;
+}
+
+async function restoreAutomationRule(saved: AutomationRuleRow): Promise<void> {
+  const code = String(saved.code);
+  const existing = await readAutomationRule(code);
+
+  if (existing !== null) {
+    return;
+  }
+
+  await insertRow("automation_rules", {
+    code: saved.code,
+    name: saved.name,
+    description: saved.description ?? null,
+    trigger_event: saved.trigger_event,
+    channel: saved.channel ?? null,
+    template_id: saved.template_id ?? null,
+    timing_offset_minutes: saved.timing_offset_minutes ?? null,
+    is_enabled: saved.is_enabled ?? true,
+  });
+}
+
+async function appointmentStatus(id: string): Promise<{
+  status: string;
+  startsAt: string;
+  cancelledAt: string | null;
+}> {
+  const { data, error } = await db()
+    .from("appointments")
+    .select("status, starts_at, cancelled_at")
+    .eq("id", id)
+    .single();
+  check("read appointment", error);
+
+  const row = data as { status: string; starts_at: string; cancelled_at: string | null };
+
+  return { status: row.status, startsAt: row.starts_at, cancelledAt: row.cancelled_at };
 }
 
 async function outboxRows(where: {
@@ -250,7 +324,7 @@ async function insertAppointment(input: {
   id: string;
   customerId: string;
   startsAt: string;
-  status?: "confirmed" | "cancelled";
+  status?: "confirmed" | "cancelled" | "held";
   durationMinutes?: number;
 }): Promise<void> {
   const durationMinutes = input.durationMinutes ?? 30;
@@ -456,10 +530,14 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
     });
     await resetOutbox();
 
-    // 24 h + 1 min to go: outside the window.
+    // 24 h + 1 min to go: outside the window. (The scan's healing sweep may
+    // have queued this booking's A1 by now; only A2 rows are asserted here.)
     await scan(instant(startsAt, -24 * HOUR_MS - MINUTE_MS));
     expect(
-      await outboxRows({ appointmentId: APPOINTMENT.a2Boundary }),
+      await outboxRows({
+        appointmentId: APPOINTMENT.a2Boundary,
+        dedupePrefix: "a2_day_before_reminder",
+      }),
       "A2 must not be enqueued before the 24 h boundary",
     ).toHaveLength(0);
 
@@ -525,10 +603,11 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
     });
     await resetOutbox();
 
-    // 9 minutes late: the grace window excludes it.
+    // 9 minutes late: the grace window excludes it. (The scan's healing sweep
+    // may have queued this booking's A1 by now; only A7 rows are asserted.)
     await scan(instant(startsAt, 9 * MINUTE_MS));
     expect(
-      await outboxRows({ appointmentId: APPOINTMENT.a7Late }),
+      await outboxRows({ appointmentId: APPOINTMENT.a7Late, dedupePrefix: "a7_" }),
       "A7 must not fire before the 10-minute grace",
     ).toHaveLength(0);
 
@@ -1075,6 +1154,263 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
       `the new reminder is delivered: ${JSON.stringify(
         finalRows.map((row) => ({ key: row.dedupe_key, status: row.status, error: row.last_error })),
       )}`,
+    ).toHaveLength(1);
+  });
+
+  it("healing sweep: a confirmed appointment with no outbox rows gets A1 + due A2/A3 exactly once", async () => {
+    const startsAt = FAKE.sweepStart;
+    await insertAppointment({
+      id: APPOINTMENT.sweepMissing,
+      customerId: CUSTOMER_A,
+      startsAt,
+      status: "confirmed",
+    });
+    await resetOutbox();
+
+    // Two hours before the start both reminder windows are due.
+    const now = instant(startsAt, -2 * HOUR_MS);
+    const swept = await queueMissingConfirmedAppointmentMessages(now);
+    expect(swept.status, "the sweep runs").toBe("ok");
+
+    if (swept.status === "ok") {
+      expect(swept.data.confirmations.enqueued).toBeGreaterThanOrEqual(1);
+    }
+
+    const epoch = epochSeconds(startsAt);
+    expect(
+      await outboxRows({
+        appointmentId: APPOINTMENT.sweepMissing,
+        dedupePrefix: "a1_booking_confirmation",
+      }),
+      "the missing A1 was queued by the sweep",
+    ).toHaveLength(1);
+    expect(
+      await outboxRows({
+        appointmentId: APPOINTMENT.sweepMissing,
+        dedupePrefix: "a2_day_before_reminder",
+      }),
+      "the due A2 was queued by the same sweep",
+    ).toHaveLength(1);
+    const a3 = await outboxRows({
+      appointmentId: APPOINTMENT.sweepMissing,
+      dedupePrefix: "a3_final_reminder",
+    });
+    expect(a3, "the due A3 was queued by the same sweep").toHaveLength(1);
+    expect(a3[0]?.dedupe_key).toBe(`a3_final_reminder:${APPOINTMENT.sweepMissing}:${epoch}`);
+
+    // Repeat: the A1 exists now, so the candidate list skips this booking and
+    // the reminder keys dedupe - still exactly one row each.
+    await queueMissingConfirmedAppointmentMessages(now);
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.sweepMissing }),
+      "a repeated sweep adds no second row for this appointment",
+    ).toHaveLength(3);
+  });
+
+  it("healing sweep: a cancelled appointment is never offered a message", async () => {
+    await insertAppointment({
+      id: APPOINTMENT.sweepCancelled,
+      customerId: CUSTOMER_A,
+      startsAt: FAKE.sweepCancelledStart,
+      status: "cancelled",
+    });
+    await resetOutbox();
+
+    const swept = await queueMissingConfirmedAppointmentMessages(
+      instant(FAKE.sweepCancelledStart, -2 * HOUR_MS),
+    );
+    expect(swept.status, "the sweep runs").toBe("ok");
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.sweepCancelled }),
+      "no A1/A2/A3 row for a cancelled appointment",
+    ).toHaveLength(0);
+  });
+
+  it("transactional cancel: a missing A4 rule rolls the real cancel back, then it succeeds", async () => {
+    const startsAt = FAKE.txCancelStart;
+    const now = instant(startsAt, -24 * HOUR_MS);
+    await insertAppointment({
+      id: APPOINTMENT.txCancel,
+      customerId: CUSTOMER_A,
+      startsAt,
+      status: "confirmed",
+    });
+    await resetOutbox();
+    await scan(now);
+
+    const queued = await outboxRows({
+      appointmentId: APPOINTMENT.txCancel,
+      dedupePrefix: "a2_day_before_reminder",
+    });
+    expect(queued, "the A2 reminder is pending before the cancel").toHaveLength(1);
+    expect(queued[0]?.status).toBe("pending");
+
+    const savedRule = await deleteAutomationRule("a4_booking_change");
+    try {
+      const failed = await cancelBooking(APPOINTMENT.txCancel, manageTokenFor(APPOINTMENT.txCancel), {}, now);
+      expect(failed.status, "the cancel answers an error when its A4 row cannot be queued").toBe(
+        "error",
+      );
+      if (failed.status === "error") {
+        expect(failed.error.code).toBe("INTERNAL_ERROR");
+      }
+
+      const after = await appointmentStatus(APPOINTMENT.txCancel);
+      expect(after.status, "the appointment is still confirmed after the failed cancel").toBe(
+        "confirmed",
+      );
+      expect(after.cancelledAt, "no cancellation timestamp was committed").toBeNull();
+
+      const reminders = await outboxRows({
+        appointmentId: APPOINTMENT.txCancel,
+        dedupePrefix: "a2_day_before_reminder",
+      });
+      expect(reminders[0]?.status, "the pending reminder was not superseded").toBe("pending");
+      expect(
+        await outboxRows({ appointmentId: APPOINTMENT.txCancel, dedupePrefix: "a4_" }),
+        "no A4 row was committed by the failed cancel",
+      ).toHaveLength(0);
+    } finally {
+      await restoreAutomationRule(savedRule);
+    }
+
+    const cancelled = await cancelBooking(
+      APPOINTMENT.txCancel,
+      manageTokenFor(APPOINTMENT.txCancel),
+      {},
+      now,
+    );
+    expect(cancelled.status, "the same cancel succeeds once the rule is back").toBe("ok");
+    expect((await appointmentStatus(APPOINTMENT.txCancel)).status).toBe("cancelled");
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.txCancel, dedupePrefix: "a4_" }),
+      "the successful cancel queues customer + barber A4",
+    ).toHaveLength(2);
+  });
+
+  it("transactional reschedule: a missing A4 rule rolls the real move back, then it succeeds", async () => {
+    const oldStart = FAKE.txRescheduleOld;
+    const newStart = FAKE.txRescheduleNew;
+    const now = instant(oldStart, -24 * HOUR_MS);
+    await insertAppointment({
+      id: APPOINTMENT.txReschedule,
+      customerId: CUSTOMER_A,
+      startsAt: oldStart,
+      status: "confirmed",
+    });
+    await resetOutbox();
+    await scan(now);
+
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.txReschedule, dedupePrefix: "a2_" }),
+      "the old A2 reminder is pending before the move",
+    ).toHaveLength(1);
+
+    const savedRule = await deleteAutomationRule("a4_barber_change");
+    try {
+      const failed = await rescheduleBooking(
+        APPOINTMENT.txReschedule,
+        manageTokenFor(APPOINTMENT.txReschedule),
+        { startsAt: newStart },
+        now,
+      );
+      expect(failed.status, "the reschedule answers an error when its A4 row cannot be queued").toBe(
+        "error",
+      );
+      if (failed.status === "error") {
+        expect(failed.error.code).toBe("INTERNAL_ERROR");
+      }
+
+      const after = await appointmentStatus(APPOINTMENT.txReschedule);
+      expect(Date.parse(after.startsAt), "the booking kept its old start").toBe(
+        Date.parse(oldStart),
+      );
+
+      const reminders = await outboxRows({
+        appointmentId: APPOINTMENT.txReschedule,
+        dedupePrefix: "a2_day_before_reminder",
+      });
+      expect(reminders[0]?.status, "the pending reminder was not superseded").toBe("pending");
+      expect(
+        await outboxRows({ appointmentId: APPOINTMENT.txReschedule, dedupePrefix: "a4_" }),
+        "no A4 row was committed by the failed reschedule",
+      ).toHaveLength(0);
+    } finally {
+      await restoreAutomationRule(savedRule);
+    }
+
+    const moved = await rescheduleBooking(
+      APPOINTMENT.txReschedule,
+      manageTokenFor(APPOINTMENT.txReschedule),
+      { startsAt: newStart },
+      now,
+    );
+    expect(moved.status, "the same reschedule succeeds once the rule is back").toBe("ok");
+    expect(Date.parse((await appointmentStatus(APPOINTMENT.txReschedule)).startsAt)).toBe(
+      Date.parse(newStart),
+    );
+    expect(
+      await outboxRows({ appointmentId: APPOINTMENT.txReschedule, dedupePrefix: "a4_" }),
+      "the successful reschedule queues customer + barber A4",
+    ).toHaveLength(2);
+  });
+
+  it("transactional confirm RPC: a missing A1 rule leaves the hold held, then it confirms with A1", async () => {
+    await insertAppointment({
+      id: APPOINTMENT.txConfirm,
+      customerId: CUSTOMER_A,
+      startsAt: FAKE.txConfirmStart,
+      status: "held",
+    });
+    await updateRows(
+      "appointments",
+      { hold_expires_at: "2031-03-01T00:05:00.000Z" },
+      "id",
+      APPOINTMENT.txConfirm,
+    );
+    await resetOutbox();
+
+    const savedRule = await deleteAutomationRule("a1_booking_confirmation");
+    try {
+      const { data, error } = await db().rpc("confirm_booking_with_confirmation", {
+        p_appointment_id: APPOINTMENT.txConfirm,
+        p_customer_id: CUSTOMER_A,
+        p_now: "2031-03-01T00:00:00.000Z",
+        p_manage_url: "http://localhost:3000/my-bookings",
+        p_calendar_line: "",
+      });
+      expect(error, "the RPC fails when the A1 rule is missing").not.toBeNull();
+      expect(data, "no success is reported").not.toBe(true);
+
+      const after = await appointmentStatus(APPOINTMENT.txConfirm);
+      expect(after.status, "the appointment is still held after the failed confirm").toBe("held");
+      expect(
+        await outboxRows({
+          appointmentId: APPOINTMENT.txConfirm,
+          dedupePrefix: "a1_booking_confirmation",
+        }),
+        "no A1 row was committed by the failed confirm",
+      ).toHaveLength(0);
+    } finally {
+      await restoreAutomationRule(savedRule);
+    }
+
+    const { data, error } = await db().rpc("confirm_booking_with_confirmation", {
+      p_appointment_id: APPOINTMENT.txConfirm,
+      p_customer_id: CUSTOMER_A,
+      p_now: "2031-03-01T00:00:00.000Z",
+      p_manage_url: "http://localhost:3000/my-bookings",
+      p_calendar_line: "",
+    });
+    expect(error, "the same confirm succeeds once the rule is back").toBeNull();
+    expect(data).toBe(true);
+    expect((await appointmentStatus(APPOINTMENT.txConfirm)).status).toBe("confirmed");
+    expect(
+      await outboxRows({
+        appointmentId: APPOINTMENT.txConfirm,
+        dedupePrefix: "a1_booking_confirmation",
+      }),
+      "the successful confirm queues exactly one A1",
     ).toHaveLength(1);
   });
 });
