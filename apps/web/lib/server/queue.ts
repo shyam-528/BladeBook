@@ -519,6 +519,54 @@ export async function getQueueDisplay(
   };
 }
 
+export interface NextWalkinProjection {
+  entryId: string;
+  ticket: string;
+  /** The barber the queue engine places this walk-in with, when one is free. */
+  staffId: string | null;
+  waitMinutes: number | null;
+}
+
+/**
+ * The next waiting walk-in and the barber the queue engine would seat it with.
+ * Used by the Today desk action "Call next": the projection is the same one
+ * the public estimate shows, so calling someone never invents an assignment.
+ * Returns null when nobody is waiting.
+ */
+export async function projectNextWalkin(
+  now: Date,
+): Promise<ServiceResult<NextWalkinProjection | null>> {
+  const context = await loadQueueContext(now);
+
+  if (context.status === "error") {
+    return context;
+  }
+
+  const schedule = buildSchedule(context.data);
+
+  if (schedule === null) {
+    return unavailable();
+  }
+
+  const waiting = context.data.entries.find((entry) => entry.status === "waiting");
+
+  if (waiting === undefined) {
+    return { status: "ok", data: null };
+  }
+
+  const projection = schedule.projected.find((row) => row.entryId === waiting.id);
+
+  return {
+    status: "ok",
+    data: {
+      entryId: waiting.id,
+      ticket: queueTicket(waiting.id),
+      staffId: projection?.staffId ?? waiting.staffId,
+      waitMinutes: projection?.waitMinutes ?? null,
+    },
+  };
+}
+
 export interface JoinQueueRequest {
   service: string;
   staffId?: string;

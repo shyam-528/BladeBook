@@ -16,11 +16,7 @@ export interface PreferencesFormProps {
   onSessionInvalid: () => void;
 }
 
-/**
- * Name and the two message consents (docs/UX-JOURNEYS.md §5.1).
- * Both boxes reflect the server rows; saving sends only what changed, and the
- * two consents are always separate (docs/SPEC.md §2 rule 4).
- */
+
 export function PreferencesForm({ token, onSessionInvalid }: PreferencesFormProps) {
   const [preferences, setPreferences] = useState<MyPreferences | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");

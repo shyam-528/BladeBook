@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 5 - Automation engine - COMPLETE, waiting for developer approval
+Current phase: Phase 6 - Admin dashboard (in progress)
 
 ## Phase 4 plan
 
@@ -40,9 +40,23 @@ Acceptance: with a fake clock every trigger fires once at the right time; cancel
   - Backend/automation fix round - done: cancelled-replay re-enqueues A4, enqueue failures are audit-logged, queue/waitlist APIs persist explicit booking-message consent, terminal outbox payloads scrub raw manage tokens and dev logs no longer print bodies, missing automation rules fail closed, retry budget aligned to 1 send + 3 retries (migration `20261218100000_outbox_max_attempts.sql`), A22 has a bounded 2-hour catch-up window. Reported: 1297 tests, build, 10 SQL suites and fake-clock integration 11/11 pass.
   - Frontend queue consent checkbox - done: unticked-by-default booking-message opt-in in the walk-in form; tests verify the submitted value is false when unchecked and true only when checked.
   - Pre-Phase-6 hardening part 1 - done: booking confirm/cancel/reschedule and their outbox writes are atomic Postgres RPCs; a healing sweep queues missing A1 and due A2/A3 messages for confirmed appointments; rollback tests prove forced outbox failures leave appointments unchanged (SQL suite `phase5_t8_booking_outbox_transactions.sql`, integration suite 16/16 on a fresh DB, 27 migrations).
-  - Pre-Phase-6 hardening part 2 - **BLOCKED by the provider free usage limit** (2026-12-21), no files written yet. Remaining: marketing fail-closed gate until inbound STOP exists (with test), durable pending-refund retries, captured-wins payment status.
+  - Pre-Phase-6 hardening part 2 - **BLOCKED by the provider free usage limit** (repeated on 2026-12-21; no files written). Developer priorities when quota returns, in order: (1) captured-wins payment status with tests for failed-then-captured, captured-then-failed and replays; settle or refund; and daily reconciliation catching provider-captured payments missing locally. (2) pending-refund retries with backoff and a dead-letter state. (3) /manage page for the manage-link token with OTP fallback. (4) marketing templates fail closed until inbound STOP exists, with a test. Then: reviewer pass on the payment and manage-link code, and set PHASE5_INTEGRATION in CI.
 
-## Pre-Phase-6 hardening status (2026-12-21)
+## Phase 6 - Admin dashboard (in progress)
+
+Plan: T1 admin auth + guarded shell and role matrix, T2 Today, T3 Manage, T4 Customers, T5 Automations, T6 Money, T7 Insights, T8 audit log + permission tests, T9 tester + reviewer.
+Acceptance (SPEC §10): the owner can run a full day without developer help; permission tests pass.
+
+- T1: Admin auth and guarded shell - done. Supabase Auth staff sign-in via @supabase/ssr cookie sessions, Next 16 proxy guard, server-side role resolution through RLS (never client-supplied), role matrix enforced per page, seeded demo staff accounts (production-guarded), admin shell + placeholders, permission tests; 1382 tests.
+- T2: Today view - done. Per-barber timeline (barber sees own column only), guarded check-in/start/complete/no-show (grace window), phone booking via the existing hold + exclusion constraint with explicit consent, walk-in call/start/complete/remove, masked mobiles, audit rows; 1464 tests.
+- T3: Manage area - done. Owner-only tabs for services (rupee input -> paise), staff + skills, working hours, time off (calls the A10 absence automation after insert), holidays, coupons; honest gallery "not available yet" (no table exists); 13 guard-first audited actions, 68 new tests; 1532 tests.
+- T4: Customers area - done. Searchable list (name/mobile, paginated), detail with visit history, consent timestamps, no-show and completed counts, upcoming bookings and style note; masked mobiles with an audited owner/receptionist reveal; barbers denied the area (matches SPEC §10 and the role matrix). 74 new tests; 1606 tests.
+- **Paused after T4 (developer request).** Remaining: T5 Automations, T6 Money, T7 Insights, T8 audit log + permission matrix, T9 tester + reviewer, then final checks and approval.
+- Note: one earlier full test run failed on the pre-existing flaky queue test (`queue-join.test.tsx` position assertion); it passed in isolation and on the next full run.
+
+## Pre-Phase-6 hardening (deferred by the developer, 2026-12-21)
+
+The developer directed us to defer this and proceed to Phase 6. Full handoff: docs/DEFERRED-HARDENING.md.
 
 Done:
 - Transactional outbox: booking confirm/cancel/reschedule and their outbox writes are atomic Postgres RPCs (migration `20261219090000_booking_outbox_transactions.sql`); healing sweep queues missing A1 and due A2/A3 for confirmed appointments; rollback tests force the outbox insert to fail and prove the appointment is unchanged (SQL suite `phase5_t8_booking_outbox_transactions.sql`; integration suite 16/16 on a fresh DB). Paid-webhook confirmation intentionally stays non-transactional (different guard; backstopped by replay dedupe, audit and the sweep).

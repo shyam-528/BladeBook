@@ -1,0 +1,179 @@
+import { refreshTodayAction } from "@/app/admin/today-actions";
+import { AppointmentActions } from "@/components/admin/today/appointment-actions";
+import { PhoneBookingDialog } from "@/components/admin/today/phone-booking-dialog";
+import { StatusBadge } from "@/components/admin/today/today-ui";
+import { WalkinPanel } from "@/components/admin/today/walkin-panel";
+import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { formatTimeInZone } from "@/lib/datetime";
+import { formatPaise } from "@/lib/money";
+import { t, type MessageKey } from "@/lib/messages";
+import type { TodayAppointment, TodayBoard } from "@/lib/server/admin-today";
+
+import { appointmentStatusPresentation } from "./status";
+
+const SOURCE_LABEL_KEYS: Record<string, MessageKey> = {
+  online: "admin.today.source.online",
+  phone: "admin.today.source.phone",
+  walk_in: "admin.today.source.walk_in",
+  admin: "admin.today.source.admin",
+};
+
+const PAYMENT_LABEL_KEYS: Record<TodayAppointment["paymentState"], MessageKey> = {
+  unpaid: "admin.today.payment.unpaid",
+  pending: "admin.today.payment.pending",
+  paid: "admin.today.payment.paid",
+  refunded: "admin.today.payment.refunded",
+  failed: "admin.today.payment.failed",
+};
+
+/**
+ * Today (docs/UX-JOURNEYS.md §6.1): one h1, the day per barber as a timeline,
+ * and the walk-in queue. Mobile-first: columns stack at 360 px and become a
+ * grid on wide screens; every action keeps a 44 px target. All values are
+ * server-rendered - the client only submits actions.
+ */
+export function TodayBoard({ board }: { board: TodayBoard }) {
+  const hasAppointments = board.columns.some((column) => column.appointments.length > 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <h1 className="font-heading text-h1 text-foreground sm:text-display">
+          {t("admin.today.title")}
+        </h1>
+        <p className="text-body text-muted-foreground">{board.dateLabel}</p>
+        <p className="text-small text-muted-foreground">{t("admin.today.intro")}</p>
+        {board.can.viewAllBarbers ? null : (
+          <p className="text-small text-muted-foreground">{t("admin.today.barberOnlyNote")}</p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {board.can.phoneBooking ? (
+          <PhoneBookingDialog
+            services={board.services}
+            barbers={board.barbers}
+            dateKey={board.dateKey}
+            catalogueAvailable={board.catalogueAvailable}
+          />
+        ) : null}
+        <form action={refreshTodayAction}>
+          <Button type="submit" variant="outline" size="sm">
+            {t("admin.today.refresh")}
+          </Button>
+        </form>
+      </div>
+
+      {board.attentionCount > 0 ? (
+        <Alert variant="notice">
+          <AlertTitle>
+            {t(
+              board.attentionCount === 1 ? "admin.today.lateCount" : "admin.today.lateCountOther",
+              {
+                count: board.attentionCount,
+              },
+            )}
+          </AlertTitle>
+        </Alert>
+      ) : null}
+
+      {hasAppointments ? (
+        <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+          {board.columns.map((column) => (
+            <section
+              key={column.staffId}
+              aria-labelledby={`barber-${column.staffId}`}
+              className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4 sm:p-5"
+            >
+              <h2 id={`barber-${column.staffId}`} className="font-heading text-h2 text-foreground">
+                {column.staffName ?? t("admin.today.unknownBarber")}
+              </h2>
+
+              {column.appointments.length === 0 ? (
+                <p className="text-small text-muted-foreground">{t("admin.today.columnEmpty")}</p>
+              ) : (
+                <ol className="flex flex-col gap-3">
+                  {column.appointments.map((appointment) => (
+                    <li key={appointment.id}>
+                      <AppointmentCard appointment={appointment} timeZone={board.timeZone} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+          ))}
+        </div>
+      ) : (
+        <EmptyState
+          title={t("admin.today.emptyTitle")}
+          description={t("admin.today.emptyDescription")}
+        />
+      )}
+
+      <WalkinPanel
+        queue={board.queue}
+        barbers={board.barbers}
+        canManage={board.can.manageWalkins}
+        timeZone={board.timeZone}
+      />
+    </div>
+  );
+}
+
+function AppointmentCard({
+  appointment,
+  timeZone,
+}: {
+  appointment: TodayAppointment;
+  timeZone: string;
+}) {
+  return (
+    <article
+      aria-labelledby={`appointment-${appointment.id}`}
+      className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <time
+          dateTime={appointment.startsAt}
+          className="text-label font-medium text-foreground tabular-nums"
+        >
+          {formatTimeInZone(appointment.startsAt, timeZone)}
+        </time>
+        <StatusBadge presentation={appointmentStatusPresentation(appointment.status)} />
+        {appointment.needsAttention ? (
+          <span className="text-caption font-medium text-destructive">
+            {t("admin.today.lateBadge")}
+          </span>
+        ) : null}
+      </div>
+
+      <h3
+        id={`appointment-${appointment.id}`}
+        className="font-sans text-body font-medium text-foreground"
+      >
+        {appointment.customerName ?? t("admin.today.unknownCustomer")}{" "}
+        <span className="text-small font-normal text-muted-foreground">
+          {appointment.customerMobile}
+        </span>
+      </h3>
+
+      <p className="text-small text-muted-foreground">
+        {appointment.services.length > 0
+          ? appointment.services.join(" + ")
+          : t("admin.today.serviceFallback")}{" "}
+        · <span className="tabular-nums">{formatPaise(appointment.pricePaise)}</span>
+      </p>
+
+      <p className="text-caption text-muted-foreground">
+        {t("admin.today.sourceLabel", {
+          source: t(SOURCE_LABEL_KEYS[appointment.source] ?? "admin.today.source.other"),
+        })}{" "}
+        · {t(PAYMENT_LABEL_KEYS[appointment.paymentState])}
+      </p>
+
+      <AppointmentActions appointmentId={appointment.id} status={appointment.status} />
+    </article>
+  );
+}

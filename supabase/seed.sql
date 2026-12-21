@@ -15,6 +15,14 @@
 -- services are HoneyGlow's real catalogue (docs/SHOP.md); everything else is
 -- synthetic. No reviews, ratings or statistics are seeded.
 --
+-- Staff sign-in accounts (Phase 6) are seeded into Supabase Auth so the admin
+-- dashboard can be exercised locally: demo.owner@example.test,
+-- demo.receptionist@example.test and demo.barber.a@example.test, all with the
+-- development-only password "demo-password-123". They are inserted directly
+-- into auth.users/auth.identities with a crypt() hash because this file already
+-- runs as the postgres superuser inside the local container and is refused in
+-- production by the guards above. Never reuse this password anywhere real.
+--
 -- Executed as the postgres superuser inside the local Supabase container, so
 -- RLS is bypassed by design (there is no end-user JWT).
 
@@ -41,19 +49,62 @@ begin;
 -- roles (owner, receptionist, barber) are reference data already inserted by
 -- migration 20261209090100_people.sql; the demo staff reference them.
 
+-- Staff auth users (Supabase Auth). Inserted directly because the seed runs as
+-- the local postgres superuser and must not need the service-role key. The
+-- identities row is what the email/password provider expects; the password is
+-- hashed with pgcrypto exactly as GoTrue verifies it. Development only: see the
+-- header and the production guards above.
+insert into auth.users
+  (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+   raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+   confirmation_token, recovery_token, email_change_token_new, email_change)
+values
+  ('00000000-0000-0000-0000-000000000000',
+   'd0000000-0000-4000-8000-000000000101', 'authenticated', 'authenticated',
+   'demo.owner@example.test',
+   extensions.crypt('demo-password-123', extensions.gen_salt('bf')), now(),
+   '{"provider": "email", "providers": ["email"]}', '{"display_name": "Demo Owner"}',
+   now(), now(), '', '', '', ''),
+  ('00000000-0000-0000-0000-000000000000',
+   'd0000000-0000-4000-8000-000000000102', 'authenticated', 'authenticated',
+   'demo.receptionist@example.test',
+   extensions.crypt('demo-password-123', extensions.gen_salt('bf')), now(),
+   '{"provider": "email", "providers": ["email"]}', '{"display_name": "Demo Receptionist"}',
+   now(), now(), '', '', '', ''),
+  ('00000000-0000-0000-0000-000000000000',
+   'd0000000-0000-4000-8000-000000000103', 'authenticated', 'authenticated',
+   'demo.barber.a@example.test',
+   extensions.crypt('demo-password-123', extensions.gen_salt('bf')), now(),
+   '{"provider": "email", "providers": ["email"]}', '{"display_name": "Demo Barber A"}',
+   now(), now(), '', '', '', '');
+
+insert into auth.identities
+  (provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+values
+  ('d0000000-0000-4000-8000-000000000101', 'd0000000-0000-4000-8000-000000000101',
+   '{"sub": "d0000000-0000-4000-8000-000000000101", "email": "demo.owner@example.test", "email_verified": true, "phone_verified": false}',
+   'email', now(), now(), now()),
+  ('d0000000-0000-4000-8000-000000000102', 'd0000000-0000-4000-8000-000000000102',
+   '{"sub": "d0000000-0000-4000-8000-000000000102", "email": "demo.receptionist@example.test", "email_verified": true, "phone_verified": false}',
+   'email', now(), now(), now()),
+  ('d0000000-0000-4000-8000-000000000103', 'd0000000-0000-4000-8000-000000000103',
+   '{"sub": "d0000000-0000-4000-8000-000000000103", "email": "demo.barber.a@example.test", "email_verified": true, "phone_verified": false}',
+   'email', now(), now(), now());
+
 -- is_bookable: only Demo Barber A takes appointments. The demo owner and
 -- receptionist are active staff but must not appear in the public Barbers
 -- directory (an owner may cut hair, so this is a flag, not a role check).
+-- auth_user_id links each staff row to its seeded Supabase Auth user.
 insert into public.staff
-  (id, role_id, display_name, title, mobile, email, sort_order, is_bookable)
+  (id, auth_user_id, role_id, display_name, title, mobile, email, sort_order, is_bookable)
 values
-  ('d0000000-0000-4000-8000-000000000001',
+  ('d0000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-000000000101',
    (select id from public.roles where code = 'owner'),
    'Demo Owner', 'Owner', '+910000000001', 'demo.owner@example.test', 0, false),
-  ('d0000000-0000-4000-8000-000000000002',
+  ('d0000000-0000-4000-8000-000000000002', 'd0000000-0000-4000-8000-000000000102',
    (select id from public.roles where code = 'receptionist'),
    'Demo Receptionist', 'Receptionist', '+910000000002', 'demo.receptionist@example.test', 1, false),
-  ('d0000000-0000-4000-8000-000000000003',
+  ('d0000000-0000-4000-8000-000000000003', 'd0000000-0000-4000-8000-000000000103',
    (select id from public.roles where code = 'barber'),
    'Demo Barber A', 'Barber', '+910000000003', 'demo.barber.a@example.test', 2, true);
 

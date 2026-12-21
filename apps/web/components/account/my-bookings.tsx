@@ -18,15 +18,7 @@ import { t } from "@/lib/messages";
 import type { CatalogueService } from "@/lib/server/catalogue";
 import type { MyAppointment, MyAppointments } from "@/lib/server/me";
 
-/**
- * Session token storage: sessionStorage, not localStorage.
- *
- * The token is short-lived and there is no "stay signed in" promise, so it
- * should die with the tab. sessionStorage survives a reload (no silent
- * sign-out in the middle of a booking) but is cleared when the tab closes and
- * is not shared with other tabs - less exposure on a shared phone. The token
- * is also kept in React state for the current render tree.
- */
+
 const SESSION_KEY = "bladebook.customerSession";
 
 interface StoredSession {
@@ -79,11 +71,7 @@ export interface MyBookingsProps {
   notice?: string;
 }
 
-/**
- * My bookings (docs/UX-JOURNEYS.md §5.1): mobile + OTP sign-in, upcoming and
- * history, reschedule and cancel, then name and message preferences.
- * Every price, status and time comes from the API.
- */
+
 export function MyBookings({ notice: initialNotice }: MyBookingsProps = {}) {
   const [session, setSession] = useState<StoredSession | null>(null);
   const [restoring, setRestoring] = useState(true);
