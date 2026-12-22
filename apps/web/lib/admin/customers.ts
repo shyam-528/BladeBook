@@ -1,3 +1,4 @@
+import { can } from "./permissions";
 import type { StaffRole } from "./roles";
 import { maskMobile } from "./today";
 
@@ -42,7 +43,7 @@ export const MIN_MOBILE_SEARCH_DIGITS = 3;
  * service re-checks this function before reading anything.
  */
 export function canBrowseCustomers(role: StaffRole): boolean {
-  return role === "owner" || role === "receptionist";
+  return can(role, "customers.view");
 }
 
 /**
@@ -51,12 +52,12 @@ export function canBrowseCustomers(role: StaffRole): boolean {
  * receptionist still reads the note.
  */
 export function canEditCustomerNotes(role: StaffRole): boolean {
-  return role === "owner";
+  return can(role, "customers.edit_note");
 }
 
 /** Revealing the full mobile is front-desk work (owner or receptionist), audited. */
 export function canRevealCustomerMobile(role: StaffRole): boolean {
-  return role === "owner" || role === "receptionist";
+  return can(role, "customers.reveal_mobile");
 }
 
 // ---------------------------------------------------------------------------

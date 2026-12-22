@@ -56,6 +56,9 @@ export type ServiceErrorCode =
   | "BOOKING_UNAVAILABLE"
   | "AUTOMATION_UNAVAILABLE"
   | "TEMPLATE_NOT_FOUND"
+  | "STAFF_CONTACT_MISSING"
+  | "MESSAGE_CHANNEL_UNAVAILABLE"
+  | "TEST_SEND_FAILED"
   | "INTERNAL_ERROR";
 
 export interface ServiceError {

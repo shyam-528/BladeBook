@@ -1,5 +1,6 @@
 import type { MessageKey } from "@/lib/messages";
 
+import { can } from "./permissions";
 import type { StaffRole } from "./roles";
 
 /**
@@ -17,7 +18,7 @@ import type { StaffRole } from "./roles";
 
 /** Owner only: the catalogue and the shop's operating rules (UX §6.0). */
 export function canManageCatalogue(role: StaffRole): boolean {
-  return role === "owner";
+  return can(role, "manage.view");
 }
 
 /** Upper bound for one rupee input (₹1 crore), well inside a Postgres integer of paise. */

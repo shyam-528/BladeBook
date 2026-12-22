@@ -21,6 +21,7 @@ vi.mock("@/lib/supabase/auth-server", () => authServer);
 vi.mock("@/lib/data/staff-auth", () => staffAuth);
 
 import { getAdminAuthState, requireAdminArea } from "./auth";
+import { ADMIN_AREAS, areaPath } from "./roles";
 
 const USER_ID = "d0000000-0000-4000-8000-000000000101";
 
@@ -123,6 +124,22 @@ describe("requireAdminArea", () => {
     await expect(requireAdminArea("money")).rejects.toThrow(
       "redirect:/admin/login?next=%2Fadmin%2Fmoney",
     );
+  });
+
+  it("redirects a signed-out request from every area to login", async () => {
+    authServer.createSupabaseAuthServerClient.mockResolvedValue(
+      fakeClient({ data: { claims: null }, error: null }),
+    );
+
+    for (const area of ADMIN_AREAS) {
+      const intended = areaPath(area);
+
+      await expect(requireAdminArea(area), area).rejects.toThrow(
+        intended === "/admin"
+          ? "redirect:/admin/login"
+          : `redirect:/admin/login?next=${encodeURIComponent(intended)}`,
+      );
+    }
   });
 
   it("redirects a non-staff user to the denied page", async () => {

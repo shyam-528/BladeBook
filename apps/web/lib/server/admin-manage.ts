@@ -1,6 +1,5 @@
 import type { AdminStaffIdentity } from "@/lib/admin/access";
 import {
-  canManageCatalogue,
   parseRupeesToPaise,
   splitLocalDateTime,
 } from "@/lib/admin/manage";
@@ -25,6 +24,7 @@ import {
   type TimeOffInput,
   type WorkingHoursInput,
 } from "@/lib/admin/manage-schemas";
+import { can } from "@/lib/admin/permissions";
 import { SHOP_TIME_ZONE, zonedWallTimeToInstant } from "@/lib/admin/today";
 import { insertAuditLog, SETTINGS_DEFAULTS, getBookingSettings } from "@/lib/data/booking";
 import {
@@ -93,7 +93,7 @@ export interface ManageServicesView {
 export async function loadManageServices(
   actor: ManageActor,
 ): Promise<ServiceResult<ManageServicesView>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.view")) {
     return forbidden();
   }
 
@@ -120,7 +120,7 @@ export interface ManageStaffView {
 export async function loadManageStaff(
   actor: ManageActor,
 ): Promise<ServiceResult<ManageStaffView>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.view")) {
     return forbidden();
   }
 
@@ -139,7 +139,7 @@ export interface ManageHoursView {
 }
 
 export async function loadManageHours(actor: ManageActor): Promise<ServiceResult<ManageHoursView>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.view")) {
     return forbidden();
   }
 
@@ -160,7 +160,7 @@ export interface ManageTimeOffView {
 export async function loadManageTimeOff(
   actor: ManageActor,
 ): Promise<ServiceResult<ManageTimeOffView>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.view")) {
     return forbidden();
   }
 
@@ -180,7 +180,7 @@ export interface ManageHolidaysView {
 export async function loadManageHolidays(
   actor: ManageActor,
 ): Promise<ServiceResult<ManageHolidaysView>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.view")) {
     return forbidden();
   }
 
@@ -196,7 +196,7 @@ export interface ManageCouponsView {
 export async function loadManageCoupons(
   actor: ManageActor,
 ): Promise<ServiceResult<ManageCouponsView>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.view")) {
     return forbidden();
   }
 
@@ -213,7 +213,7 @@ export async function createService(
   actor: ManageActor,
   input: ServiceInput,
 ): Promise<ServiceResult<{ id: string }>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.service.create")) {
     return forbidden();
   }
 
@@ -245,7 +245,7 @@ export async function updateService(
   actor: ManageActor,
   input: ServiceInput & { id: string },
 ): Promise<ServiceResult<{ id: string }>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.service.update")) {
     return forbidden();
   }
 
@@ -278,7 +278,7 @@ export async function setServiceActive(
   actor: ManageActor,
   input: { id: string; isActive: boolean },
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.service.toggle")) {
     return forbidden();
   }
 
@@ -314,7 +314,7 @@ export async function updateStaff(
   actor: ManageActor,
   input: StaffInput & { id: string },
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.staff.update")) {
     return forbidden();
   }
 
@@ -345,7 +345,7 @@ export async function setStaffServices(
   actor: ManageActor,
   input: { staffId: string; serviceIds: string[] },
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.staff_services.update")) {
     return forbidden();
   }
 
@@ -376,7 +376,7 @@ export async function createWorkingHours(
   actor: ManageActor,
   input: WorkingHoursInput,
 ): Promise<ServiceResult<{ id: string }>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.working_hours.create")) {
     return forbidden();
   }
 
@@ -406,7 +406,7 @@ export async function setWorkingHoursActive(
   actor: ManageActor,
   input: { id: string; isActive: boolean },
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.working_hours.toggle")) {
     return forbidden();
   }
 
@@ -438,7 +438,7 @@ export async function removeWorkingHours(
   actor: ManageActor,
   id: string,
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.working_hours.delete")) {
     return forbidden();
   }
 
@@ -486,7 +486,7 @@ export async function createTimeOff(
   input: TimeOffInput,
   now: Date = new Date(),
 ): Promise<ServiceResult<TimeOffResult>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.time_off.create")) {
     return forbidden();
   }
 
@@ -540,7 +540,7 @@ export async function removeTimeOff(
   actor: ManageActor,
   id: string,
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.time_off.delete")) {
     return forbidden();
   }
 
@@ -569,7 +569,7 @@ export async function createHoliday(
   actor: ManageActor,
   input: HolidayInput,
 ): Promise<ServiceResult<{ id: string }>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.holiday.create")) {
     return forbidden();
   }
 
@@ -606,7 +606,7 @@ export async function removeHoliday(
   actor: ManageActor,
   id: string,
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.holiday.delete")) {
     return forbidden();
   }
 
@@ -676,7 +676,7 @@ export async function createCoupon(
   actor: ManageActor,
   input: CouponInput,
 ): Promise<ServiceResult<{ id: string }>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.coupon.create")) {
     return forbidden();
   }
 
@@ -715,7 +715,7 @@ export async function updateCoupon(
   actor: ManageActor,
   input: CouponInput & { id: string },
 ): Promise<ServiceResult<{ id: string }>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.coupon.update")) {
     return forbidden();
   }
 
@@ -755,7 +755,7 @@ export async function setCouponActive(
   actor: ManageActor,
   input: { id: string; isActive: boolean },
 ): Promise<ServiceResult<true>> {
-  if (!canManageCatalogue(actor.role)) {
+  if (!can(actor.role, "manage.coupon.toggle")) {
     return forbidden();
   }
 

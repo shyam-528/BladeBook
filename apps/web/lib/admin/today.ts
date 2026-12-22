@@ -1,5 +1,6 @@
 import { addDays } from "@/lib/datetime";
 
+import { can } from "./permissions";
 import type { StaffRole } from "./roles";
 
 /**
@@ -40,16 +41,16 @@ export type WalkinStatus =
 
 /** Owner and receptionist see every barber's column; a barber only their own. */
 export function canViewAllBarbers(role: StaffRole): boolean {
-  return role !== "barber";
+  return can(role, "today.view_all_barbers");
 }
 
 /** Phone bookings and walk-in management are front-desk work, never the barber's. */
 export function canCreatePhoneBooking(role: StaffRole): boolean {
-  return role !== "barber";
+  return can(role, "today.phone_booking");
 }
 
 export function canManageWalkinQueue(role: StaffRole): boolean {
-  return role !== "barber";
+  return can(role, "today.walkin_manage");
 }
 
 /**
@@ -61,6 +62,10 @@ export function canActOnAppointment(
   actorStaffId: string,
   appointmentStaffId: string,
 ): boolean {
+  if (!can(role, "today.appointment_status")) {
+    return false;
+  }
+
   if (role !== "barber") {
     return true;
   }
