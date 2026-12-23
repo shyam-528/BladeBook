@@ -32,11 +32,20 @@ import {
   redactSecret,
   truncate,
 } from "./http";
-import type { NotificationRequest, Notifier, NotifierSendResult } from "./notifier";
+import type {
+  NotificationRequest,
+  Notifier,
+  NotifierSendResult,
+  TextMessageRequest,
+  TextReplier,
+} from "./notifier";
 
 export const WHATSAPP_API_BASE_URL = "https://graph.facebook.com";
 /** Current Graph API version used by the template docs at implementation time. */
 export const WHATSAPP_API_VERSION = "v23.0";
+
+/** Documented maximum for a free-form text body (official text-message docs). */
+export const MAX_WHATSAPP_TEXT_LENGTH = 4096;
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_TEMPLATE_LANGUAGE = "en";
@@ -151,10 +160,7 @@ export function createWhatsAppNotifier(config: WhatsAppNotifierConfig): Notifier
         };
       }
 
-      const parameters = orderedTemplateValues(
-        request.templateVariables ?? [],
-        request.variables,
-      );
+      const parameters = orderedTemplateValues(request.templateVariables ?? [], request.variables);
 
       if (parameters.status === "error") {
         return {
@@ -230,6 +236,121 @@ export function createWhatsAppNotifier(config: WhatsAppNotifierConfig): Notifier
 
       const body = asRecord(parseJsonBody(outcome.text));
       const messages = Array.isArray(body?.messages) ? body.messages : [];
+      const messageId = asString(asRecord(messages[0])?.id);
+
+      if (messageId === undefined) {
+        return {
+          status: "uncertain",
+          code: "invalid_response",
+          error: "WhatsApp accepted the request but returned no message id.",
+        };
+      }
+
+      return { status: "sent", providerMessageId: messageId };
+    },
+  };
+}
+
+/**
+ * Free-form text replies for the A11 bot (Phase 7 T1).
+ *
+ * WhatsApp only allows a plain text message inside the 24-hour customer
+ * service window that a user message opens; outside it only approved
+ * templates work. The caller (the bot service) owns that window check - this
+ * adapter sends what it is given and maps the provider's answer like the
+ * template notifier does. Payload shape checked against the official docs
+ * (2026-12-23):
+ * https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/text-messages
+ */
+export function createWhatsAppTextReplier(config: WhatsAppNotifierConfig): TextReplier {
+  const token = config.token.trim();
+  const phoneNumberId = config.phoneNumberId.trim();
+
+  if (token.length === 0 || phoneNumberId.length === 0) {
+    throw new Error("WhatsApp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID.");
+  }
+
+  const baseUrl = (config.baseUrl ?? WHATSAPP_API_BASE_URL).replace(/\/+$/, "");
+  const apiVersion = config.apiVersion ?? WHATSAPP_API_VERSION;
+  const fetchImpl = config.fetchImpl ?? fetch;
+  const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const url = `${baseUrl}/${apiVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
+
+  return {
+    channels: ["whatsapp"] as const,
+
+    async sendText(request: TextMessageRequest): Promise<NotifierSendResult> {
+      const to = normalizeWhatsAppRecipient(request.recipient);
+
+      if (to === null) {
+        return {
+          status: "failed",
+          retryable: false,
+          code: "invalid_recipient",
+          error: "The recipient is not a valid WhatsApp number.",
+        };
+      }
+
+      const body = request.body.trim();
+
+      if (body.length === 0 || body.length > MAX_WHATSAPP_TEXT_LENGTH) {
+        return {
+          status: "failed",
+          retryable: false,
+          code: "provider_rejected",
+          error: `A WhatsApp text must be 1 to ${MAX_WHATSAPP_TEXT_LENGTH} characters.`,
+        };
+      }
+
+      const outcome = await fetchWithTimeout({
+        fetchImpl,
+        url,
+        timeoutMs,
+        init: {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            accept: "application/json",
+          },
+          body: JSON.stringify({
+            messaging_product: "whatsapp",
+            recipient_type: "individual",
+            to,
+            type: "text",
+            text: { preview_url: false, body },
+          }),
+        },
+      });
+
+      if (outcome.status === "timeout") {
+        return {
+          status: "uncertain",
+          code: "network_error",
+          error: "The WhatsApp request timed out; the message may have been sent.",
+        };
+      }
+
+      if (outcome.status === "network_error") {
+        return {
+          status: "uncertain",
+          code: "network_error",
+          error: "Could not reach WhatsApp; the message may have been sent.",
+        };
+      }
+
+      if (!outcome.response.ok) {
+        const provider = readProviderError(outcome.text);
+        const message = truncate(redactSecret(provider.message ?? "", token));
+        const detail = `WhatsApp returned HTTP ${outcome.response.status}${
+          message.length === 0 ? "" : `: ${message}`
+        }`;
+
+        return mapHttpFailure(outcome.response.status, detail, provider.code);
+      }
+
+      const parsed = asRecord(parseJsonBody(outcome.text));
+      const messages = Array.isArray(parsed?.messages) ? parsed.messages : [];
       const messageId = asString(asRecord(messages[0])?.id);
 
       if (messageId === undefined) {

@@ -24,6 +24,18 @@ export const SESSION_ATTEMPT_ACTION = "session_attempt";
 export const ME_REQUEST_ACTION = "me_request";
 export const JOB_RUNNER_ACTION = "job_runner";
 export const OUTBOX_RUNNER_ACTION = "outbox_runner";
+export const WHATSAPP_INBOUND_ACTION = "whatsapp_inbound";
+export const FEEDBACK_ATTEMPT_ACTION = "feedback_attempt";
+
+/**
+ * Inbound WhatsApp bot throttle, per phone hash. A real customer sends a
+ * handful of messages a minute at most; ten leaves room for a fast menu
+ * exchange while stopping a script from driving the bot (and its replies) in a
+ * loop. One minute is the window because that is the abuse shape here, unlike
+ * the hourly booking buckets.
+ */
+export const WHATSAPP_INBOUND_WINDOW_MS = 60_000;
+export const WHATSAPP_INBOUND_MESSAGES_PER_MINUTE = 10;
 
 /**
  * Hourly budget for the secret-authenticated internal job endpoints. A daily
@@ -145,6 +157,22 @@ export async function checkSessionAttemptLimit(
   );
 }
 
+/**
+ * The public feedback form, per IP. The token already bounds what a caller can
+ * reach; this stops a script from hammering the endpoint with guessed tokens.
+ */
+export async function checkFeedbackAttemptLimit(
+  ip: string | null,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  return checkHourlyAttemptLimit(
+    FEEDBACK_ATTEMPT_ACTION,
+    ip,
+    "Too many feedback attempts. Please try again later.",
+    now,
+  );
+}
+
 /** Every /api/v1/me read and preference write, per IP. */
 export async function checkMeRequestLimit(
   ip: string | null,
@@ -157,6 +185,45 @@ export async function checkMeRequestLimit(
     now,
     ME_REQUESTS_PER_HOUR,
   );
+}
+
+/**
+ * Inbound WhatsApp bot messages, per phone hash (Phase 7 T1). STOP is handled
+ * before this, so an opt-out is never throttled. A limited message is dropped
+ * silently: replying "too many messages" would amplify the flood.
+ */
+export async function checkWhatsAppInboundLimit(
+  bucketKey: string,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  const sinceIso = new Date(now.getTime() - WHATSAPP_INBOUND_WINDOW_MS).toISOString();
+  const recent = await countRecentRateLimitEvents(WHATSAPP_INBOUND_ACTION, bucketKey, sinceIso);
+
+  if (recent.status === "error") {
+    return botUnavailable();
+  }
+
+  if (recent.data >= WHATSAPP_INBOUND_MESSAGES_PER_MINUTE) {
+    return {
+      status: "error",
+      error: serviceError("RATE_LIMITED", "Too many messages. Please wait a minute.", 429),
+    };
+  }
+
+  const recorded = await recordRateLimitEvent(WHATSAPP_INBOUND_ACTION, bucketKey);
+
+  return recorded.status === "error" ? botUnavailable() : { status: "ok", data: true };
+}
+
+function botUnavailable(): ServiceResult<never> {
+  return {
+    status: "error",
+    error: serviceError(
+      "AUTOMATION_UNAVAILABLE",
+      "The WhatsApp assistant is unavailable right now.",
+      503,
+    ),
+  };
 }
 
 /**

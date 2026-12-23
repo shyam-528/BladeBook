@@ -31,9 +31,38 @@
  * - A10 is once per affected appointment and absence, and once per absence and
  *   owner contact for the summary.
  * - A22 is once per staff member and shop-local day.
+ *
+ * ## Retention and marketing keys (Phase 7 T3)
+ *
+ * - A15 is once per completed appointment.
+ * - A16 is once per feedback and owner/desk contact.
+ * - A17/A18 are once per customer and last completed visit: a new visit starts
+ *   a new cycle, and a customer who never returns is not nudged again.
+ * - A19 is once per festival date and customer.
+ *
+ * ## Operations keys (Phase 7 T4)
+ *
+ * - A14 is once per shop day and owner contact; A25 once per ISO week and
+ *   owner contact.
+ * - A24 carries the open reorder-alert id: one alert per low-stock episode, a
+ *   new id after a restock, so the next drop alerts again.
+ * - A26 carries the failure signature and its hour bucket (and the configured
+ *   recipient slot), so a broken job alerts at most once per signature and hour.
+ *
+ * The prefixes are exported too: the SQL candidate functions anti-join on
+ * `prefix:...` so already-queued messages drop out and the scan makes progress.
  */
 
 const RULE_CODE = /^[a-z][a-z0-9_]*$/;
+
+/** The stable first segment of each retention dedupe key (see messageKeys). */
+export const messageKeyPrefixes = {
+  thankYouReview: "a15_thank_you_review",
+  complaintAlert: "a16_complaint_alert",
+  rebookingNudge: "a17_rebooking_nudge",
+  winBack: "a18_win_back",
+  festivalGreeting: "a19_festival_greeting",
+} as const;
 
 /** The rule code at the start of a dedupe key, or null. */
 export function ruleCodeFromDedupeKey(dedupeKey: string): string | null {
@@ -90,6 +119,41 @@ export const messageKeys = {
     `a10_barber_absence:${appointmentId}:${absenceKey}`,
   barberAbsenceOwner: (absenceKey: string, contactId: string): string =>
     `a10_barber_absence_owner:${absenceKey}:${contactId}`,
+  thankYouReview: (appointmentId: string): string =>
+    `${messageKeyPrefixes.thankYouReview}:${appointmentId}`,
+  complaintAlert: (feedbackId: string, contactId: string): string =>
+    `${messageKeyPrefixes.complaintAlert}:${feedbackId}:${contactId}`,
+  rebookingNudge: (customerId: string, lastAppointmentId: string): string =>
+    `${messageKeyPrefixes.rebookingNudge}:${customerId}:${lastAppointmentId}`,
+  winBack: (customerId: string, lastAppointmentId: string): string =>
+    `${messageKeyPrefixes.winBack}:${customerId}:${lastAppointmentId}`,
+  festivalGreeting: (festivalDate: string, customerId: string): string =>
+    `${messageKeyPrefixes.festivalGreeting}:${festivalDate}:${customerId}`,
+  loyalty: (customerId: string, appointmentId: string): string =>
+    `a20_loyalty:${customerId}:${appointmentId}`,
+  referral: (referralId: string, customerId: string): string =>
+    `a21_referral:${referralId}:${customerId}`,
   staffSchedule: (staffId: string, date: string): string =>
     `a22_staff_schedule:${staffId}:${date}`,
+  // -- Operations (Phase 7 T4) ----------------------------------------------
+  /** A14: once per shop day and owner contact. */
+  dailyCashUp: (dateKey: string, contactId: string): string =>
+    `a14_daily_cash_up:${dateKey}:${contactId}`,
+  /**
+   * A24: once per low-stock episode and owner contact. The alert id is the
+   * open reorder-alert row, so a product that stays low is one message and a
+   * restock followed by a new drop is a new episode with a new key.
+   */
+  lowStock: (productId: string, alertId: string, contactId: string): string =>
+    `a24_low_stock:${productId}:${alertId}:${contactId}`,
+  /** A25: once per ISO week and owner contact. */
+  weeklyReport: (weekKey: string, contactId: string): string =>
+    `a25_weekly_report:${weekKey}:${contactId}`,
+  /** A26: once per failure signature, hour bucket and recipient. */
+  systemWatch: (
+    kind: string,
+    signature: string,
+    bucket: string,
+    contactId: string,
+  ): string => `a26_system_watch:${kind}:${signature}:${bucket}:${contactId}`,
 } as const;

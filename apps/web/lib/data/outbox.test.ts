@@ -194,6 +194,18 @@ describe("scrubOutboxPayload", () => {
     });
   });
 
+  it("redacts the A15 feedback token in a path segment", () => {
+    expect(
+      scrubOutboxPayload({
+        feedback_url: "https://example.test/feedback/abcdefghijklmnopqrstuvwx",
+        google_review_line: "Leave a Google review too: https://g.page/r/example/review",
+      }),
+    ).toEqual({
+      feedback_url: "https://example.test/feedback/[redacted]",
+      google_review_line: "Leave a Google review too: https://g.page/r/example/review",
+    });
+  });
+
   it("leaves a token-free payload unchanged in value", () => {
     const payload = { appointmentId: "appointment-1", staff_name: "Barber A", count: 2 };
 

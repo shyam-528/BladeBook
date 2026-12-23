@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NotificationRequest } from "./notifier";
-import { selectNotifier } from "./notifier-factory";
+import { selectNotifier, selectTextReplier } from "./notifier-factory";
 
 const REQUEST: NotificationRequest = {
   channel: "whatsapp",
@@ -87,5 +87,45 @@ describe("selectNotifier", () => {
       "whatsapp",
       "email",
     ]);
+  });
+});
+
+describe("selectTextReplier", () => {
+  const TEXT = { recipient: "+919876543210", body: "Menu", idempotencyKey: "wamid.1:1" };
+
+  it("uses the fake in development and test, with a masked log", async () => {
+    const log = vi.fn();
+    const development = selectTextReplier({ NODE_ENV: "development", ...REAL_ENV }, { log });
+
+    expect(development.channels).toEqual(["whatsapp"]);
+    await development.sendText(TEXT);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("[fake-notifier]"));
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("Menu"));
+    expect(selectTextReplier({ NODE_ENV: "test" }, { log: vi.fn() }).channels).toEqual([
+      "whatsapp",
+    ]);
+  });
+
+  it("builds the WhatsApp replier only when it is configured outside development", () => {
+    expect(
+      selectTextReplier({
+        NODE_ENV: "production",
+        WHATSAPP_TOKEN: "test-token",
+        WHATSAPP_PHONE_NUMBER_ID: "1234567890",
+      }).channels,
+    ).toEqual(["whatsapp"]);
+    expect(selectTextReplier({ NODE_ENV: "production" }).channels).toEqual([]);
+    expect(
+      selectTextReplier({ NODE_ENV: "production", WHATSAPP_TOKEN: "test-token" }).channels,
+    ).toEqual([]);
+  });
+
+  it("fails closed in a production-like environment without configuration", async () => {
+    const replier = selectTextReplier({ NODE_ENV: "staging" });
+
+    expect(replier.channels).toEqual([]);
+    await expect(replier.sendText(TEXT)).resolves.toEqual(
+      expect.objectContaining({ status: "failed", retryable: false, code: "not_configured" }),
+    );
   });
 });

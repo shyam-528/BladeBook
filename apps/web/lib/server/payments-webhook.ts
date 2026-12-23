@@ -30,6 +30,7 @@ import { receiptNumberFor } from "@/lib/domain/receipt";
 import { selectPaymentProvider } from "@/lib/integrations/payments";
 import { type PaymentProvider } from "@/lib/integrations/payments/types";
 import { enqueueBookingConfirmation } from "@/lib/server/booking-automation";
+import { redeemCouponAfterConfirm } from "@/lib/server/coupons";
 import { buildReceiptForPayment, settlePaymentSuccess } from "@/lib/server/payments";
 
 /**
@@ -326,6 +327,12 @@ async function handlePaymentCaptured(
           customerId: payment.customerId,
           now,
         });
+      }
+
+      // The booking is confirmed (now or earlier): count its coupon
+      // redemption if one was applied. Exactly once by the guarded marker.
+      if (payment.appointmentId !== null) {
+        await redeemCouponAfterConfirm(payment.appointmentId, now);
       }
 
       const receipt = await buildReceiptForPayment(payment.id, now);

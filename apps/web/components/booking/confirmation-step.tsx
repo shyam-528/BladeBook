@@ -79,6 +79,16 @@ export function ConfirmationStep({
             </li>
           ))}
         </ul>
+        {booking.discountPaise > 0 ? (
+          <p className="flex justify-between gap-4 text-small text-oxblood">
+            <span>
+              {booking.couponCode === null
+                ? t("booking.done.discountFallback")
+                : t("booking.done.discount", { code: booking.couponCode })}
+            </span>
+            <span className="tabular-nums">-{formatPaise(booking.discountPaise)}</span>
+          </p>
+        ) : null}
         <p className="flex justify-between gap-4 border-t border-border pt-2 text-label font-medium">
           <span>{t("booking.done.total")}</span>
           <span className="tabular-nums">{formatPaise(booking.pricePaise)}</span>

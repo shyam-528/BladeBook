@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { AppointmentCard } from "@/components/account/appointment-card";
 import { CancelDialog } from "@/components/account/cancel-dialog";
+import { LoyaltySection } from "@/components/account/loyalty-section";
 import { PreferencesForm } from "@/components/account/preferences-form";
 import { RescheduleDialog } from "@/components/account/reschedule-dialog";
 import { SignInForm, type CustomerSession } from "@/components/account/sign-in-form";
@@ -265,6 +266,8 @@ export function MyBookings({ notice: initialNotice }: MyBookingsProps = {}) {
           </section>
         </>
       ) : null}
+
+      <LoyaltySection token={session.token} onSessionInvalid={handleSessionInvalid} />
 
       <PreferencesForm token={session.token} onSessionInvalid={handleSessionInvalid} />
 

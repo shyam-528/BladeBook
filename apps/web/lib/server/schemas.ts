@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_FEEDBACK_COMMENT_LENGTH } from "@/lib/automation/retention";
 import { OTP_PURPOSES } from "@/lib/server/otp-purpose";
 import {
   MAX_AVAILABILITY_DAYS,
@@ -267,10 +268,39 @@ export const confirmBookingSchema = z.object({
   mobile,
   otpCode,
   fullName: z.string().trim().min(1).max(120).optional(),
+  // Optional coupon from the confirm step; the server validates and prices it.
+  couponCode: z.string().trim().min(1).max(40).optional(),
   consent: consentSchema,
 });
 
 export type ConfirmBookingBody = z.infer<typeof confirmBookingSchema>;
+
+/** `POST /api/v1/coupons/validate`: quote a code against a hold. */
+export const validateCouponSchema = z.object({
+  holdId: z.uuid(),
+  code: z.string().trim().min(1).max(40),
+});
+
+export type ValidateCouponBody = z.infer<typeof validateCouponSchema>;
+
+/** `POST /api/v1/me/referrals`: a friend's mobile, normalised like booking. */
+export const submitReferralSchema = z.object({
+  friendMobile: mobile,
+});
+
+export type SubmitReferralBody = z.infer<typeof submitReferralSchema>;
+
+/**
+ * `POST /api/v1/feedback`: the private rating form. The token is the bearer
+ * credential from the A15 link; the rating is 1-5 and the comment optional.
+ */
+export const submitFeedbackSchema = z.object({
+  token: z.string().trim().min(1).max(128),
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(MAX_FEEDBACK_COMMENT_LENGTH).optional(),
+});
+
+export type SubmitFeedbackBody = z.infer<typeof submitFeedbackSchema>;
 
 /**
  * `POST /api/v1/payments`: which appointment to pay for. The amount, purpose

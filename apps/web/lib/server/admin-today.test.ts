@@ -27,6 +27,7 @@ const queueServer = vi.hoisted(() => ({
   projectNextWalkin: vi.fn(),
   scanQueueUpdates: vi.fn(),
 }));
+const loyaltyServer = vi.hoisted(() => ({ recordCompletedVisit: vi.fn() }));
 const catalogue = vi.hoisted(() => ({
   getServiceCatalogue: vi.fn(),
   getStaffCatalogue: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock("@/lib/data/booking", () => bookingData);
 vi.mock("@/lib/server/holds", () => holds);
 vi.mock("@/lib/server/booking-automation", () => bookingAutomation);
 vi.mock("@/lib/server/queue", () => queueServer);
+vi.mock("@/lib/server/loyalty", () => loyaltyServer);
 vi.mock("@/lib/server/catalogue", () => catalogue);
 
 import { queueTicket } from "@/lib/domain/queue";
@@ -179,6 +181,12 @@ beforeEach(() => {
 
   holds.createHold.mockResolvedValue({ status: "ok", data: HOLD });
   bookingAutomation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
+  loyaltyServer.recordCompletedVisit.mockResolvedValue({
+    appointmentId: APPOINTMENT_ID,
+    earn: "inserted",
+    reward: "none",
+    referral: "none",
+  });
   queueServer.projectNextWalkin.mockResolvedValue({
     status: "ok",
     data: { entryId: QUEUE_ID, ticket: "000001", staffId: "staff-barber", waitMinutes: 5 },
@@ -371,6 +379,7 @@ describe("changeAppointmentStatus", () => {
     expect(todayData.updateAppointmentProgress).toHaveBeenCalledWith(
       expect.objectContaining({ to: "completed", timestampColumn: "completed_at" }),
     );
+    expect(loyaltyServer.recordCompletedVisit).toHaveBeenCalledWith(APPOINTMENT_ID, NOW);
   });
 
   it("denies a barber another barber's appointment without writing", async () => {

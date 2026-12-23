@@ -57,8 +57,7 @@ function appointments(overrides: Partial<MyAppointments> = {}): MyAppointments {
 function preferences(granted: {
   bookingMessages: boolean;
   marketingMessages: boolean;
-}): MyPreferences {
-  const consent = (value: boolean) => ({
+}): MyPreferences {  const consent = (value: boolean) => ({
     granted: value,
     grantedAt: value ? "2026-12-01T05:00:00.000Z" : null,
     revokedAt: null,
@@ -95,6 +94,30 @@ const availability: AvailabilityResponse = {
   ],
   anyBarber: [{ startsAt: "2026-12-16T06:00:00.000Z", staffId: barberAId }],
 };
+
+function loyaltyCard(overrides: Record<string, unknown> = {}) {
+  return {
+    customer: { fullName: "Asha", mobile: "9876543210" },
+    timeZone: "Asia/Kolkata",
+    balance: 3,
+    stamps: 3,
+    stampsRequired: 10,
+    lifetimeVisits: 3,
+    rewardsEarned: 0,
+    recent: [
+      {
+        id: "ledger-1",
+        kind: "earn",
+        points: 1,
+        reason: "completed_visit",
+        appointmentId: "b0000000-0000-4000-8000-000000000002",
+        createdAt: "2026-11-01T05:45:00.000Z",
+      },
+    ],
+    referral: { invited: 0, rewarded: 0, joinedByReferral: false },
+    ...overrides,
+  };
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -144,6 +167,8 @@ function mockFetch(overrides: Routes = {}) {
       init?.method === "PATCH"
         ? json({ data: preferences({ bookingMessages: true, marketingMessages: true }) })
         : json({ data: preferences({ bookingMessages: true, marketingMessages: false }) }),
+    "/api/v1/me/loyalty": () => json({ data: loyaltyCard() }),
+    "/api/v1/me/referrals": () => json({ data: { submitted: true } }, 201),
     "/api/v1/services": () => json({ data: { services: [haircut], timeZone: "Asia/Kolkata" } }),
     "/api/v1/availability": () => json({ data: availability }),
     ...overrides,
@@ -299,6 +324,59 @@ describe("My bookings", () => {
     expect(JSON.parse(String((patch?.[1] as RequestInit | undefined)?.body))).toEqual({
       consents: { bookingMessages: true, marketingMessages: true },
     });
+  });
+
+  it("shows the server loyalty card and submits a friend referral", async () => {
+    storeSession();
+    const fetchMock = mockFetch();
+    render(<MyBookings />);
+
+    expect(await screen.findByText("3 of 10 stamps")).toBeInTheDocument();
+    expect(screen.getByText("Visit stamp")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Friend's mobile number"), {
+      target: { value: "9123456780" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send referral" }));
+
+    expect(
+      await screen.findByText(
+        "Thanks! We'll credit you both after your friend's first paid visit.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+
+    const post = fetchMock.mock.calls.find(
+      (call) =>
+        String(call[0]) === "/api/v1/me/referrals" &&
+        (call[1] as RequestInit | undefined)?.method === "POST",
+    );
+
+    expect(JSON.parse(String((post?.[1] as RequestInit | undefined)?.body))).toEqual({
+      friendMobile: "9123456780",
+    });
+  });
+
+  it("shows an honest empty loyalty state", async () => {
+    storeSession();
+    mockFetch({
+      "/api/v1/me/loyalty": () =>
+        json({
+          data: loyaltyCard({
+            balance: 0,
+            stamps: 0,
+            lifetimeVisits: 0,
+            rewardsEarned: 0,
+            recent: [],
+          }),
+        }),
+    });
+    render(<MyBookings />);
+
+    expect(
+      await screen.findByText("No stamps yet. Your first completed visit starts the card."),
+    ).toBeInTheDocument();
   });
 
   it("returns to sign-in when the session has expired", async () => {

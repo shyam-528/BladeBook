@@ -97,6 +97,53 @@ describe("messageKeys", () => {
       messageKeys.staffSchedule("staff-1", "2026-12-21"),
     );
   });
+
+  it("names the retention messages once per visit, feedback or festival", () => {
+    expect(messageKeys.thankYouReview("appointment-1")).toBe(
+      "a15_thank_you_review:appointment-1",
+    );
+    expect(messageKeys.complaintAlert("feedback-1", "owner-1")).toBe(
+      "a16_complaint_alert:feedback-1:owner-1",
+    );
+    expect(messageKeys.rebookingNudge("customer-1", "appointment-1")).toBe(
+      "a17_rebooking_nudge:customer-1:appointment-1",
+    );
+    // A new visit starts a new cycle; the same visit never nudges twice.
+    expect(messageKeys.rebookingNudge("customer-1", "appointment-2")).not.toBe(
+      messageKeys.rebookingNudge("customer-1", "appointment-1"),
+    );
+    expect(messageKeys.winBack("customer-1", "appointment-1")).toBe(
+      "a18_win_back:customer-1:appointment-1",
+    );
+    expect(messageKeys.festivalGreeting("2027-01-14", "customer-1")).toBe(
+      "a19_festival_greeting:2027-01-14:customer-1",
+    );
+    expect(messageKeys.festivalGreeting("2027-01-15", "customer-1")).not.toBe(
+      messageKeys.festivalGreeting("2027-01-14", "customer-1"),
+    );
+  });
+
+  it("names the operations reports once per day, week, alert episode and failure bucket", () => {
+    expect(messageKeys.dailyCashUp("2026-12-17", "owner-1")).toBe(
+      "a14_daily_cash_up:2026-12-17:owner-1",
+    );
+    expect(messageKeys.dailyCashUp("2026-12-18", "owner-1")).not.toBe(
+      messageKeys.dailyCashUp("2026-12-17", "owner-1"),
+    );
+    expect(messageKeys.weeklyReport("2026-W51", "owner-1")).toBe(
+      "a25_weekly_report:2026-W51:owner-1",
+    );
+    // A new low-stock episode has a new alert id; the same episode never repeats.
+    expect(messageKeys.lowStock("product-1", "alert-1", "owner-1")).toBe(
+      "a24_low_stock:product-1:alert-1:owner-1",
+    );
+    expect(messageKeys.lowStock("product-1", "alert-2", "owner-1")).not.toBe(
+      messageKeys.lowStock("product-1", "alert-1", "owner-1"),
+    );
+    expect(messageKeys.systemWatch("outbox", "boom", "123", "developer")).toBe(
+      "a26_system_watch:outbox:boom:123:developer",
+    );
+  });
 });
 
 describe("bookingChangeKeyPart", () => {

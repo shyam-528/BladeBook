@@ -36,6 +36,7 @@ describe("messageAudience", () => {
     expect(messageAudience("a22_staff_schedule")).toBe("owner");
     expect(messageAudience("a25_weekly_report")).toBe("owner");
     expect(messageAudience("a26_system_watch")).toBe("owner");
+    expect(messageAudience("a11_whatsapp_bot_handoff")).toBe("owner");
     expect(messageAudience("a12_payment_receipt")).toBe("customer");
     expect(messageAudience(null)).toBe("customer");
   });

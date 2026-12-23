@@ -476,6 +476,27 @@ describe("runOutboxWorker", () => {
     expect(summary.sent).toBe(1);
   });
 
+  it("blocks a retention message after a STOP: marketing consent is revoked", async () => {
+    setup({
+      row: { dedupeKey: "a15_thank_you_review:appointment-1", messageKind: "marketing" },
+    });
+    customerData.listConsents.mockResolvedValue({
+      status: "ok",
+      data: [
+        { type: "booking_messages", granted: true },
+        { type: "marketing_messages", granted: false },
+      ],
+    });
+
+    const { summary, notifier } = await run();
+
+    expect(notifier.send).not.toHaveBeenCalled();
+    expect(workerData.markOutboxSkipped).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "marketing_consent_missing" }),
+    );
+    expect(summary.skipped).toBe(1);
+  });
+
   it("retries with exponential backoff and dead-letters after the budget", async () => {
     setup();
     const notifier = createNotifier({

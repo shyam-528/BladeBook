@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotificationRequest } from "./notifier";
 import {
+  MAX_WHATSAPP_TEXT_LENGTH,
   WHATSAPP_API_BASE_URL,
   WHATSAPP_API_VERSION,
   createWhatsAppNotifier,
+  createWhatsAppTextReplier,
   normalizeWhatsAppRecipient,
   type WhatsAppNotifierConfig,
 } from "./whatsapp";
@@ -38,7 +40,10 @@ interface RecordedCall {
   init: RequestInit;
 }
 
-function stubFetch(body: unknown, status = 200): { calls: RecordedCall[]; fetchImpl: typeof fetch } {
+function stubFetch(
+  body: unknown,
+  status = 200,
+): { calls: RecordedCall[]; fetchImpl: typeof fetch } {
   const calls: RecordedCall[] = [];
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(input), init: init ?? {} });
@@ -117,9 +122,7 @@ describe("createWhatsAppNotifier", () => {
   it("omits components for a template without parameters and defaults the language", async () => {
     const { calls, fetchImpl } = stubFetch({ messages: [{ id: "wamid.1" }] });
 
-    await notifier({ fetchImpl }).send(
-      request({ templateVariables: [], language: undefined }),
-    );
+    await notifier({ fetchImpl }).send(request({ templateVariables: [], language: undefined }));
 
     const body = JSON.parse(String(calls[0]?.init.body));
     expect(body.template).toEqual({ name: "a12_payment_receipt", language: { code: "en" } });
@@ -137,7 +140,9 @@ describe("createWhatsAppNotifier", () => {
   it("is all-or-nothing when a parameter is missing", async () => {
     const { calls, fetchImpl } = stubFetch({ messages: [{ id: "wamid.1" }] });
 
-    const result = await notifier({ fetchImpl }).send(request({ variables: { customer_name: "Asha" } }));
+    const result = await notifier({ fetchImpl }).send(
+      request({ variables: { customer_name: "Asha" } }),
+    );
 
     expect(result).toEqual(
       expect.objectContaining({
@@ -256,5 +261,91 @@ describe("createWhatsAppNotifier", () => {
       expect.objectContaining({ status: "failed", code: "channel_not_configured" }),
     );
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe("createWhatsAppTextReplier", () => {
+  function replier(overrides: Partial<WhatsAppNotifierConfig> = {}) {
+    return createWhatsAppTextReplier({
+      token: TOKEN,
+      phoneNumberId: PHONE_NUMBER_ID,
+      ...overrides,
+    });
+  }
+
+  it("posts a free-form text message for the service window", async () => {
+    const { calls, fetchImpl } = stubFetch({ messages: [{ id: "wamid.TEXT" }] });
+
+    const result = await replier({ fetchImpl }).sendText({
+      recipient: "+91 98765 43210",
+      body: "Reply 1 to book.",
+      idempotencyKey: "wamid.IN:1",
+    });
+
+    expect(result).toEqual({ status: "sent", providerMessageId: "wamid.TEXT" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(
+      `${WHATSAPP_API_BASE_URL}/${WHATSAPP_API_VERSION}/${PHONE_NUMBER_ID}/messages`,
+    );
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "919876543210",
+      type: "text",
+      text: { preview_url: false, body: "Reply 1 to book." },
+    });
+  });
+
+  it("rejects an empty body, an oversized body and an invalid recipient before any request", async () => {
+    const { calls, fetchImpl } = stubFetch({ messages: [{ id: "wamid.1" }] });
+    const sender = replier({ fetchImpl });
+
+    for (const request of [
+      { recipient: "+919876543210", body: "   ", idempotencyKey: "k1" },
+      {
+        recipient: "+919876543210",
+        body: "x".repeat(MAX_WHATSAPP_TEXT_LENGTH + 1),
+        idempotencyKey: "k2",
+      },
+      { recipient: "owner@example.test", body: "Hello", idempotencyKey: "k3" },
+    ]) {
+      await expect(sender.sendText(request)).resolves.toEqual(
+        expect.objectContaining({ status: "failed", retryable: false }),
+      );
+    }
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it("maps provider failures without leaking the token", async () => {
+    const { fetchImpl } = stubFetch(
+      { error: { message: `Invalid token ${TOKEN}`, code: 190 } },
+      401,
+    );
+
+    const result = await replier({ fetchImpl }).sendText({
+      recipient: "+919876543210",
+      body: "Hello",
+      idempotencyKey: "k1",
+    });
+
+    expect(result).toEqual(
+      expect.objectContaining({ status: "failed", retryable: false, code: "provider_auth" }),
+    );
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  it("treats a network error as uncertain", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+
+    await expect(
+      replier({ fetchImpl }).sendText({
+        recipient: "+919876543210",
+        body: "Hello",
+        idempotencyKey: "k1",
+      }),
+    ).resolves.toEqual(expect.objectContaining({ status: "uncertain" }));
   });
 });

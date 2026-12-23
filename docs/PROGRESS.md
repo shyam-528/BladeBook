@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 6 - Admin dashboard - COMPLETE, waiting for developer approval
+Current phase: Phase 7 - Retention, bot and operations (in progress)
 
 ## Phase 4 plan
 
@@ -34,9 +34,20 @@ Acceptance: with a fake clock every trigger fires once at the right time; cancel
 - T5: Template text document for approval - done. docs/MESSAGE-TEMPLATES.md: all 14 seeded templates (body, ordered variables, utility category), Meta submission checklist, later-phase automation list, OWNER INPUT NEEDED items. Found: 7 bodies end with a parameter (Meta rejection risk), provider_template_name unset, no Tamil rows.
 - T6: Fake-clock verification and fix round - done. The tester found 2 real defects (A22 never fired because PostgREST `HH:MM:SS` times were rejected; enqueue payload keys did not match snake_case template placeholders). Fixed: time parsing accepts `HH:MM:SS`/fractional seconds, payload keys unified with the seeded templates' variables, closing text added to the 7 template bodies that ended with a parameter, A13 grammar corrected. Re-verified: fake-clock integration suite 10/10 against a real DB, 1259 unit tests reported passing, all 9 SQL suites pass (25 migrations at that point). The retry-budget question was later resolved in T7: the effective budget is now one initial send + three retries.
 
+## Phase 7 - Retention, bot and operations (in progress)
+
+Plan: T1 inbound WhatsApp webhook + STOP + A11 bot, T2 loyalty/referral/coupons, T3 marketing A15-A19, T4 operations A14/A23-A26, T5 inventory + reports, T6 tester + reviewer.
+Acceptance (PHASES.md): opted-out customers get no marketing; quiet hours and caps are tested; report totals match the payment records.
+
+- T1: Inbound WhatsApp webhook, STOP handling and A11 bot - done. Raw-body X-Hub-Signature-256 verification, per-item webhook_events de-dup, delivery status recording, STOP/UNSUBSCRIBE revokes marketing consent (booking messages kept) with consent row + audit, deterministic menu bot (book -> hold + website link, change/cancel -> my-bookings, prices, hours, human hand-off) with 24 h window and per-phone rate limit; migration `20261223100000_whatsapp_inbound_bot.sql`; 2217 tests. Gap: /book cannot adopt the bot-created hold yet.
+- T2: Loyalty (A20), referral (A21), coupon application - done. One earn per completed visit (idempotent), 10th-visit reward from the ledger, both-side referral credit on the friend's first paid visit with self/duplicate blocked, server-side coupon quote with exactly-once redemption and discounted snapshots; migration `20261224100000_loyalty_referrals_coupons.sql`; 2297 tests. Open owner input: reward values.
+- T3: Marketing automations A15-A19 - done. A15 (+2 h, same Google review link for all, no rating filter), feedback page with hashed bearer token feeding A16 owner alert, A17 at 21 days, A18 at 60 days with expiry, A19 festival-only (no birthday column). All customer rows are marketing-gated (opt-in, quiet hours, cap, STOP). 5 templates/rules seeded; migration `20261225100000_retention_marketing_automation.sql`; 2365 tests. OWNER INPUT NEEDED: google_review_url, win_back_coupon_code, festival_greeting.
+- T4: Operations automations A14/A23/A24/A25/A26 - done. Closing-time cash-up to owner contacts, calendar-sync scan behind a CalendarIntegration (fake + documented Google stub, external ids persisted), low-stock alerts with a reorder list, Monday weekly report, system-watch alerts with a Today dashboard card (backups explicitly not implemented). Owner reports are utility, deduped per day/week/signature, migration `20261226100000_operations_automations.sql`, SQL suite, 2444 tests.
+- **Paused after T4 (developer request).** Remaining: T5 inventory + reports screens, T6 tester + reviewer, then final checks and approval.
+
 ## Next
 
-- Developer approval of Phase 6, then Phase 7 (retention, bot and operations) after `/phase 7`.
+- Resume with T5 when the developer says so.
 - Full project history for continuation: docs/PROJECT-HANDOFF.md.
 
 ## Developer decision needed

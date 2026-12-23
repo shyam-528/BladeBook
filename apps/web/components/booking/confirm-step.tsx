@@ -13,8 +13,9 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import type { BookingDetails } from "@/lib/server/bookings";
 import type { CatalogueService } from "@/lib/server/catalogue";
+import type { CouponQuote } from "@/lib/server/coupons";
 import type { HoldResponse } from "@/lib/server/holds";
-import { apiPost, type ApiFailure } from "@/lib/api-client";
+import { apiPost, bearer, type ApiFailure } from "@/lib/api-client";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
 import { t } from "@/lib/messages";
 import { formatPaise } from "@/lib/money";
@@ -106,6 +107,31 @@ function failureToConfirmError(failure: ApiFailure): FormError {
   }
 }
 
+function failureToCouponError(failure: ApiFailure): string {
+  switch (failure.code) {
+    case "COUPON_NOT_FOUND":
+      return t("booking.confirm.couponNotFound");
+    case "COUPON_INACTIVE":
+      return t("booking.confirm.couponInactive");
+    case "COUPON_NOT_STARTED":
+      return t("booking.confirm.couponNotStarted");
+    case "COUPON_EXPIRED":
+      return t("booking.confirm.couponExpired");
+    case "COUPON_MIN_ORDER":
+      return t("booking.confirm.couponMinOrder");
+    case "COUPON_USAGE_LIMIT":
+      return t("booking.confirm.couponUsageLimit");
+    case "COUPON_INVALID":
+      return t("booking.confirm.couponInvalid");
+    case "RATE_LIMITED":
+      return t("booking.confirm.errorRateLimited");
+    case "NETWORK_ERROR":
+      return t("booking.confirm.errorNetwork");
+    default:
+      return t("booking.confirm.couponErrorGeneric");
+  }
+}
+
 /**
  * Step 3 (docs/UX-JOURNEYS.md §4.3): OTP, summary, the two separate consents
  * and the pay-at-shop note. The OTP is verified by the confirm request - there
@@ -136,9 +162,14 @@ export function ConfirmStep({
   const [marketingMessages, setMarketingMessages] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const [resendIn, startCooldown] = useResendCooldown();
+  const [couponCode, setCouponCode] = useState("");
+  const [couponQuote, setCouponQuote] = useState<CouponQuote | null>(null);
+  const [couponChecking, setCouponChecking] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
 
   const mobileValid = /^\d{10}$/.test(mobile);
   const canConfirm = otpSent && otpCode.length === 6 && mobileValid && !confirming && !holdExpired;
+  const payablePaise = Math.max(0, hold.pricePaise - (couponQuote?.discountPaise ?? 0));
 
   async function sendCode() {
     if (!mobileValid) {
@@ -162,6 +193,34 @@ export function ConfirmStep({
     }
   }
 
+  async function applyCoupon() {
+    const code = couponCode.trim();
+
+    if (code.length === 0) {
+      return;
+    }
+
+    setCouponChecking(true);
+    setCouponError(null);
+
+    const result = await apiPost<CouponQuote>(
+      "/api/v1/coupons/validate",
+      { holdId: hold.id, code },
+      { headers: bearer(hold.manageToken) },
+    );
+
+    setCouponChecking(false);
+
+    if (result.ok) {
+      setCouponQuote(result.data);
+      setCouponCode(result.data.code);
+      return;
+    }
+
+    setCouponQuote(null);
+    setCouponError(failureToCouponError(result));
+  }
+
   async function confirmBooking() {
     setError(null);
     setConfirming(true);
@@ -172,6 +231,7 @@ export function ConfirmStep({
       mobile,
       otpCode,
       ...(fullName.trim().length > 0 ? { fullName: fullName.trim() } : {}),
+      ...(couponQuote === null ? {} : { couponCode: couponQuote.code }),
       consent: { bookingMessages, marketingMessages },
     });
 
@@ -362,7 +422,68 @@ export function ConfirmStep({
               {t("booking.confirm.summaryDuration", { minutes: hold.durationMinutes })}
             </dd>
           </div>
+          {couponQuote !== null ? (
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted-foreground">
+                {t("booking.confirm.couponAppliedLabel", { code: couponQuote.code })}
+              </dt>
+              <dd className="tabular-nums text-oxblood">-{formatPaise(couponQuote.discountPaise)}</dd>
+            </div>
+          ) : null}
+          <div className="flex justify-between gap-4 border-t border-border pt-1 font-medium">
+            <dt>{t("booking.confirm.totalLabel")}</dt>
+            <dd className="tabular-nums">{formatPaise(payablePaise)}</dd>
+          </div>
         </dl>
+
+        <div className="flex flex-col gap-2">
+          <label htmlFor="booking-coupon" className="text-label font-medium text-foreground">
+            {t("booking.confirm.couponLabel")}
+          </label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="booking-coupon"
+              type="text"
+              autoComplete="off"
+              autoCapitalize="characters"
+              maxLength={40}
+              value={couponCode}
+              aria-describedby="booking-coupon-hint booking-coupon-status"
+              aria-invalid={couponError !== null}
+              onChange={(event) => {
+                setCouponCode(event.target.value.toUpperCase());
+                setCouponQuote(null);
+                setCouponError(null);
+              }}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={applyCoupon}
+              disabled={couponChecking || couponCode.trim().length === 0}
+            >
+              {couponChecking ? <Spinner label="" /> : null}
+              {couponChecking ? t("booking.confirm.couponChecking") : t("booking.confirm.couponApply")}
+            </Button>
+          </div>
+          <p id="booking-coupon-hint" className="text-caption text-muted-foreground">
+            {t("booking.confirm.couponHint")}
+          </p>
+          <div id="booking-coupon-status" aria-live="polite">
+            {couponQuote !== null ? (
+              <p className="text-small text-foreground">
+                {t("booking.confirm.couponApplied", {
+                  code: couponQuote.code,
+                  discount: formatPaise(couponQuote.discountPaise),
+                  total: formatPaise(couponQuote.totalPaise),
+                })}
+              </p>
+            ) : couponError !== null ? (
+              <p className="text-small text-destructive">{couponError}</p>
+            ) : null}
+          </div>
+        </div>
+
         <p className="text-caption text-muted-foreground">
           {t("booking.confirm.summaryPolicy")}{" "}
           <a href="/policies/cancellation" className="underline underline-offset-4">

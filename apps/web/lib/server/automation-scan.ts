@@ -24,6 +24,17 @@ import {
   type OperationScanSummary,
 } from "./operations-scan";
 import { scanQueueUpdates, type QueueUpdateScanSummary } from "./queue";
+import { scanVisitRewards, type VisitRewardScanSummary } from "./loyalty";
+import {
+  emptyRetentionSummary,
+  scanRetentionAutomations,
+  type RetentionScanSummary,
+} from "./retention";
+import {
+  emptyOperationsSummary,
+  scanOperationsAutomations,
+  type OperationsAutomationSummary,
+} from "./operations-reports";
 
 /**
  * Due-automation scan (Phase 5 T3).
@@ -107,6 +118,12 @@ export interface AutomationScanSummary {
   queueUpdates: QueueUpdateScanSummary;
   /** A22 each barber's appointments for the day, 30 min before opening. */
   staffSchedule: OperationScanSummary;
+  /** A20/A21 healing: missing stamps, rewards and referral credits. */
+  loyalty: VisitRewardScanSummary;
+  /** A15/A17/A18/A19 marketing scans (A16 fires from the feedback submit). */
+  retention: RetentionScanSummary;
+  /** A14/A23/A24/A25/A26 operations: reports, low stock, system watch, calendar. */
+  operations: OperationsAutomationSummary;
 }
 
 export interface RunAutomationScanInput {
@@ -426,6 +443,29 @@ export async function runDueAutomationScan(
   const lateAlerts = await scanLateAlerts({ now, batchSize });
   const queueUpdates = await scanQueueUpdates(now);
   const staffSchedule = await scanStaffSchedule({ now, batchSize });
+  const loyaltyScan = await scanVisitRewards({ now, batchSize });
+  const loyalty: VisitRewardScanSummary =
+    loyaltyScan.status === "ok"
+      ? loyaltyScan.data
+      : {
+          scannedVisits: 0,
+          earned: 0,
+          rewards: 0,
+          scannedReferrals: 0,
+          referralsCredited: 0,
+          failed: 0,
+          unavailable: true,
+        };
+  // A retention failure is counted in its own summary; it never stops the
+  // booking scans or the outbox drain.
+  const retention: RetentionScanSummary = await scanRetentionAutomations({
+    now,
+    batchSize,
+  }).catch(() => emptyRetentionSummary());
+  // Same rule for operations: a failure is counted in its own summary.
+  const operations = await scanOperationsAutomations({ now, batchSize }).catch(
+    emptyOperationsSummary,
+  );
 
   return {
     status: "ok",
@@ -436,6 +476,9 @@ export async function runDueAutomationScan(
       lateAlerts,
       queueUpdates,
       staffSchedule,
+      loyalty,
+      retention,
+      operations,
     },
   };
 }

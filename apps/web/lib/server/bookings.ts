@@ -32,8 +32,7 @@ import {
 import { loadBookingContext } from "@/lib/server/booking-context";
 import { depositForCustomer } from "@/lib/server/deposit";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
-import { verifyManageToken } from "@/lib/server/manage-token";
-import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
+import { verifyManageToken } from "@/lib/server/manage-token";import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
 import {
   refundForCancellation,
   resumePaymentForAppointment,
@@ -42,6 +41,7 @@ import {
   type PaymentSummary,
 } from "@/lib/server/payments";
 import { offerFreedSlot } from "@/lib/server/queue";
+import { applyCouponToBooking, redeemCouponAfterConfirm } from "@/lib/server/coupons";
 import { absoluteUrl } from "@/lib/seo";
 import { requireSession } from "@/lib/server/session";
 import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/validation";
@@ -85,6 +85,8 @@ export interface ConfirmBookingRequest {
   mobile: string;
   otpCode: string;
   fullName?: string;
+  /** Optional coupon typed on the confirm step; validated on the server. */
+  couponCode?: string;
   consent: ConfirmConsent;
 }
 
@@ -104,6 +106,9 @@ export interface BookingDetails {
   staffId: string;
   staffName: string | null;
   pricePaise: number;
+  /** Discount already applied to pricePaise (0 without a coupon). */
+  discountPaise: number;
+  couponCode: string | null;
   durationMinutes: number;
   services: BookingServiceLine[];
   customer: { fullName: string; mobile: string };
@@ -158,6 +163,9 @@ export async function confirmBooking(
   // Idempotent retry: the booking already exists, so return it unchanged.
   // No OTP is checked or consumed twice.
   if (appointment.status === "confirmed") {
+    // A coupon booked earlier may still need its redemption counted; the
+    // database function is a no-op once it was.
+    await redeemCouponAfterConfirm(appointment.id, now);
     return managedDetails(appointment, request.manageToken, undefined, now);
   }
 
@@ -263,13 +271,39 @@ export async function confirmBooking(
     }
   }
 
+  // Coupon: the code is only a hint. The coupon row, the hold price and now
+  // are read here, the discount is computed on the server, and the stored
+  // snapshot is written once (a retry gets the stored answer). An invalid code
+  // stops the confirm before anything is charged or booked.
+  const coupon = await applyCouponToBooking({
+    appointmentId: appointment.id,
+    code: request.couponCode,
+    now,
+  });
+
+  if (coupon.status === "error") {
+    return coupon;
+  }
+
+  let pricedAppointment = appointment;
+
+  if (coupon.data !== null) {
+    const refreshed = await findAppointmentById(appointment.id);
+
+    if (refreshed.status === "error" || refreshed.data === null) {
+      return internalError();
+    }
+
+    pricedAppointment = refreshed.data;
+  }
+
   // Pay at shop is the default; a payment is only due for the A8 deposit or
   // when the owner turned on prepayment. When it is due the appointment stays
   // HELD (never confirmed here) until the signature-verified webhook confirms
   // the payment (docs/SPEC.md §2 rule 6). The browser only receives the
   // provider's hosted link.
   const started = await startPaymentForHeldAppointment({
-    appointment,
+    appointment: pricedAppointment,
     customer: customer.data,
     now,
   });
@@ -342,6 +376,7 @@ export async function confirmBooking(
   if (confirmedByThisRequest) {
     // The RPC already queued A1 atomically with the confirm; do not enqueue
     // a second time here.
+    await redeemCouponAfterConfirm(appointment.id, now);
     return detailsWithManageToken(confirmedRow, request.manageToken, customer.data, now);
   }
 
@@ -529,7 +564,11 @@ async function rescheduleAppointmentRow(
     (sum, line) => sum + line.durationMinutes * line.quantity,
     0,
   );
-  const pricePaise = lines.reduce((sum, line) => sum + line.pricePaise * line.quantity, 0);
+  const pricePaise = Math.max(
+    0,
+    lines.reduce((sum, line) => sum + line.pricePaise * line.quantity, 0) -
+      (appointment.discountPaise ?? 0),
+  );
 
   const targetStart = new Date(startsAtMs);
   const context = await loadBookingContext(
@@ -1177,6 +1216,8 @@ async function detailsFor(
       staffId: appointment.staffId,
       staffName: staffName.data,
       pricePaise: appointment.pricePaise,
+      discountPaise: appointment.discountPaise ?? 0,
+      couponCode: appointment.couponCode ?? null,
       durationMinutes: appointment.durationMinutes,
       services: services.data.map((line) => ({
         name: line.serviceName,

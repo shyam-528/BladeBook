@@ -163,6 +163,11 @@ export interface EnqueueNotificationInput {
   payload: Record<string, unknown>;
   /** ISO instant; the worker only sends at or after it. */
   scheduledAt: string;
+  /**
+   * Utility (booking/service) by default. Marketing rows need the separate
+   * marketing opt-in, quiet hours and the monthly cap (worker policy).
+   */
+  messageKind?: "utility" | "marketing";
 }
 
 /**
@@ -190,6 +195,7 @@ export async function enqueueNotification(
         recipient: input.recipient,
         payload: input.payload,
         scheduled_at: input.scheduledAt,
+        message_kind: input.messageKind ?? "utility",
       })
       .select("id")
       .single();

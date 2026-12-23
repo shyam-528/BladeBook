@@ -6,9 +6,10 @@ import { confirmBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
 /**
  * POST /api/v1/bookings
  *
- * Body: { holdId, manageToken, mobile, otpCode, consent, fullName? }.
+ * Body: { holdId, manageToken, mobile, otpCode, consent, fullName?, couponCode? }.
  * Confirms a live hold: the token hash, hold status and expiry, and the OTP
- * are all re-checked on the server. A retry returns the same booking.
+ * are all re-checked on the server. A coupon code is validated and priced on
+ * the server before it is stored. A retry returns the same booking.
  * Rate limited: 10 attempts per IP per hour (shared with hold creation).
  */
 export async function POST(request: Request) {

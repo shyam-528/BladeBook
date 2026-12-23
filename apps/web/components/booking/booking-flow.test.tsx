@@ -84,6 +84,8 @@ const booking: BookingDetails = {
   staffId: barberA.id,
   staffName: "Barber A",
   pricePaise: 20000,
+  discountPaise: 0,
+  couponCode: null,
   durationMinutes: 30,
   services: [{ name: "Haircut", pricePaise: 20000, durationMinutes: 30, quantity: 1 }],
   customer: { fullName: "Customer", mobile: "9876543210" },
@@ -107,6 +109,7 @@ interface Deferred {
   availabilityError?: boolean;
   otpDevCode?: string | null;
   bookingError?: { status: number; code: string; message: string; details?: unknown };
+  couponError?: { status: number; code: string; message: string };
 }
 
 function mockFetch(options: Deferred = {}) {
@@ -131,6 +134,18 @@ function mockFetch(options: Deferred = {}) {
         },
         201,
       ),
+    "/api/v1/coupons/validate": () =>
+      options.couponError
+        ? json(
+            {
+              error: {
+                code: options.couponError.code,
+                message: options.couponError.message,
+              },
+            },
+            options.couponError.status,
+          )
+        : json({ data: { code: "SAVE10", discountPaise: 2000, totalPaise: 18000 } }),
     "/api/v1/bookings": () =>
       options.bookingError
         ? json(
@@ -327,8 +342,58 @@ describe("Booking flow", () => {
     });
   });
 
-  it("shows a specific confirm error when the upcoming limit is reached", async () => {
+  it("applies a server-priced coupon and sends it with the confirm", async () => {
+    const { calls } = mockFetch();
+    renderFlow();
+    await goToConfirmStep();
+
+    fireEvent.change(screen.getByLabelText("Coupon code (optional)"), {
+      target: { value: "save10" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText(/Code SAVE10 applied/)).toBeInTheDocument();
+    expect(screen.getByText("-₹20")).toBeInTheDocument();
+    expect(screen.getByText("₹180")).toBeInTheDocument();
+
+    const validateCall = calls.find((call) => call.url === "/api/v1/coupons/validate");
+
+    expect(validateCall?.init?.method).toBe("POST");
+    expect(JSON.parse(String(validateCall?.init?.body))).toEqual({
+      holdId,
+      code: "SAVE10",
+    });
+
+    fireEvent.change(screen.getByLabelText("One-time code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm booking" }));
+    await screen.findByRole("heading", { level: 2, name: "Booking confirmed" });
+
+    const confirmCall = calls.find(
+      (call) => call.url === "/api/v1/bookings" && call.init?.method === "POST",
+    );
+
+    expect(JSON.parse(String(confirmCall?.init?.body))).toMatchObject({ couponCode: "SAVE10" });
+  });
+
+  it("shows a friendly error for an invalid coupon", async () => {
     mockFetch({
+      couponError: { status: 404, code: "COUPON_NOT_FOUND", message: "Not valid." },
+    });
+    renderFlow();
+    await goToConfirmStep();
+
+    fireEvent.change(screen.getByLabelText("Coupon code (optional)"), {
+      target: { value: "NOPE" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(await screen.findByText("That code is not valid.")).toBeInTheDocument();
+    expect(screen.queryByText(/Code NOPE applied/)).not.toBeInTheDocument();
+  });
+
+  it("shows a specific confirm error when the upcoming limit is reached", async () => {    mockFetch({
       bookingError: {
         status: 409,
         code: "MAX_UPCOMING_BOOKINGS",

@@ -30,8 +30,32 @@ export const AUTOMATION_RULE = {
   barberAbsence: "a10_barber_absence",
   /** A10: absence summary to the owner/desk. */
   barberAbsenceOwner: "a10_barber_absence_owner",
+  /** A15: thank-you and private-feedback request, 2 h after completion. */
+  thankYouReview: "a15_thank_you_review",
+  /** A16: owner/desk alert on a low private rating. */
+  complaintAlert: "a16_complaint_alert",
+  /** A17: rebooking nudge, 21 days after the last visit with nothing booked. */
+  rebookingNudge: "a17_rebooking_nudge",
+  /** A18: win-back offer, 60 days inactive. */
+  winBack: "a18_win_back",
+  /** A19: festival greeting and coupon, opted-in customers only. */
+  festivalGreeting: "a19_festival_greeting",
+  /** A20: a completed visit earned a stamp; queued on every 10th-visit reward. */
+  loyalty: "a20_loyalty",
+  /** A21: a referred friend's first paid visit credited both customers. */
+  referral: "a21_referral",
   /** A22: each barber's appointments for the day, 30 min before opening. */
   staffSchedule: "a22_staff_schedule",
+  /** A14: daily cash-up to the owner at closing time. */
+  dailyCashUp: "a14_daily_cash_up",
+  /** A23: one-way appointment sync to each barber's Google Calendar. */
+  calendarSync: "a23_calendar_sync",
+  /** A24: owner alert (and reorder list) when stock drops below its level. */
+  lowStock: "a24_low_stock",
+  /** A25: Monday-morning weekly report to the owner. */
+  weeklyReport: "a25_weekly_report",
+  /** A26: developer alert on failed jobs, webhooks and backups. */
+  systemWatch: "a26_system_watch",
 } as const;
 
 export type AutomationRuleCode = (typeof AUTOMATION_RULE)[keyof typeof AUTOMATION_RULE];

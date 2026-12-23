@@ -45,6 +45,7 @@ import { enqueueBookingConfirmation } from "@/lib/server/booking-automation";
 import { getServiceCatalogue, getStaffCatalogue } from "@/lib/server/catalogue";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { createHold } from "@/lib/server/holds";
+import { recordCompletedVisit } from "@/lib/server/loyalty";
 import { projectNextWalkin, scanQueueUpdates } from "@/lib/server/queue";
 import { isUuid, normalizeIndianMobile } from "@/lib/server/validation";
 
@@ -467,6 +468,17 @@ export async function changeAppointmentStatus(
     });
 
     await runQueueScan(now);
+
+    // A20/A21: a completed visit earns its stamp (and every 10th a reward);
+    // a referred friend's first paid visit credits both. Best effort: the
+    // status change already succeeded and the healing sweep repairs a loss.
+    if (decision.to === "completed") {
+      try {
+        await recordCompletedVisit(appointment.id, now);
+      } catch {
+        // Never part of the staff action.
+      }
+    }
   }
 
   return {

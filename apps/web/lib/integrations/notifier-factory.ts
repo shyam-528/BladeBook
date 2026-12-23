@@ -20,11 +20,14 @@
 import { createEmailNotifier } from "./email";
 import {
   createClosedNotifier,
+  createClosedTextReplier,
   createCompositeNotifier,
   createFakeNotifier,
+  createFakeTextReplier,
   type Notifier,
+  type TextReplier,
 } from "./notifier";
-import { createWhatsAppNotifier } from "./whatsapp";
+import { createWhatsAppNotifier, createWhatsAppTextReplier } from "./whatsapp";
 
 export interface NotifierEnv {
   NODE_ENV?: string;
@@ -75,4 +78,39 @@ export function selectNotifier(
   }
 
   return adapters.length === 0 ? createClosedNotifier() : createCompositeNotifier(adapters);
+}
+
+/**
+ * The free-form text replier for the A11 bot (Phase 7 T1).
+ *
+ * Same environment rule as the notifier: development and test always get the
+ * fake (no real number is ever messaged from development), and a
+ * production-like environment gets the real WhatsApp adapter only when it is
+ * configured, otherwise the closed replier. Email and SMS cannot carry a
+ * WhatsApp service reply, so they are never selected here.
+ */
+export function selectTextReplier(
+  env: NotifierEnv = process.env,
+  options: NotifierFactoryOptions = {},
+): TextReplier {
+  const environment = env.NODE_ENV ?? "development";
+
+  if (environment === "development" || environment === "test") {
+    return createFakeTextReplier({
+      environment,
+      ...(options.log === undefined ? {} : { log: options.log }),
+    });
+  }
+
+  const whatsappToken = value(env.WHATSAPP_TOKEN);
+  const whatsappPhoneNumberId = value(env.WHATSAPP_PHONE_NUMBER_ID);
+
+  if (whatsappToken.length > 0 && whatsappPhoneNumberId.length > 0) {
+    return createWhatsAppTextReplier({
+      token: whatsappToken,
+      phoneNumberId: whatsappPhoneNumberId,
+    });
+  }
+
+  return createClosedTextReplier();
 }

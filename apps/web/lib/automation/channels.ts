@@ -50,8 +50,9 @@ export function recipientKind(recipient: string): RecipientKind {
 /**
  * Automation rules whose messages go to the owner/desk rather than the
  * customer (docs/SPEC.md §7): cash-up, complaint, staff schedule, low stock,
- * weekly report and system watch. Prefix matching keeps it stable when a rule
- * code gains a suffix (for example `a25_weekly_report`).
+ * weekly report, system watch and the A11 bot handoff. Prefix matching keeps
+ * it stable when a rule code gains a suffix (for example
+ * `a25_weekly_report`).
  *
  * `a4_barber_` is the barber/desk copy of the A4 change notice: it is an
  * operational message, not a customer message, so it needs no customer
@@ -66,6 +67,7 @@ const OWNER_RULE_PREFIXES = [
   "a4_barber_",
   "a7_late_desk_",
   "a10_barber_absence_owner",
+  "a11_whatsapp_bot_handoff",
   "a14_",
   "a16_",
   "a22_",

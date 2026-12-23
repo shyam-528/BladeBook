@@ -62,9 +62,9 @@ describe("marketingSendsThisMonth", () => {
   });
 
   it("counts nothing for an invalid clock", () => {
-    expect(marketingSendsThisMonth(["2026-12-01T00:00:00.000Z"], new Date(Number.NaN), KOLKATA)).toBe(
-      0,
-    );
+    expect(
+      marketingSendsThisMonth(["2026-12-01T00:00:00.000Z"], new Date(Number.NaN), KOLKATA),
+    ).toBe(0);
   });
 });
 
@@ -76,19 +76,21 @@ describe("decideMessagePolicy", () => {
   };
 
   it("requires the booking consent for utility messages", () => {
-    expect(
-      decideMessagePolicy({ ...base, messageKind: "utility", consents: [] }),
-    ).toEqual({ status: "blocked", reason: "booking_consent_missing" });
+    expect(decideMessagePolicy({ ...base, messageKind: "utility", consents: [] })).toEqual({
+      status: "blocked",
+      reason: "booking_consent_missing",
+    });
 
-    expect(
-      decideMessagePolicy({ ...base, messageKind: "utility", consents: BOOKING }),
-    ).toEqual({ status: "send" });
+    expect(decideMessagePolicy({ ...base, messageKind: "utility", consents: BOOKING })).toEqual({
+      status: "send",
+    });
   });
 
   it("requires the separate marketing consent", () => {
-    expect(
-      decideMessagePolicy({ ...base, messageKind: "marketing", consents: BOOKING }),
-    ).toEqual({ status: "blocked", reason: "marketing_consent_missing" });
+    expect(decideMessagePolicy({ ...base, messageKind: "marketing", consents: BOOKING })).toEqual({
+      status: "blocked",
+      reason: "marketing_consent_missing",
+    });
   });
 
   it("defers marketing in quiet hours", () => {
@@ -132,5 +134,21 @@ describe("decideMessagePolicy", () => {
         consents: [{ type: "marketing_messages", granted: false }],
       }),
     ).toEqual({ status: "blocked", reason: "marketing_consent_missing" });
+  });
+
+  it("blocks marketing after a WhatsApp STOP but keeps booking messages", () => {
+    // What the STOP handler writes: marketing revoked, booking untouched.
+    const afterStop = [
+      { type: "booking_messages", granted: true },
+      { type: "marketing_messages", granted: false },
+    ];
+
+    expect(decideMessagePolicy({ ...base, messageKind: "marketing", consents: afterStop })).toEqual(
+      { status: "blocked", reason: "marketing_consent_missing" },
+    );
+
+    expect(decideMessagePolicy({ ...base, messageKind: "utility", consents: afterStop })).toEqual({
+      status: "send",
+    });
   });
 });

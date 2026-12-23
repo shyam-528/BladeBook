@@ -60,6 +60,10 @@ const automation = vi.hoisted(() => ({ enqueueBookingConfirmation: vi.fn() }));
 
 vi.mock("@/lib/server/booking-automation", () => automation);
 
+const coupons = vi.hoisted(() => ({ redeemCouponAfterConfirm: vi.fn() }));
+
+vi.mock("@/lib/server/coupons", () => coupons);
+
 const providerSelection = vi.hoisted(() => ({ selectPaymentProvider: vi.fn() }));
 
 vi.mock("@/lib/integrations/payments", async (importOriginal) => {
@@ -215,6 +219,7 @@ beforeEach(() => {
   });
 
   automation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
+  coupons.redeemCouponAfterConfirm.mockResolvedValue(0);
 
   bookingData.findAppointmentById.mockResolvedValue({ status: "ok", data: appointment() });
   bookingData.findCustomerById.mockResolvedValue({

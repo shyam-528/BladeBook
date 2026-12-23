@@ -9,11 +9,11 @@
  * customer can open the calendar file; that value is needed until the
  * worker has made its final send decision, but it must not be *retained* on
  * a terminal row (sent/failed/skipped/cancelled): the row then sits in the
- * database and the delivery log indefinitely. Any key naming a token, and
- * any `token=` query value in a string, is redacted; nested objects/arrays
- * are scrubbed recursively. `calendar_line` becomes empty (its
- * enqueue-time "no token known" value) rather than a placeholder the
- * template might print.
+ * database and the delivery log indefinitely. Any key naming a token, any
+ * `token=` query value and any `/feedback/<token>` path segment in a string
+ * is redacted; nested objects/arrays are scrubbed recursively.
+ * `calendar_line` becomes empty (its enqueue-time "no token known" value)
+ * rather than a placeholder the template might print.
  *
  * Residual risk (documented in lib/server/booking-automation.ts): a
  * pending/processing/backoff row still carries the token, because a retry
@@ -38,7 +38,10 @@ export function scrubOutboxPayload(payload: Record<string, unknown>): Record<str
 
 function scrubPayloadValue(value: unknown): unknown {
   if (typeof value === "string") {
-    return value.replace(/([?&]token=)[^&\s"']+/gi, "$1[redacted]");
+    return value
+      .replace(/([?&]token=)[^&\s"']+/gi, "$1[redacted]")
+      // A15's private feedback link: the token is a path segment.
+      .replace(/(\/feedback\/)[A-Za-z0-9_-]{8,}/g, "$1[redacted]");
   }
 
   if (Array.isArray(value)) {

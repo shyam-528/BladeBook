@@ -215,12 +215,88 @@ export function createCompositeNotifier(adapters: readonly Notifier[]): Notifier
  * failure. Used when a production-like environment has no adapter configured;
  * it never pretends a message was sent and never falls back to the fake.
  */
-export function createClosedNotifier(
-  error = "No messaging adapter is configured.",
-): Notifier {
+export function createClosedNotifier(error = "No messaging adapter is configured."): Notifier {
   return {
     channels: [],
     async send(): Promise<NotifierSendResult> {
+      return { status: "failed", retryable: false, code: "not_configured", error };
+    },
+  };
+}
+
+/**
+ * A free-form text reply (Phase 7 T1).
+ *
+ * The outbox sends approved templates; the A11 bot answers inside the 24-hour
+ * customer service window, where WhatsApp allows plain text. This is the small
+ * separate boundary for those replies, shaped like Notifier so the fake and
+ * the real adapter stay interchangeable.
+ */
+export interface TextMessageRequest {
+  recipient: string;
+  body: string;
+  /**
+   * Stable per inbound message and reply number. The fake remembers it; the
+   * real adapter has no provider-side idempotency, so a repeat is treated as
+   * an uncertain outcome instead of sending twice.
+   */
+  idempotencyKey: string;
+}
+
+export interface TextReplier {
+  /** Channels this replier can actually deliver text on. */
+  readonly channels: readonly NotificationChannel[];
+  sendText(request: TextMessageRequest): Promise<NotifierSendResult>;
+}
+
+/**
+ * The development text replier: no network, a masked log line, and remembered
+ * provider ids per idempotency key. It never logs the body (it can carry names,
+ * dates and links). In production it fails permanently instead.
+ */
+export function createFakeTextReplier(options: FakeNotifierOptions = {}): TextReplier {
+  const environment = options.environment ?? process.env.NODE_ENV ?? "development";
+  const log = options.log ?? ((line: string) => console.info(line));
+  const providerIds = new Map<string, string>();
+  let counter = 0;
+
+  return {
+    channels: environment === "production" ? [] : ["whatsapp"],
+    async sendText(request: TextMessageRequest): Promise<NotifierSendResult> {
+      if (environment === "production") {
+        return {
+          status: "failed",
+          retryable: false,
+          error: "No text messaging adapter is configured.",
+        };
+      }
+
+      const existing = providerIds.get(request.idempotencyKey);
+
+      if (existing !== undefined) {
+        return { status: "sent", providerMessageId: existing };
+      }
+
+      counter += 1;
+      const providerMessageId = `fake-text-${counter}`;
+      providerIds.set(request.idempotencyKey, providerMessageId);
+
+      log(
+        `[fake-notifier] whatsapp text to ${maskMobile(request.recipient)} (${request.body.length} chars) status=sent`,
+      );
+
+      return { status: "sent", providerMessageId };
+    },
+  };
+}
+
+/** The fail-closed text replier: no channels, every reply fails visibly. */
+export function createClosedTextReplier(
+  error = "No text messaging adapter is configured.",
+): TextReplier {
+  return {
+    channels: [],
+    async sendText(): Promise<NotifierSendResult> {
       return { status: "failed", retryable: false, code: "not_configured", error };
     },
   };

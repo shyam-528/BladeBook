@@ -27,6 +27,9 @@ const SEED_FILES = [
   "supabase/migrations/20261215110000_payment_automation_reference.sql",
   "supabase/migrations/20261217110000_booking_automation_reference.sql",
   "supabase/migrations/20261217120000_operations_automation_reference.sql",
+  "supabase/migrations/20261224100000_loyalty_referrals_coupons.sql",
+  "supabase/migrations/20261225100000_retention_marketing_automation.sql",
+  "supabase/migrations/20261226100000_operations_automations.sql",
 ];
 
 interface SeededTemplate {
@@ -135,6 +138,67 @@ const REPRESENTATIVE_PAYLOADS: Record<string, Record<string, unknown>> = {
     refund_id: "rfnd_N8x2Example",
     refund_status: "processed",
     amountPaise: 10000,
+  },
+  a20_loyalty: {
+    stamp_count: "10",
+    reward_line: "You earned your 10-visit reward - it is ready to use at the shop!",
+  },
+  a21_referral: {
+    credit_line: "your friend completed their first visit, so you earned 5 points.",
+  },
+  a15_thank_you_review: {
+    feedback_url: "https://honeyglow.example/feedback/abcdefghijklmnopqrstuvwx",
+    google_review_line: "Leave a Google review too: https://g.page/r/example/review",
+  },
+  a16_complaint_alert: {
+    rating: "2",
+    customer_name: "Asha",
+    comment_line: 'They wrote: "The wait was long."',
+  },
+  a17_rebooking_nudge: {
+    staff_name: "Ravi",
+    rebook_url: "https://honeyglow.example/book?service=haircut",
+  },
+  a18_win_back: {
+    offer_line: "Use code WELCOME10 by Wednesday 31 December 2026.",
+    rebook_url: "https://honeyglow.example/book?service=haircut",
+  },
+  a19_festival_greeting: {
+    festival_name: "Pongal",
+    coupon_line: "A gift for you: use code PONGAL100.",
+  },
+  a14_daily_cash_up: {
+    cash_up_date: "Tuesday 23 December 2026",
+    cash_total: "₹1,500",
+    upi_total: "₹2,000",
+    card_total: "₹500",
+    other_total: "₹0",
+    net_total: "₹4,000",
+    barber_lines: "Ravi: ₹2,500; Vikram: ₹1,500",
+    unpaid_lines: "10:30 AM Asha: ₹200 due",
+  },
+  a24_low_stock: {
+    product_name: "Beard oil",
+    sku: "OIL-1",
+    stock_quantity: "2",
+    reorder_level: "5",
+  },
+  a25_weekly_report: {
+    week_label: "Mon 14 Dec - Sun 20 Dec",
+    revenue_total: "₹12,000",
+    bookings_count: "42",
+    no_show_count: "3",
+    no_show_rate: "6.5%",
+    repeat_rate: "38%",
+    busy_hours: "6 PM (9), 5 PM (7), 11 AM (5)",
+  },
+  a26_system_watch: {
+    failure_kind: "Outbox message",
+    failure_count: "3",
+    failure_label: "a25_weekly_report",
+    first_seen: "Mon 21 Dec 9:00 AM",
+    last_seen: "Mon 21 Dec 9:45 AM",
+    error_line: "channel_unavailable: channel_not_configured",
   },
 };
 

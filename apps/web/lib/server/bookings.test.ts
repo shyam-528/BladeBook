@@ -80,6 +80,10 @@ const context = vi.hoisted(() => ({ loadBookingContext: vi.fn() }));
 
 vi.mock("@/lib/server/booking-context", () => context);
 
+const coupons = vi.hoisted(() => ({ applyCouponToBooking: vi.fn(), redeemCouponAfterConfirm: vi.fn() }));
+
+vi.mock("@/lib/server/coupons", () => coupons);
+
 const availability = vi.hoisted(() => ({
   buildAvailability: vi.fn(),
   alternativesFor: vi.fn(),
@@ -167,6 +171,8 @@ function appointment(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  coupons.applyCouponToBooking.mockResolvedValue({ status: "ok", data: null });
+  coupons.redeemCouponAfterConfirm.mockResolvedValue(0);
   data.findAppointmentById.mockResolvedValue({ status: "ok", data: appointment() });
   data.listAppointmentServices.mockResolvedValue({
     status: "ok",

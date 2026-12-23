@@ -109,15 +109,106 @@ export async function listDeliveryEvents(
     const windowed =
       input.before === undefined ? byOutbox : byOutbox.lt("occurred_at", input.before);
 
-    const { data, error } = await windowed
-      .order("occurred_at", { ascending: false })
-      .limit(limit);
+    const { data, error } = await windowed.order("occurred_at", { ascending: false }).limit(limit);
 
     if (error) {
       return FAILED;
     }
 
     return ok(((data ?? []) as DeliveryEventRow[]).map(mapEvent));
+  } catch {
+    return FAILED;
+  }
+}
+
+export interface ProviderStatusInput {
+  /**
+   * Unique id for this status update, for example
+   * `<provider message id>:<status>`. The `provider_event_id` unique column
+   * makes a retried webhook a no-op.
+   */
+  providerEventId: string;
+  /** The provider message id (`wamid...`) the status belongs to. */
+  providerMessageId: string;
+  /** sent, delivered, read or failed. */
+  status: string;
+  occurredAtIso: string;
+  /** Provider detail worth keeping (conversation, pricing, error code). No recipient. */
+  payload?: Record<string, unknown>;
+}
+
+export type ProviderStatusOutcome = "recorded" | "duplicate" | "unmatched";
+
+/**
+ * Appends one WhatsApp delivery status to the delivery log (Phase 7 T1).
+ *
+ * The status webhook identifies the message by its wamid, which the worker
+ * stored as `provider_message_id` when it recorded the send. The outbox row is
+ * resolved from that id (falling back to an earlier delivery event), and the
+ * status is inserted under its own `provider_event_id` so a repeated
+ * delivered/read webhook is recorded once. An id that matches nothing (for
+ * example a message sent outside BladeBook) is reported as unmatched and not
+ * written - the log is a record of our own sends, never a dump of the
+ * provider's traffic.
+ */
+export async function recordProviderStatus(
+  input: ProviderStatusInput,
+): Promise<DataResult<ProviderStatusOutcome>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const outbox = await admin
+      .from("notification_outbox")
+      .select("id")
+      .eq("provider_message_id", input.providerMessageId)
+      .limit(1)
+      .maybeSingle();
+
+    if (outbox.error) {
+      return FAILED;
+    }
+
+    let outboxId = (outbox.data as { id: string } | null)?.id ?? null;
+
+    if (outboxId === null) {
+      const earlier = await admin
+        .from("delivery_events")
+        .select("outbox_id")
+        .eq("provider_message_id", input.providerMessageId)
+        .not("outbox_id", "is", null)
+        .limit(1)
+        .maybeSingle();
+
+      if (earlier.error) {
+        return FAILED;
+      }
+
+      outboxId = (earlier.data as { outbox_id: string | null } | null)?.outbox_id ?? null;
+    }
+
+    if (outboxId === null) {
+      return ok("unmatched");
+    }
+
+    const { error } = await admin.from("delivery_events").insert({
+      outbox_id: outboxId,
+      provider_event_id: input.providerEventId,
+      provider_message_id: input.providerMessageId,
+      event_type: "status",
+      status: input.status,
+      occurred_at: input.occurredAtIso,
+      payload: input.payload ?? {},
+    });
+
+    if (error) {
+      return error.code === "23505" ? ok("duplicate") : FAILED;
+    }
+
+    return ok("recorded");
   } catch {
     return FAILED;
   }

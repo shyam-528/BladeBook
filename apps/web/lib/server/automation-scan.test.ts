@@ -38,7 +38,48 @@ const bookingAutomation = vi.hoisted(() => ({ enqueueBookingConfirmation: vi.fn(
 
 vi.mock("@/lib/server/booking-automation", () => bookingAutomation);
 
+const loyaltyScan = vi.hoisted(() => ({ scanVisitRewards: vi.fn() }));
+
+vi.mock("./loyalty", () => loyaltyScan);
+
+const retentionScan = vi.hoisted(() => ({
+  emptyRetentionSummary: vi.fn(),
+  scanRetentionAutomations: vi.fn(),
+}));
+
+vi.mock("./retention", () => retentionScan);
+
+const operationsReports = vi.hoisted(() => ({
+  scanOperationsAutomations: vi.fn(),
+  emptyOperationsSummary: vi.fn(),
+}));
+
+vi.mock("./operations-reports", () => operationsReports);
+
 import { queueMissingConfirmedAppointmentMessages, runDueAutomationScan } from "./automation-scan";
+
+function emptyOperationsSummary() {
+  return {
+    cashUp: emptyOperationSummary("a14_daily_cash_up"),
+    lowStock: emptyOperationSummary("a24_low_stock"),
+    weeklyReport: emptyOperationSummary("a25_weekly_report"),
+    systemWatch: {
+      ...emptyOperationSummary("a26_system_watch"),
+      developerAlertConfigured: false,
+      backupChecks: "not_implemented" as const,
+      outboxFailures: 0,
+      webhookFailures: 0,
+    },
+    calendarSync: {
+      ...emptyOperationSummary("a23_calendar_sync"),
+      configured: false,
+      synced: 0,
+      deleted: 0,
+      unchanged: 0,
+      unavailable: 0,
+    },
+  };
+}
 
 function emptyOperationSummary(ruleCode: string) {
   return {
@@ -100,6 +141,29 @@ beforeEach(() => {
     data: [],
   });
   bookingAutomation.enqueueBookingConfirmation.mockResolvedValue("enqueued");
+  loyaltyScan.scanVisitRewards.mockResolvedValue({
+    status: "ok",
+    data: {
+      scannedVisits: 0,
+      earned: 0,
+      rewards: 0,
+      scannedReferrals: 0,
+      referralsCredited: 0,
+      failed: 0,
+    },
+  });
+  retentionScan.scanRetentionAutomations.mockResolvedValue({
+    thankYou: emptyOperationSummary("a15_thank_you_review"),
+    rebooking: emptyOperationSummary("a17_rebooking_nudge"),
+    winBack: emptyOperationSummary("a18_win_back"),
+    festival: emptyOperationSummary("a19_festival_greeting"),
+  });
+  retentionScan.emptyRetentionSummary.mockReturnValue({
+    thankYou: emptyOperationSummary("a15_thank_you_review"),
+    rebooking: emptyOperationSummary("a17_rebooking_nudge"),
+    winBack: emptyOperationSummary("a18_win_back"),
+    festival: emptyOperationSummary("a19_festival_greeting"),
+  });
   automationData.listCustomerRecipients.mockResolvedValue({
     status: "ok",
     data: [{ id: CUSTOMER_ID, fullName: "Asha", mobile: "+919876543210" }],
@@ -119,6 +183,8 @@ beforeEach(() => {
   });
   operationsScan.scanStaffSchedule.mockResolvedValue(emptyOperationSummary("a22_staff_schedule"));
   queueScan.scanQueueUpdates.mockResolvedValue(emptyOperationSummary("a9_queue_next"));
+  operationsReports.scanOperationsAutomations.mockResolvedValue(emptyOperationsSummary());
+  operationsReports.emptyOperationsSummary.mockReturnValue(emptyOperationsSummary());
 });
 
 async function scan(now: Date = NOW) {
@@ -329,10 +395,12 @@ describe("runDueAutomationScan", () => {
     expect(operationsScan.scanLateAlerts).toHaveBeenCalledWith({ now: NOW, batchSize: 50 });
     expect(queueScan.scanQueueUpdates).toHaveBeenCalledWith(NOW);
     expect(operationsScan.scanStaffSchedule).toHaveBeenCalledWith({ now: NOW, batchSize: 50 });
+    expect(retentionScan.scanRetentionAutomations).toHaveBeenCalledWith({ now: NOW, batchSize: 50 });
     expect(summary).toMatchObject({
       lateAlerts: { customer: { ruleCode: "a7_late_alert" } },
       queueUpdates: { ruleCode: "a9_queue_next" },
       staffSchedule: { ruleCode: "a22_staff_schedule" },
+      retention: { thankYou: { ruleCode: "a15_thank_you_review" } },
     });
   });
 

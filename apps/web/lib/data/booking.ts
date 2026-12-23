@@ -894,6 +894,11 @@ export interface AppointmentRecord {
   durationMinutes: number;
   pricePaise: number;
   cancelledAt: string | null;
+  /** Coupon snapshot (Phase 7 T2); optional so older readers stay compatible. */
+  couponId?: string | null;
+  couponCode?: string | null;
+  /** Server-computed discount in paise; `pricePaise` is already net of it. */
+  discountPaise?: number;
 }
 
 type AppointmentDetailRow = {
@@ -908,6 +913,9 @@ type AppointmentDetailRow = {
   duration_minutes: number;
   price_paise: number;
   cancelled_at: string | null;
+  coupon_id: string | null;
+  coupon_code: string | null;
+  discount_paise: number;
 };
 
 /** One appointment by id, for the confirm and manage-token flows. */
@@ -924,7 +932,7 @@ export async function findAppointmentById(
     const { data, error } = await admin
       .from("appointments")
       .select(
-        "id, status, manage_token_hash, hold_expires_at, customer_id, staff_id, starts_at, blocked_until, duration_minutes, price_paise, cancelled_at",
+        "id, status, manage_token_hash, hold_expires_at, customer_id, staff_id, starts_at, blocked_until, duration_minutes, price_paise, cancelled_at, coupon_id, coupon_code, discount_paise",
       )
       .eq("id", id)
       .maybeSingle();
@@ -951,6 +959,9 @@ export async function findAppointmentById(
       durationMinutes: row.duration_minutes,
       pricePaise: row.price_paise,
       cancelledAt: row.cancelled_at,
+      couponId: row.coupon_id,
+      couponCode: row.coupon_code,
+      discountPaise: row.discount_paise,
     });
   } catch {
     return FAILED;
