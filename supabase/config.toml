@@ -40,7 +40,10 @@ enabled = true
 site_url = "http://127.0.0.1:3000"
 additional_redirect_urls = ["http://127.0.0.1:3000"]
 jwt_expiry = 3600
-enable_signup = true
+# Staff-only auth: accounts are created by the owner (seeded/inserted directly),
+# never through public signup. The hosted Supabase project must also disable
+# signups in its dashboard (Authentication > Sign In / Providers > Email).
+enable_signup = false
 
 [auth.email]
 enabled = true

@@ -778,6 +778,7 @@ export const en = {
       errorInvalid: "Email or password is not correct.",
       errorValidation: "Check the email and password fields.",
       errorUnavailable: "Sign-in is unavailable right now. Check the server configuration.",
+      errorRateLimited: "Too many sign-in attempts. Please wait a few minutes and try again.",
       noAccountNote:
         "Staff accounts are created by the owner. Ask the owner if you cannot sign in.",
     },
@@ -870,6 +871,7 @@ export const en = {
         paid: "Paid",
         refunded: "Refunded",
         failed: "Payment failed",
+        hidden: "Payment status not visible to your role",
       },
       action: {
         check_in: "Check in",
@@ -1313,7 +1315,7 @@ export const en = {
         label: "Sending policy",
         quietHours: "Quiet hours {start}-{end}",
         marketingCap: "Marketing cap {count}/month",
-        stop: "STOP honoured",
+        stop: "STOP handling arrives with WhatsApp inbound support",
       },
       groups: {
         label: "Automation groups",

@@ -123,6 +123,9 @@ export async function phoneBookingAction(
     date: text(formData, "date"),
     time: text(formData, "time"),
     consentBookingMessages: formData.get("consentBookingMessages") === "on",
+    // One key per dialog submission: a double submit reuses it and the
+    // service returns the first booking instead of taking the chair twice.
+    idempotencyKey: text(formData, "idempotencyKey"),
   });
 
   if (result.status === "error") {

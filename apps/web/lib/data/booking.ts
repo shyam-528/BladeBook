@@ -1046,6 +1046,93 @@ export async function findCustomerByMobile(
   }
 }
 
+export interface PhoneBookingReplayRecord {
+  appointmentId: string;
+  staffId: string;
+  startsAt: string;
+  pricePaise: number;
+  durationMinutes: number;
+  customer: CustomerDetails;
+}
+
+/**
+ * An already-confirmed booking of this customer at this exact start instant,
+ * or null. A retried desk-booking submission (same customer, same slot) reads
+ * this before creating a second hold, so the retry returns the original
+ * booking instead of booking the chair twice and queueing A1 twice.
+ *
+ * The exact-match filter on the start instant means a retry that changed the
+ * time is a new booking, which is what the desk intended.
+ */
+export async function findConfirmedBookingForCustomerAt(
+  mobile: string,
+  startsAt: string,
+): Promise<DataResult<PhoneBookingReplayRecord | null>> {
+  const admin = getSupabaseAdminClient();
+
+  if (!admin) {
+    return FAILED;
+  }
+
+  try {
+    const customer = await admin
+      .from("customers")
+      .select("id, full_name, mobile")
+      .eq("mobile", mobile)
+      .maybeSingle();
+
+    if (customer.error) {
+      return FAILED;
+    }
+
+    if (!customer.data) {
+      return ok(null);
+    }
+
+    const customerRow = customer.data as { id: string; full_name: string; mobile: string };
+    const appointment = await admin
+      .from("appointments")
+      .select("id, staff_id, starts_at, price_paise, duration_minutes")
+      .eq("customer_id", customerRow.id)
+      .eq("starts_at", startsAt)
+      .in("status", ["confirmed", "checked_in", "in_service", "completed"])
+      .order("starts_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (appointment.error) {
+      return FAILED;
+    }
+
+    if (!appointment.data) {
+      return ok(null);
+    }
+
+    const row = appointment.data as {
+      id: string;
+      staff_id: string;
+      starts_at: string;
+      price_paise: number;
+      duration_minutes: number;
+    };
+
+    return ok({
+      appointmentId: row.id,
+      staffId: row.staff_id,
+      startsAt: row.starts_at,
+      pricePaise: row.price_paise,
+      durationMinutes: row.duration_minutes,
+      customer: {
+        id: customerRow.id,
+        fullName: customerRow.full_name,
+        mobile: customerRow.mobile,
+      },
+    });
+  } catch {
+    return FAILED;
+  }
+}
+
 export interface CustomerDetails {
   id: string;
   fullName: string;
@@ -1570,6 +1657,14 @@ export interface AuditLogInput {
   entityTable: string;
   entityId: string;
   actorRole: string;
+  /**
+   * The staff member behind a staff actor. The Audit page's staff filter and
+   * the actor name join read actor_staff_id, so a staff write that omits it is
+   * only attributable by role.
+   */
+  actorStaffId?: string | null;
+  /** The Supabase Auth user, when the caller knows it (not every actor has one). */
+  actorAuthUserId?: string | null;
   before?: unknown;
   after?: unknown;
   ip?: string | null;
@@ -1590,6 +1685,14 @@ export async function insertAuditLog(input: AuditLogInput): Promise<DataResult<t
       entity_id: input.entityId,
       actor_role: input.actorRole,
     };
+
+    if (input.actorStaffId !== undefined && input.actorStaffId !== null) {
+      row.actor_staff_id = input.actorStaffId;
+    }
+
+    if (input.actorAuthUserId !== undefined && input.actorAuthUserId !== null) {
+      row.actor_auth_user_id = input.actorAuthUserId;
+    }
 
     if (input.before !== undefined) {
       row.before = input.before;

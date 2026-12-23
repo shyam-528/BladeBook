@@ -65,3 +65,15 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - A12 receipt payload includes a full receipt object and a path that still needs token/session access; A13 customer text currently exposes internal UUID references.
 - Dead production helpers found by review (`lib/server/templates.ts`, `listDeliveryEvents`, `createUnconfiguredSmsNotifier`) should be wired into Phase 6 or removed.
 - Pending refunds have no background retry and can be skipped by reconciliation; a refund created one day and processed the next can produce a false `missing_remotely` in the next report.
+
+## Deferred from Phase 6 (admin dashboard)
+
+- Settings is read-only; UX §6.7 expects editing shop facts, booking rules, staff accounts and roles.
+- Manage cannot create staff, assign roles or manage the gallery (no gallery table); gallery needs a table + Storage bucket.
+- Money has no close-day/lock/reopen and no refund or cash-payment recording action, so pay-at-shop balances cannot be cleared; today's admin is read-only for payments.
+- Today has no Reschedule/Cancel/Collect-payment/Add-walk-in controls (walk-ins are added from the public queue page).
+- Chair utilisation ignores time off, so barbers on leave look under-utilised.
+- No Phase 6 SQL suite for automations/audit/settings/payments RLS (covered by the Phase 1 suite + e2e permission spec).
+- Owner-day e2e opens each area but does not complete a Manage write or Automation toggle against the real stack.
+- `home.spec` has a pre-existing dev/prod mismatch (Gallery teaser is intentionally null in production); several public specs flake on cold compiles.
+- Barber Today payment state is hidden rather than wrong after the fix round (see PROGRESS).

@@ -1,9 +1,11 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { safeAdminNext } from "@/lib/admin/routing";
+import { checkAdminLoginLimit, clientIp } from "@/lib/server/rate-limit";
 import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 
 import type { SignInState } from "./sign-in-state";
@@ -15,6 +17,12 @@ import type { SignInState } from "./sign-in-state";
  * after sign-in the dashboard guard resolves the staff row and role from the
  * database. Errors are deliberately generic ("email or password is not
  * correct") so the form does not reveal which staff emails exist.
+ *
+ * Before the password is verified the attempt is throttled per IP and per
+ * email through `rate_limit_events` (lib/server/rate-limit.ts), so guessing
+ * passwords is bounded even though Supabase Auth's own limits are per IP only.
+ * The email is hashed for its bucket; the rate-limited answer is the same for
+ * every email, existing or not.
  */
 
 const signInSchema = z.object({
@@ -41,6 +49,16 @@ export async function signInAction(
         password: fields.has("password") ? true : undefined,
       },
     };
+  }
+
+  const requestHeaders = await headers();
+  const limit = await checkAdminLoginLimit(
+    clientIp({ headers: requestHeaders }),
+    parsed.data.email,
+  );
+
+  if (limit.status === "error") {
+    return { error: limit.error.code === "RATE_LIMITED" ? "rate_limited" : "unavailable" };
   }
 
   const supabase = await createSupabaseAuthServerClient();

@@ -2,6 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 
+import { POSTGREST_PAGE_SIZE, readAllPages } from "./pagination";
+
 /**
  * Data layer for the Insights admin area (Phase 6 T7, docs/SPEC.md §10).
  *
@@ -142,46 +144,11 @@ type HolidayDbRow = {
 // Paging
 // ---------------------------------------------------------------------------
 
-/** The PostgREST page size; also the server's default row limit. */
-export const INSIGHTS_PAGE_SIZE = 1000;
+/** The shared PostgREST page size; also the server's default row limit. */
+export const INSIGHTS_PAGE_SIZE = POSTGREST_PAGE_SIZE;
 
-/** A range of 366 days for one shop fits well inside this; fail, never truncate. */
-const MAX_PAGES = 50;
-
-interface PageResult<T> {
-  data: T[] | null;
-  error: unknown;
-}
-
-/**
- * Reads every page of a query. Returns null on a query error or when the
- * result would exceed MAX_PAGES, so a caller shows an error instead of a
- * silently partial total.
- */
-async function readAll<T>(
-  read: (offset: number, limit: number) => PromiseLike<PageResult<T>>,
-): Promise<T[] | null> {
-  const rows: T[] = [];
-
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const offset = page * INSIGHTS_PAGE_SIZE;
-    const { data, error } = await read(offset, INSIGHTS_PAGE_SIZE);
-
-    if (error) {
-      return null;
-    }
-
-    const batch = data ?? [];
-
-    rows.push(...batch);
-
-    if (batch.length < INSIGHTS_PAGE_SIZE) {
-      return rows;
-    }
-  }
-
-  return null;
-}
+/** Reads every page of a query; null means fail, never a partial total. */
+const readAll = readAllPages;
 
 // ---------------------------------------------------------------------------
 // Reads

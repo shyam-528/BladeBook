@@ -230,6 +230,23 @@ describe("Staff", () => {
     );
   });
 
+  it("audits flags and lengths, never the staff name or title text", async () => {
+    await updateStaff(OWNER, {
+      id: STAFF_ID,
+      displayName: "Barber A",
+      title: "Senior Barber",
+      bio: null,
+      isBookable: true,
+      isActive: true,
+    });
+
+    const audited = JSON.stringify(booking.insertAuditLog.mock.calls);
+
+    expect(audited).not.toContain("Barber A");
+    expect(audited).not.toContain("Senior Barber");
+    expect(audited).toContain("displayNameLength");
+  });
+
   it("syncs skills and rejects malformed service ids", async () => {
     await setStaffServices(OWNER, { staffId: STAFF_ID, serviceIds: [SERVICE_ID] });
 
@@ -336,6 +353,29 @@ describe("Time off and A10", () => {
     expect(booking.insertAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: "catalogue.time_off.create", entityId: timeOffRow.id }),
     );
+  });
+
+  it("audits the reason length, never the reason text", async () => {
+    dal.insertTimeOff.mockResolvedValue({
+      status: "ok",
+      data: { ...timeOffRow, reason: "Medical appointment" },
+    });
+
+    await createTimeOff(
+      OWNER,
+      {
+        staffId: STAFF_ID,
+        startsAtLocal: "2026-12-21T10:00",
+        endsAtLocal: "2026-12-21T16:00",
+        reason: "Medical appointment",
+      },
+      NOW,
+    );
+
+    const audited = JSON.stringify(booking.insertAuditLog.mock.calls);
+
+    expect(audited).not.toContain("Medical appointment");
+    expect(audited).toContain("reasonLength");
   });
 
   it("does not run A10 when the insert fails", async () => {

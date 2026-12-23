@@ -63,4 +63,20 @@ describe("AdminLoginForm", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Email or password is not correct.");
     });
   });
+
+  it("announces the rate-limited error without blaming the password", async () => {
+    actions.signInAction.mockResolvedValue({ error: "rate_limited" });
+
+    render(<AdminLoginForm next="/admin" />);
+
+    fireEvent.submit(screen.getByRole("button", { name: "Sign in" }).closest("form")!);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Too many sign-in attempts. Please wait a few minutes and try again.",
+      );
+    });
+
+    expect(screen.getByLabelText("Email")).not.toHaveAttribute("aria-invalid");
+  });
 });

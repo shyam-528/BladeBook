@@ -1,6 +1,6 @@
 # Handoff: continue BladeBook on another machine
 
-Last updated: 2026-12-21. Phase 5 complete (deferred hardening parked in docs/DEFERRED-HARDENING.md). Phase 6 (admin dashboard) is in progress: T1-T4 done, paused at the developer's request. Next: T5.
+Last updated: 2026-12-23. Phase 6 (admin dashboard) is COMPLETE and awaiting approval. A detailed end-to-end history is in docs/PROJECT-HANDOFF.md; deferred work in docs/BACKLOG.md and docs/DEFERRED-HARDENING.md.
 
 ## 1. Current phase and task
 

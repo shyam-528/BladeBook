@@ -2,7 +2,7 @@ import { addDays } from "@/lib/datetime";
 import { dayKeysBetween } from "@/lib/domain/insights";
 import { isDayKey } from "@/lib/domain/reconcile";
 
-import { firstSearchParam } from "./money";
+import { firstSearchParam } from "./search-params";
 import { can } from "./permissions";
 import type { StaffRole } from "./roles";
 

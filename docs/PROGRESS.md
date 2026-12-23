@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 6 - Admin dashboard (in progress)
+Current phase: Phase 6 - Admin dashboard - COMPLETE, waiting for developer approval
 
 ## Phase 4 plan
 
@@ -34,6 +34,11 @@ Acceptance: with a fake clock every trigger fires once at the right time; cancel
 - T5: Template text document for approval - done. docs/MESSAGE-TEMPLATES.md: all 14 seeded templates (body, ordered variables, utility category), Meta submission checklist, later-phase automation list, OWNER INPUT NEEDED items. Found: 7 bodies end with a parameter (Meta rejection risk), provider_template_name unset, no Tamil rows.
 - T6: Fake-clock verification and fix round - done. The tester found 2 real defects (A22 never fired because PostgREST `HH:MM:SS` times were rejected; enqueue payload keys did not match snake_case template placeholders). Fixed: time parsing accepts `HH:MM:SS`/fractional seconds, payload keys unified with the seeded templates' variables, closing text added to the 7 template bodies that ended with a parameter, A13 grammar corrected. Re-verified: fake-clock integration suite 10/10 against a real DB, 1259 unit tests reported passing, all 9 SQL suites pass (25 migrations at that point). The retry-budget question was later resolved in T7: the effective budget is now one initial send + three retries.
 
+## Next
+
+- Developer approval of Phase 6, then Phase 7 (retention, bot and operations) after `/phase 7`.
+- Full project history for continuation: docs/PROJECT-HANDOFF.md.
+
 ## Developer decision needed
 
 - T7: Reviewer pass - done, no blockers. Seven should-fix findings in fix rounds: backend/automation first (enqueue-failure audit + A4 replay, queue/waitlist consent persistence, manage-token scrubbing/redacted logs, fail-closed missing rules, retry-budget alignment, A22 catch-up), then the queue consent checkbox UI.
@@ -56,7 +61,8 @@ Acceptance (SPEC §10): the owner can run a full day without developer help; per
 - T7: Insights area - done. Owner-only 7/30/90-day and custom ranges: revenue (captured minus processed refunds per day), chair utilisation (booked vs working minutes, holidays excluded, capped display), repeat rate, no-show rate (late cancellations defined via free_cancel_hours), peak hours - every formula shown, zero denominators as empty state, integer paise; 1823 tests.
 - T8: Audit log + full permission matrix - done. Authoritative 36-row matrix in lib/admin/permissions.ts used by all area guards; matrix asserted at access, service and action level; owner-only audit page with safe-detail allowlist (no raw before/after, mobiles or tokens), filters and pagination; read-only settings view; 2103 tests.
 - T9a: Tester verification - PASS on the real stack. Owner full day via the real UI (phone booking, walk-in, check-in/start/complete, cash-up/unpaid reflection, all areas open); receptionist and barber denials verified at UI, route and RLS level; barber isolation proven; 11 SQL suites pass; 2103 unit tests; e2e 49 passed, 4 flaky-on-retry, 1 skipped. Noted: home.spec has a pre-existing dev/prod mismatch against a production build; some public specs flake on cold compiles. Open questions: no cash-payment recording, no admin add-walk-in form.
-- T9b: Reviewer pass - in progress.
+- T9b: Reviewer pass and fix rounds - done. One blocker (Money reads silently truncated at the PostgREST 1000-row cap) fixed with shared pagination; should-fix fixes: audit rows now record the acting staff id, audit payloads store lengths/codes instead of free text or names, phone booking is idempotent within an instance + replays across instances (a two-instance concurrent race still needs a unique idempotency column), barber Today shows "payment status not visible to your role", STOP wording corrected, LIKE filters escaped, CSV export audit fails closed, public signup disabled, login throttled per IP/email, payments/refunds are staff read-only (migration `20261223090000_financial_records_staff_read_only.sql`).
+- Final lead checks: pnpm lint PASS, pnpm typecheck PASS, pnpm test PASS (2129 tests; 16 gated integration tests skipped), pnpm build PASS (55 pages).
 - Note: one earlier full test run failed on the pre-existing flaky queue test (`queue-join.test.tsx` position assertion); it passed in isolation and on the next full run.
 
 ## Pre-Phase-6 hardening (deferred by the developer, 2026-12-21)

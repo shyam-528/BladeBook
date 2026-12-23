@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import {
   countRecentRateLimitEvents,
@@ -47,10 +48,30 @@ export const OUTBOX_RUNNER_RUNS_PER_HOUR = 120;
  */
 export const ME_REQUESTS_PER_HOUR = 120;
 
+/**
+ * Staff sign-in throttle. Supabase Auth has its own per-IP defaults, but the
+ * admin login is the door to every staff role, so the app adds a sliding
+ * 15-minute window per IP and per email before the password is verified.
+ * Both numbers are policy constants rather than settings: the settings table
+ * already holds the customer-facing limits, and changing a sign-in limit is a
+ * code change a reviewer should see.
+ */
+export const ADMIN_LOGIN_IP_ACTION = "admin_login_ip";
+export const ADMIN_LOGIN_EMAIL_ACTION = "admin_login_email";
+export const ADMIN_LOGIN_WINDOW_MINUTES = 15;
+export const ADMIN_LOGIN_IP_ATTEMPTS = 10;
+export const ADMIN_LOGIN_EMAIL_ATTEMPTS = 5;
+
 const HOUR_MS = 3_600_000;
+const ADMIN_LOGIN_WINDOW_MS = ADMIN_LOGIN_WINDOW_MINUTES * 60_000;
+
+/** The headers surface shared by a `Request` and Next's `headers()` result. */
+export interface RequestHeaders {
+  headers: { get(name: string): string | null };
+}
 
 /** First usable client IP from the proxy headers, or null. */
-export function clientIp(request: Request): string | null {
+export function clientIp(request: RequestHeaders): string | null {
   const forwarded = request.headers.get("x-forwarded-for");
 
   if (forwarded !== null) {
@@ -170,6 +191,88 @@ export async function checkOutboxRunnerLimit(
     now,
     OUTBOX_RUNNER_RUNS_PER_HOUR,
   );
+}
+
+/**
+ * Staff sign-in attempt limit, checked before the password is verified.
+ *
+ * The attempt is counted against both buckets and recorded only when both are
+ * under the limit, so one submit costs exactly one event per bucket and a
+ * successful sign-in consumes no more than a failed one. The email bucket uses
+ * a SHA-256 digest: the bucket only needs to be stable, and rate_limit_events
+ * should not become a list of staff email addresses. A database failure fails
+ * closed (sign-in unavailable) rather than letting attempts through unchecked.
+ */
+export async function checkAdminLoginLimit(
+  ip: string | null,
+  email: string,
+  now: Date = new Date(),
+): Promise<ServiceResult<true>> {
+  const sinceIso = new Date(now.getTime() - ADMIN_LOGIN_WINDOW_MS).toISOString();
+  const emailBucket = emailBucketKey(email);
+
+  if (ip !== null) {
+    const recentForIp = await countRecentRateLimitEvents(ADMIN_LOGIN_IP_ACTION, ip, sinceIso);
+
+    if (recentForIp.status === "error") {
+      return signInUnavailable();
+    }
+
+    if (recentForIp.data >= ADMIN_LOGIN_IP_ATTEMPTS) {
+      return signInRateLimited();
+    }
+  }
+
+  const recentForEmail = await countRecentRateLimitEvents(
+    ADMIN_LOGIN_EMAIL_ACTION,
+    emailBucket,
+    sinceIso,
+  );
+
+  if (recentForEmail.status === "error") {
+    return signInUnavailable();
+  }
+
+  if (recentForEmail.data >= ADMIN_LOGIN_EMAIL_ATTEMPTS) {
+    return signInRateLimited();
+  }
+
+  if (ip !== null) {
+    const recordedForIp = await recordRateLimitEvent(ADMIN_LOGIN_IP_ACTION, ip);
+
+    if (recordedForIp.status === "error") {
+      return signInUnavailable();
+    }
+  }
+
+  const recordedForEmail = await recordRateLimitEvent(ADMIN_LOGIN_EMAIL_ACTION, emailBucket);
+
+  return recordedForEmail.status === "error" ? signInUnavailable() : { status: "ok", data: true };
+}
+
+/** Stable, non-reversible bucket key for the per-email sign-in limit. */
+export function emailBucketKey(email: string): string {
+  const digest = createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+
+  return `sha256:${digest}`;
+}
+
+function signInRateLimited(): ServiceResult<never> {
+  return {
+    status: "error",
+    error: serviceError("RATE_LIMITED", "Too many sign-in attempts. Please try again later.", 429),
+  };
+}
+
+function signInUnavailable(): ServiceResult<never> {
+  return {
+    status: "error",
+    error: serviceError(
+      "INTERNAL_ERROR",
+      "Sign-in is unavailable right now. Please try again later.",
+      503,
+    ),
+  };
 }
 
 /**

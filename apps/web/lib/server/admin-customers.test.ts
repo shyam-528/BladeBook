@@ -253,6 +253,7 @@ describe("revealCustomerMobile", () => {
       entityTable: "customers",
       entityId: CUSTOMER_ID,
       actorRole: "staff_owner",
+      actorStaffId: "staff-owner",
       after: { staffId: "staff-owner" },
     });
   });
@@ -312,6 +313,7 @@ describe("saveCustomerNotes", () => {
       entityTable: "customers",
       entityId: CUSTOMER_ID,
       actorRole: "staff_owner",
+      actorStaffId: "staff-owner",
       before: { notesLength: 5 },
       after: { notesLength: 8 },
     });

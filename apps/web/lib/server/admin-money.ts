@@ -422,16 +422,18 @@ export async function createExpense(
   }
 
   // Best effort, like the rest of the app: a failed audit never undoes a save.
+  // The note is free text; the audit stores only its length.
   await insertAuditLog({
     action: "money.expense.create",
     entityTable: "expenses",
     entityId: written.data.id,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     after: {
       category: parsed.data.category,
       amountPaise: parsed.data.amountPaise,
       spentAt: spentAtIso,
-      note: parsed.data.note,
+      noteLength: parsed.data.note?.length ?? 0,
     },
   });
 
@@ -662,13 +664,20 @@ export async function exportMoneyCsv(
       (left.providerRef ?? "").localeCompare(right.providerRef ?? ""),
   );
 
-  await insertAuditLog({
+  // Fail closed like the mobile reveal: a CSV that was downloaded but not
+  // audited is never handed out.
+  const audited = await insertAuditLog({
     action: "money.export.csv",
     entityTable: "money_export",
     entityId: `${from}_${to}`,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     after: { from, to, rowCount: csvRows.length },
   });
+
+  if (audited.status === "error") {
+    return unavailable();
+  }
 
   return ok({
     csv: buildMoneyCsv(csvRows),

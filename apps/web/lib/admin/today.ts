@@ -1,6 +1,6 @@
 import { addDays } from "@/lib/datetime";
 
-import { can } from "./permissions";
+import { can, hasOwnStaffScope } from "./permissions";
 import type { StaffRole } from "./roles";
 
 /**
@@ -66,11 +66,13 @@ export function canActOnAppointment(
     return false;
   }
 
-  if (role !== "barber") {
-    return true;
+  // The rule's own-staff scope limits a role that cannot see every barber;
+  // owner and receptionist hold today.view_all_barbers, so they act on any.
+  if (hasOwnStaffScope("today.appointment_status") && !canViewAllBarbers(role)) {
+    return actorStaffId === appointmentStaffId;
   }
 
-  return actorStaffId === appointmentStaffId;
+  return true;
 }
 
 // ---------------------------------------------------------------------------

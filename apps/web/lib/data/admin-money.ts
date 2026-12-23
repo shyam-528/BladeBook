@@ -4,6 +4,8 @@ import type { PaymentStatus } from "@/lib/domain/payments";
 import { isPaymentStatus } from "@/lib/domain/payments";
 import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 
+import { readAllPages } from "./pagination";
+
 /**
  * Data layer for the Money admin area (Phase 6 T6, docs/SPEC.md §10).
  *
@@ -234,93 +236,128 @@ export async function loadMoneyRows(
   }
 
   try {
-    const [created, captured, refundsCreated, refundsProcessed, appointments, staff] =
-      await Promise.all([
+    const [
+      created,
+      captured,
+      refundsCreated,
+      refundsProcessed,
+      appointments,
+      staff,
+    ] = await Promise.all([
+      readAllPages<PaymentDbRow>((offset, limit) =>
         client
           .from("payments")
           .select(PAYMENT_COLUMNS)
           .gte("created_at", fromIso)
-          .lt("created_at", toIso),
+          .lt("created_at", toIso)
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<PaymentDbRow>((offset, limit) =>
         client
           .from("payments")
           .select(PAYMENT_COLUMNS)
           .gte("captured_at", fromIso)
-          .lt("captured_at", toIso),
+          .lt("captured_at", toIso)
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<RefundDbRow>((offset, limit) =>
         client
           .from("refunds")
           .select(REFUND_COLUMNS)
           .gte("created_at", fromIso)
-          .lt("created_at", toIso),
+          .lt("created_at", toIso)
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<RefundDbRow>((offset, limit) =>
         client
           .from("refunds")
           .select(REFUND_COLUMNS)
           .gte("processed_at", fromIso)
-          .lt("processed_at", toIso),
+          .lt("processed_at", toIso)
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<AppointmentDbRow>((offset, limit) =>
         client
           .from("appointments")
           .select("id, staff_id, customer_id, status, starts_at, price_paise")
           .gte("starts_at", fromIso)
-          .lt("starts_at", toIso),
+          .lt("starts_at", toIso)
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<StaffDbRow>((offset, limit) =>
         client
           .from("staff")
           .select("id, display_name")
           .eq("is_active", true)
-          .order("sort_order", { ascending: true }),
-      ]);
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+    ]);
 
     if (
-      created.error ||
-      captured.error ||
-      refundsCreated.error ||
-      refundsProcessed.error ||
-      appointments.error ||
-      staff.error
+      created === null ||
+      captured === null ||
+      refundsCreated === null ||
+      refundsProcessed === null ||
+      appointments === null ||
+      staff === null
     ) {
       return FAILED;
     }
 
-    const appointmentRows = (appointments.data ?? []) as AppointmentDbRow[];
+    const appointmentRows = appointments;
     const refundRows = new Map<string, RefundDbRow>();
 
-    for (const row of [
-      ...((refundsCreated.data ?? []) as RefundDbRow[]),
-      ...((refundsProcessed.data ?? []) as RefundDbRow[]),
-    ]) {
+    for (const row of [...refundsCreated, ...refundsProcessed]) {
       refundRows.set(row.id, row);
     }
 
     const paymentRows = new Map<string, PaymentDbRow>();
 
-    for (const row of [
-      ...((created.data ?? []) as PaymentDbRow[]),
-      ...((captured.data ?? []) as PaymentDbRow[]),
-    ]) {
+    for (const row of [...created, ...captured]) {
       paymentRows.set(row.id, row);
     }
 
-    const parentPaymentIds = uniqueIds(
-      [...refundRows.values()].map((row) => row.payment_id),
-    ).filter((id) => !paymentRows.has(id));
+    const parentPaymentIds = uniqueIds([...refundRows.values()].map((row) => row.payment_id)).filter(
+      (id) => !paymentRows.has(id),
+    );
     const appointmentIds = appointmentRows.map((row) => row.id);
     const wantsHistory = options.includeAppointmentHistory === true;
 
     const [parents, appointmentPayments] = await Promise.all([
       parentPaymentIds.length === 0
-        ? Promise.resolve({ data: [], error: null })
-        : client.from("payments").select(PAYMENT_COLUMNS).in("id", parentPaymentIds),
+        ? Promise.resolve([] as PaymentDbRow[])
+        : readAllPages<PaymentDbRow>((offset, limit) =>
+            client
+              .from("payments")
+              .select(PAYMENT_COLUMNS)
+              .in("id", parentPaymentIds)
+              .order("id", { ascending: true })
+              .range(offset, offset + limit - 1),
+          ),
       !wantsHistory || appointmentIds.length === 0
-        ? Promise.resolve({ data: [], error: null })
-        : client.from("payments").select(PAYMENT_COLUMNS).in("appointment_id", appointmentIds),
+        ? Promise.resolve([] as PaymentDbRow[])
+        : readAllPages<PaymentDbRow>((offset, limit) =>
+            client
+              .from("payments")
+              .select(PAYMENT_COLUMNS)
+              .in("appointment_id", appointmentIds)
+              .order("id", { ascending: true })
+              .range(offset, offset + limit - 1),
+          ),
     ]);
 
-    if (parents.error || appointmentPayments.error) {
+    if (parents === null || appointmentPayments === null) {
       return FAILED;
     }
 
-    for (const row of [
-      ...((parents.data ?? []) as PaymentDbRow[]),
-      ...((appointmentPayments.data ?? []) as PaymentDbRow[]),
-    ]) {
+    for (const row of [...parents, ...appointmentPayments]) {
       paymentRows.set(row.id, row);
     }
 
@@ -335,16 +372,20 @@ export async function loadMoneyRows(
       );
 
       if (appointmentPaymentIds.length > 0) {
-        const historyRefunds = await client
-          .from("refunds")
-          .select(REFUND_COLUMNS)
-          .in("payment_id", appointmentPaymentIds);
+        const historyRefunds = await readAllPages<RefundDbRow>((offset, limit) =>
+          client
+            .from("refunds")
+            .select(REFUND_COLUMNS)
+            .in("payment_id", appointmentPaymentIds)
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        );
 
-        if (historyRefunds.error) {
+        if (historyRefunds === null) {
           return FAILED;
         }
 
-        for (const row of (historyRefunds.data ?? []) as RefundDbRow[]) {
+        for (const row of historyRefunds) {
           refundRows.set(row.id, row);
         }
       }
@@ -357,10 +398,17 @@ export async function loadMoneyRows(
 
     const customers =
       customerIds.length === 0
-        ? { data: [], error: null }
-        : await client.from("customers").select("id, full_name, mobile").in("id", customerIds);
+        ? []
+        : await readAllPages<CustomerDbRow>((offset, limit) =>
+            client
+              .from("customers")
+              .select("id, full_name, mobile")
+              .in("id", customerIds)
+              .order("id", { ascending: true })
+              .range(offset, offset + limit - 1),
+          );
 
-    if (customers.error) {
+    if (customers === null) {
       return FAILED;
     }
 
@@ -375,11 +423,11 @@ export async function loadMoneyRows(
         startsAt: row.starts_at,
         pricePaise: row.price_paise,
       })),
-      staff: ((staff.data ?? []) as StaffDbRow[]).map((row) => ({
+      staff: staff.map((row) => ({
         id: row.id,
         displayName: row.display_name,
       })),
-      customers: ((customers.data ?? []) as CustomerDbRow[]).map((row) => ({
+      customers: customers.map((row) => ({
         id: row.id,
         fullName: row.full_name,
         mobile: row.mobile,
@@ -420,21 +468,25 @@ export async function listExpenseRows(
   }
 
   try {
-    const { data, error } = await client
-      .from("expenses")
-      .select("id, category, amount_paise, spent_at, note, created_at")
-      .gte("spent_at", fromIso)
-      .lt("spent_at", toIso)
-      .order("spent_at", { ascending: false })
-      .order("id", { ascending: true })
-      .limit(200);
+    // A year's expenses easily pass one PostgREST page, so read every page
+    // instead of the old 200-row cap that silently dropped the rest.
+    const rows = await readAllPages<ExpenseDbRow>((offset, limit) =>
+      client
+        .from("expenses")
+        .select("id, category, amount_paise, spent_at, note, created_at")
+        .gte("spent_at", fromIso)
+        .lt("spent_at", toIso)
+        .order("spent_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(offset, offset + limit - 1),
+    );
 
-    if (error) {
+    if (rows === null) {
       return FAILED;
     }
 
     return ok(
-      ((data ?? []) as ExpenseDbRow[]).map((row) => ({
+      rows.map((row) => ({
         id: row.id,
         category: row.category,
         amountPaise: row.amount_paise,
@@ -558,37 +610,47 @@ export async function loadCommissionRows(
 
   try {
     const [rules, visits, staff] = await Promise.all([
-      client
-        .from("commission_rules")
-        .select(
-          "id, staff_id, service_id, commission_percent, effective_from, effective_to, is_active, staff(display_name), services(name)",
-        )
-        .order("effective_from", { ascending: false })
-        .order("id", { ascending: true }),
-      client
-        .from("appointments")
-        .select(
-          "id, staff_id, starts_at, appointment_services(service_id, service_name, price_paise, quantity)",
-        )
-        .eq("status", "completed")
-        .gte("starts_at", fromIso)
-        .lt("starts_at", toIso)
-        .order("starts_at", { ascending: true })
-        .order("id", { ascending: true }),
-      client
-        .from("staff")
-        .select("id, display_name")
-        .eq("is_active", true)
-        .order("sort_order", { ascending: true }),
+      readAllPages<CommissionRuleDbRow>((offset, limit) =>
+        client
+          .from("commission_rules")
+          .select(
+            "id, staff_id, service_id, commission_percent, effective_from, effective_to, is_active, staff(display_name), services(name)",
+          )
+          .order("effective_from", { ascending: false })
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<CommissionAppointmentDbRow>((offset, limit) =>
+        client
+          .from("appointments")
+          .select(
+            "id, staff_id, starts_at, appointment_services(service_id, service_name, price_paise, quantity)",
+          )
+          .eq("status", "completed")
+          .gte("starts_at", fromIso)
+          .lt("starts_at", toIso)
+          .order("starts_at", { ascending: true })
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
+      readAllPages<StaffDbRow>((offset, limit) =>
+        client
+          .from("staff")
+          .select("id, display_name")
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true })
+          .range(offset, offset + limit - 1),
+      ),
     ]);
 
-    if (rules.error || visits.error || staff.error) {
+    if (rules === null || visits === null || staff === null) {
       return FAILED;
     }
 
     const lines: MoneyCommissionLineRow[] = [];
 
-    for (const row of (visits.data ?? []) as CommissionAppointmentDbRow[]) {
+    for (const row of visits) {
       for (const line of row.appointment_services ?? []) {
         lines.push({
           appointmentId: row.id,
@@ -603,7 +665,7 @@ export async function loadCommissionRows(
     }
 
     return ok({
-      rules: ((rules.data ?? []) as CommissionRuleDbRow[]).map((row) => ({
+      rules: rules.map((row) => ({
         id: row.id,
         staffId: row.staff_id,
         staffName: joinDisplayName(row.staff),
@@ -615,7 +677,7 @@ export async function loadCommissionRows(
         isActive: row.is_active,
       })),
       lines,
-      staff: ((staff.data ?? []) as StaffDbRow[]).map((row) => ({
+      staff: staff.map((row) => ({
         id: row.id,
         displayName: row.display_name,
       })),

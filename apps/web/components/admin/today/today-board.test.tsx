@@ -132,6 +132,32 @@ describe("TodayBoard", () => {
     expect(screen.getByText("Showing your own chair only.")).toBeInTheDocument();
   });
 
+  it("labels a payment state a barber cannot see honestly, not as 'Pay at shop'", () => {
+    render(
+      <TodayBoard
+        board={board({
+          role: "barber",
+          can: { viewAllBarbers: false, phoneBooking: false, manageWalkins: false },
+          columns: [
+            {
+              staffId: BARBER_A,
+              staffName: "Demo Barber A",
+              appointments: [
+                {
+                  ...board().columns[0]!.appointments[0]!,
+                  paymentState: "hidden",
+                },
+              ],
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByText(/Payment status not visible to your role/)).toBeInTheDocument();
+    expect(screen.queryByText(/Pay at shop/)).not.toBeInTheDocument();
+  });
+
   it("renders an honest empty state with no fake rows", () => {
     render(
       <TodayBoard

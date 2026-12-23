@@ -26,6 +26,7 @@ const PAYMENT_LABEL_KEYS: Record<TodayAppointment["paymentState"], MessageKey> =
   paid: "admin.today.payment.paid",
   refunded: "admin.today.payment.refunded",
   failed: "admin.today.payment.failed",
+  hidden: "admin.today.payment.hidden",
 };
 
 /**

@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { maskRecipient, ruleCodeFromDedupeKey, safeErrorCode } from "@/lib/admin/automations";
 import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 
+import { escapeLikePattern } from "./postgrest-filter";
+
 /**
  * Data layer for the Automations admin area (Phase 6 T5, docs/SPEC.md §10).
  *
@@ -396,7 +398,10 @@ export async function listAdminDeliveryEvents(
       );
 
     if (query.ruleCode !== null) {
-      request = request.like("notification_outbox.dedupe_key", `${query.ruleCode}:%`);
+      request = request.like(
+        "notification_outbox.dedupe_key",
+        `${escapeLikePattern(query.ruleCode)}:%`,
+      );
     }
 
     if (query.status !== null) {
@@ -469,7 +474,7 @@ export async function findLatestDeliveryEventForRule(
       .select(
         "id, event_type, status, error, occurred_at, payload, notification_outbox!inner ( dedupe_key, channel, recipient, status, attempts, max_attempts )",
       )
-      .like("notification_outbox.dedupe_key", `${ruleCode}:%`)
+      .like("notification_outbox.dedupe_key", `${escapeLikePattern(ruleCode)}:%`)
       .order("occurred_at", { ascending: false })
       .limit(1);
 
@@ -554,7 +559,7 @@ export async function listFailedOutboxMessages(
       .eq("status", "failed");
 
     if (query.ruleCode !== null) {
-      request = request.like("dedupe_key", `${query.ruleCode}:%`);
+      request = request.like("dedupe_key", `${escapeLikePattern(query.ruleCode)}:%`);
     }
 
     if (query.fromIso !== null) {

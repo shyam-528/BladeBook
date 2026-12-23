@@ -1,5 +1,7 @@
 import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
 
+import { escapeLikePattern } from "./postgrest-filter";
+
 /**
  * Data layer for the Audit log admin area (Phase 6 T8).
  *
@@ -63,11 +65,6 @@ type AuditDbRow = {
   after: unknown;
   created_at: string;
 };
-
-/** Escapes LIKE wildcards so an action prefix is matched literally. */
-export function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
-}
 
 const AUDIT_COLUMNS =
   "id, actor_staff_id, actor_role, action, entity_table, entity_id, before, after, created_at";

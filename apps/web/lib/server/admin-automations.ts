@@ -479,6 +479,7 @@ async function audit(
     entityTable: "automation_rules",
     entityId,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     ...(before === undefined ? {} : { before }),
     ...(after === undefined ? {} : { after }),
   });

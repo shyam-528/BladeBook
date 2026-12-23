@@ -275,7 +275,7 @@ describe("delivery log", () => {
 
     expect(events.calls.like?.[0]).toEqual([
       "notification_outbox.dedupe_key",
-      "a1_booking_confirmation:%",
+      "a1\\_booking\\_confirmation:%",
     ]);
     expect(events.calls.eq?.[0]).toEqual(["status", "failed"]);
     expect(events.calls.gte?.[0]).toEqual(["occurred_at", "2026-12-01T00:00:00.000Z"]);
@@ -297,6 +297,24 @@ describe("delivery log", () => {
     expect(event?.attempt).toBe(2);
     expect(JSON.stringify(result)).not.toContain("+919876543210");
     expect(JSON.stringify(result)).not.toContain("raw provider text");
+  });
+
+  it("escapes LIKE wildcards so a rule code is matched literally", async () => {
+    const events = query({ data: [], error: null });
+    clientFor(events);
+
+    await listAdminDeliveryEvents({
+      ruleCode: "a1%_x",
+      status: null,
+      fromIso: null,
+      toIso: null,
+      limit: 50,
+    });
+
+    expect(events.calls.like?.[0]).toEqual([
+      "notification_outbox.dedupe_key",
+      "a1\\%\\_x:%",
+    ]);
   });
 
   it("adds no filters when the log is unfiltered", async () => {
@@ -351,7 +369,7 @@ describe("delivery log", () => {
     });
     expect(events.calls.like?.[0]).toEqual([
       "notification_outbox.dedupe_key",
-      "a3_final_reminder:%",
+      "a3\\_final\\_reminder:%",
     ]);
   });
 
@@ -382,7 +400,7 @@ describe("delivery log", () => {
     });
 
     expect(failed.calls.eq?.[0]).toEqual(["status", "failed"]);
-    expect(failed.calls.like?.[0]).toEqual(["dedupe_key", "a2_day_before_reminder:%"]);
+    expect(failed.calls.like?.[0]).toEqual(["dedupe_key", "a2\\_day\\_before\\_reminder:%"]);
 
     expect(result.status).toBe("ok");
 

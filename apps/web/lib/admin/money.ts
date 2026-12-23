@@ -2,6 +2,7 @@ import { isDayKey } from "@/lib/domain/reconcile";
 
 import { can } from "./permissions";
 import type { StaffRole } from "./roles";
+import { firstSearchParam } from "./search-params";
 
 /**
  * Pure rules for the Money admin area (docs/SPEC.md §10,
@@ -100,11 +101,6 @@ export function canOpenMoneyTab(role: StaffRole, tab: MoneyTab): boolean {
 /** The tabs a role may open, in wireframe order. */
 export function moneyTabsForRole(role: StaffRole): MoneyTab[] {
   return MONEY_TABS.filter((tab) => canOpenMoneyTab(role, tab));
-}
-
-/** A repeated query parameter arrives as an array; the first value wins. */
-export function firstSearchParam(value: string | string[] | undefined): string {
-  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
 }
 
 /**

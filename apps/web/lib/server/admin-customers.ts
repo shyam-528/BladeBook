@@ -260,6 +260,7 @@ export async function revealCustomerMobile(
     entityTable: "customers",
     entityId: customerId,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     after: { staffId: actor.staffId },
   });
 
@@ -312,6 +313,7 @@ export async function saveCustomerNotes(
     entityTable: "customers",
     entityId: input.customerId,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     before: { notesLength: current.data.notes?.length ?? 0 },
     after: { notesLength: notes?.length ?? 0 },
   });

@@ -331,9 +331,10 @@ export async function updateStaff(
     return writeFailure(written.status, "staff");
   }
 
+  // Lengths and flags only: the audit log never stores a name or free text.
   await audit(actor, "catalogue.staff.update", "staff", id, undefined, {
-    displayName: fields.displayName,
-    title: fields.title,
+    displayNameLength: fields.displayName.length,
+    titleLength: fields.title?.length ?? 0,
     isBookable: fields.isBookable,
     isActive: fields.isActive,
   });
@@ -515,11 +516,12 @@ export async function createTimeOff(
     return writeFailure(written.status, "timeOff");
   }
 
+  // The reason is free text a staff member typed; audit only its length.
   await audit(actor, "catalogue.time_off.create", "time_off", written.data.id, undefined, {
     staffId: written.data.staffId,
     startsAt: written.data.startsAt,
     endsAt: written.data.endsAt,
-    reason: written.data.reason,
+    reasonLength: written.data.reason?.length ?? 0,
   });
 
   // A10 owns the rules (who is affected, what is offered, what stays
@@ -801,6 +803,7 @@ async function audit(
     entityTable,
     entityId,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     ...(before === undefined ? {} : { before }),
     ...(after === undefined ? {} : { after }),
   });

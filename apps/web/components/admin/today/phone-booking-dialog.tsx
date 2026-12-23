@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 
 import { phoneBookingAction } from "@/app/admin/today-actions";
 import { initialTodayActionState } from "@/app/admin/today-action-state";
@@ -28,6 +28,27 @@ const fieldClass =
   "min-h-touch w-full rounded-lg border border-input bg-background px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /**
+ * A v4 UUID for one submission. crypto.randomUUID needs a secure context;
+ * getRandomValues is available everywhere, so an insecure dev origin still
+ * produces a key the server accepts.
+ */
+function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(
+    16,
+    20,
+  )}-${hex.slice(20)}`;
+}
+
+/**
  * Desk booking for an identified customer (phone or in person), with no OTP:
  * the staff member read the mobile back to the customer. The server recomputes
  * the price, duration and availability from the database and the exclusion
@@ -48,13 +69,29 @@ export function PhoneBookingDialog({
   const [serviceId, setServiceId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [consent, setConsent] = useState(false);
+  // One key per submission: a retry of this form (double click, resubmitted
+  // action) sends the same key and the server returns the first booking. A
+  // success starts a new key so the next booking is not mistaken for a retry.
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+
+  useEffect(() => {
+    if (state.outcome === "success") {
+      setIdempotencyKey(newIdempotencyKey());
+    }
+  }, [state]);
 
   const usable = catalogueAvailable && services.length > 0;
   const qualifiedBarbers =
     serviceId === "" ? barbers : barbers.filter((barber) => barber.serviceIds.includes(serviceId));
 
   return (
-    <Dialog>
+    <Dialog
+      onOpenChange={(open) => {
+        if (open) {
+          setIdempotencyKey(newIdempotencyKey());
+        }
+      }}
+    >
       <DialogTrigger asChild>
         <Button variant="primary">{t("admin.today.phone.open")}</Button>
       </DialogTrigger>
@@ -71,6 +108,7 @@ export function PhoneBookingDialog({
         ) : null}
 
         <form action={formAction} className="flex flex-col gap-4" noValidate>
+          <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
           <div className="flex flex-col gap-2">
             <Label htmlFor="phone-name">{t("admin.today.phone.nameLabel")}</Label>
             <Input

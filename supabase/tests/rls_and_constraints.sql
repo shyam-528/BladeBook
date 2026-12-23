@@ -486,7 +486,9 @@ where id = '77777777-7777-4777-8777-777777777777';
 
 reset role;
 
--- (i) money records cannot be hard-deleted, even by staff --------------------
+-- (i) money records are read-only for staff (webhook/service role only) ------
+-- docs/SPEC.md section 2 rule 6: only a signature-verified webhook confirms a
+-- payment. Staff sessions keep SELECT; INSERT/UPDATE/DELETE are revoked.
 insert into public.payments (id, appointment_id, customer_id, amount_paise, idempotency_key)
 values ('f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0', null,
         '11111111-1111-4111-8111-111111111111', 5000, 'verification-payment');
@@ -504,6 +506,8 @@ select set_config(
 set local role authenticated;
 
 do $$
+declare
+  n integer;
 begin
   begin
     delete from public.payments where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
@@ -519,12 +523,49 @@ begin
     raise notice 'PASS: receptionist cannot delete refunds';
   end;
 
-  update public.payments set status = 'captured'
+  begin
+    update public.payments set status = 'captured'
+    where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+    raise exception 'FAIL: receptionist updated a payment status';
+  exception when insufficient_privilege then
+    raise notice 'PASS: receptionist cannot update payments';
+  end;
+
+  begin
+    update public.refunds set status = 'processed'
+    where id = 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1';
+    raise exception 'FAIL: receptionist updated a refund status';
+  exception when insufficient_privilege then
+    raise notice 'PASS: receptionist cannot update refunds';
+  end;
+
+  begin
+    insert into public.payments (customer_id, amount_paise, idempotency_key)
+    values ('11111111-1111-4111-8111-111111111111', 100, 'receptionist-payment');
+    raise exception 'FAIL: receptionist inserted a payment';
+  exception when insufficient_privilege then
+    raise notice 'PASS: receptionist cannot insert payments';
+  end;
+
+  begin
+    insert into public.refunds (payment_id, amount_paise, idempotency_key)
+    values ('f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0', 100, 'receptionist-refund');
+    raise exception 'FAIL: receptionist inserted a refund';
+  exception when insufficient_privilege then
+    raise notice 'PASS: receptionist cannot insert refunds';
+  end;
+
+  select count(*) into n from public.payments
   where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
-  if not found then
-    raise exception 'FAIL: receptionist could not update a payment';
+  if n <> 1 then
+    raise exception 'FAIL: receptionist cannot read payments anymore (%)', n;
   end if;
-  raise notice 'PASS: receptionist can still update payments';
+  select count(*) into n from public.refunds
+  where id = 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1';
+  if n <> 1 then
+    raise exception 'FAIL: receptionist cannot read refunds anymore (%)', n;
+  end if;
+  raise notice 'PASS: receptionist can still read payments and refunds';
 
   delete from public.appointments where id = '77777777-7777-4777-8777-777777777777';
   if found then
@@ -545,6 +586,8 @@ select set_config(
 set local role authenticated;
 
 do $$
+declare
+  n integer;
 begin
   begin
     delete from public.payments where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
@@ -552,6 +595,37 @@ begin
   exception when insufficient_privilege then
     raise notice 'PASS: owner cannot delete payments either';
   end;
+
+  begin
+    update public.payments set status = 'captured'
+    where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+    raise exception 'FAIL: owner updated a payment status';
+  exception when insufficient_privilege then
+    raise notice 'PASS: owner cannot update payments either';
+  end;
+
+  begin
+    update public.refunds set status = 'processed'
+    where id = 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1';
+    raise exception 'FAIL: owner updated a refund status';
+  exception when insufficient_privilege then
+    raise notice 'PASS: owner cannot update refunds either';
+  end;
+
+  begin
+    insert into public.refunds (payment_id, amount_paise, idempotency_key)
+    values ('f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0', 100, 'owner-refund');
+    raise exception 'FAIL: owner inserted a refund';
+  exception when insufficient_privilege then
+    raise notice 'PASS: owner cannot insert refunds either';
+  end;
+
+  select count(*) into n from public.payments
+  where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+  if n <> 1 then
+    raise exception 'FAIL: owner cannot read payments anymore (%)', n;
+  end if;
+  raise notice 'PASS: owner can still read payments';
 end;
 $$;
 
@@ -571,6 +645,53 @@ begin
   raise notice 'PASS: owner keeps appointment delete';
 end;
 $$;
+
+-- service_role keeps the writes the webhook and jobs need. The staff claims are
+-- cleared first, so it is not the owner policy doing the work.
+select set_config('request.jwt.claims', '{}', true);
+set local role service_role;
+
+do $$
+declare
+  n integer;
+begin
+  update public.payments set status = 'captured'
+  where id = 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0';
+  if not found then
+    raise exception 'FAIL: service_role could not update a payment';
+  end if;
+  raise notice 'PASS: service_role can update payments';
+
+  insert into public.payments (id, customer_id, amount_paise, idempotency_key)
+  values ('f2f2f2f2-f2f2-4f2f-8f2f-f2f2f2f2f2f2', '11111111-1111-4111-8111-111111111111',
+          700, 'service-role-payment');
+
+  insert into public.refunds (id, payment_id, amount_paise, idempotency_key)
+  values ('f3f3f3f3-f3f3-4f3f-8f3f-f3f3f3f3f3f3', 'f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0',
+          700, 'service-role-refund');
+
+  update public.refunds set status = 'processed'
+  where id = 'f3f3f3f3-f3f3-4f3f-8f3f-f3f3f3f3f3f3';
+  if not found then
+    raise exception 'FAIL: service_role could not update a refund';
+  end if;
+  raise notice 'PASS: service_role can insert payments/refunds and update refunds';
+
+  select count(*) into n from public.payments;
+  if n < 2 then
+    raise exception 'FAIL: service_role read % payments, expected at least 2', n;
+  end if;
+  raise notice 'PASS: service_role can read payments';
+
+  delete from public.payments where id = 'f2f2f2f2-f2f2-4f2f-8f2f-f2f2f2f2f2f2';
+  if not found then
+    raise exception 'FAIL: service_role could not delete its own payment';
+  end if;
+  raise notice 'PASS: service_role can delete payments';
+end;
+$$;
+
+reset role;
 
 -- (j) cancelled, expired and completed appointments do not block a slot ------
 -- A held appointment blocks the slot...

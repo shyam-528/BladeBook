@@ -111,7 +111,9 @@ describe("AutomationsBoard", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Automations" })).toBeInTheDocument();
     expect(screen.getByText(/Quiet hours 21:00-09:00/)).toBeInTheDocument();
     expect(screen.getByText(/Marketing cap 2\/month/)).toBeInTheDocument();
-    expect(screen.getByText("STOP honoured")).toBeInTheDocument();
+    expect(
+      screen.getByText("STOP handling arrives with WhatsApp inbound support"),
+    ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Booking" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "Money" })).toBeInTheDocument();
   });

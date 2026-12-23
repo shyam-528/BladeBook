@@ -1,4 +1,5 @@
 import type { AdminStaffIdentity } from "@/lib/admin/access";
+import { can } from "@/lib/admin/permissions";
 import type { StaffRole } from "@/lib/admin/roles";
 import {
   canCreatePhoneBooking,
@@ -33,6 +34,7 @@ import {
   createCustomer,
   expireHoldRow,
   findAppointmentById,
+  findConfirmedBookingForCustomerAt,
   findCustomerByMobile,
   findStaffName,
   insertAuditLog,
@@ -81,7 +83,11 @@ export interface TodayAppointment {
   /** Masked on the server; the raw mobile never reaches the page. */
   customerMobile: string;
   services: string[];
-  paymentState: "unpaid" | "pending" | "paid" | "refunded" | "failed";
+  /**
+   * "hidden" when the role cannot read payments (a barber: payments has no
+   * barber RLS policy, so no rows is not the same as unpaid).
+   */
+  paymentState: "unpaid" | "pending" | "paid" | "refunded" | "failed" | "hidden";
   needsAttention: boolean;
 }
 
@@ -212,6 +218,11 @@ export async function loadTodayBoard(
     (row) => canViewAllBarbers(actor.role) || row.staffId === actor.staffId,
   );
 
+  // payments has no barber RLS policy, so a barber reading zero rows is not
+  // evidence of "unpaid". Only a role that can open Money gets a state; the
+  // others get the neutral "hidden" label instead of a false "Pay at shop".
+  const canSeePayments = can(actor.role, "money.view");
+
   const columns = new Map<string, TodayAppointment[]>();
 
   if (!canViewAllBarbers(actor.role)) {
@@ -233,7 +244,9 @@ export async function loadTodayBoard(
       customerName: customer?.fullName ?? null,
       customerMobile: maskMobile(customer?.mobile ?? ""),
       services: servicesByAppointment.get(row.id) ?? [],
-      paymentState: paymentState(paymentsByAppointment.get(row.id) ?? []),
+      paymentState: canSeePayments
+        ? paymentState(paymentsByAppointment.get(row.id) ?? [])
+        : "hidden",
       needsAttention: needsAttention({
         status: row.status as AppointmentStatus,
         startsAt: row.startsAt,
@@ -444,6 +457,7 @@ export async function changeAppointmentStatus(
       entityTable: "appointments",
       entityId: appointment.id,
       actorRole: `staff_${actor.role}`,
+      actorStaffId: actor.staffId,
       before: { status: appointment.status },
       after: {
         status: decision.to,
@@ -480,6 +494,12 @@ export interface PhoneBookingRequest {
   time: string;
   /** The staff member recorded the customer's explicit booking-message opt-in. */
   consentBookingMessages: boolean;
+  /**
+   * Generated once per dialog submission (crypto.randomUUID), not per request.
+   * A double submit or a retried action carries the same key, and the server
+   * answers with the first booking instead of booking the chair twice.
+   */
+  idempotencyKey: string;
 }
 
 export interface PhoneBookingResult {
@@ -503,6 +523,16 @@ export interface PhoneBookingResult {
  * no payment row is created here, and the price is the appointment snapshot.
  * Messages are only queued when the staff member ticked the explicit consent
  * box; nothing is ever sent implicitly.
+ *
+ * Idempotency: the form sends one key per dialog submission. A double submit
+ * (or a retried action) returns the first booking instead of creating a second
+ * hold and a second A1. Two guards cover it:
+ *  - in this process, the key single-flights the attempt and replays a success;
+ *  - across instances, a confirmed appointment of the same customer at the
+ *    same start instant is returned as the original booking.
+ * A retry racing the first attempt on two different server instances at once
+ * is still a known gap: closing it needs a unique idempotency column on
+ * appointments (see the report).
  */
 export async function createPhoneBooking(
   actor: TodayActor,
@@ -532,20 +562,114 @@ export async function createPhoneBooking(
     return validationError("Choose a barber, or leave it as any available.");
   }
 
+  if (!isUuid(request.idempotencyKey)) {
+    return validationError("This booking form expired. Reopen it and try again.");
+  }
+
   const startsMs = zonedWallTimeToInstant(request.date, request.time, SHOP_TIME_ZONE);
 
   if (startsMs === null) {
     return validationError("Choose a valid date and time.");
   }
 
-  if (startsMs <= now.getTime()) {
-    return validationError("That time has already passed.");
+  const startsAtIso = new Date(startsMs).toISOString();
+  const key = request.idempotencyKey;
+
+  prunePhoneBookingReplays(now.getTime());
+
+  const replayed = phoneBookingReplays.get(key);
+
+  if (replayed !== undefined) {
+    return replayed.result;
   }
 
+  const running = phoneBookingInFlight.get(key);
+
+  if (running !== undefined) {
+    return running;
+  }
+
+  // Registered before the first await, so a concurrent retry of this
+  // submission awaits this promise instead of starting a second hold.
+  const attempt = (async (): Promise<ServiceResult<PhoneBookingResult>> => {
+    // A retry may land on another instance, where the map above is empty. The
+    // confirmed row is the durable record: same customer, same instant.
+    const existing = await findConfirmedBookingForCustomerAt(mobile, startsAtIso);
+
+    if (existing.status === "error") {
+      return unavailable();
+    }
+
+    if (existing.data !== null) {
+      return phoneBookingSuccess({
+        appointmentId: existing.data.appointmentId,
+        staffId: existing.data.staffId,
+        pricePaise: existing.data.pricePaise,
+        durationMinutes: existing.data.durationMinutes,
+        customer: existing.data.customer,
+        startsAt: existing.data.startsAt,
+      });
+    }
+
+    if (startsMs <= now.getTime()) {
+      return validationError("That time has already passed.");
+    }
+
+    return performPhoneBooking(actor, request, fullName, mobile, startsAtIso, now);
+  })()
+    .then((result) => {
+      if (result.status === "ok") {
+        phoneBookingReplays.set(key, {
+          result,
+          expiresAt: now.getTime() + PHONE_BOOKING_REPLAY_TTL_MS,
+        });
+      }
+
+      return result;
+    })
+    .catch(() => unavailable())
+    .finally(() => {
+      phoneBookingInFlight.delete(key);
+    });
+
+  phoneBookingInFlight.set(key, attempt);
+
+  return attempt;
+}
+
+/** How long a successful desk booking is replayed from this process's map. */
+const PHONE_BOOKING_REPLAY_TTL_MS = 10 * 60_000;
+
+/**
+ * Successful phone-booking results by idempotency key, and the attempts still
+ * running. Process-local by design: see the note on createPhoneBooking.
+ */
+const phoneBookingReplays = new Map<
+  string,
+  { result: ServiceResult<PhoneBookingResult>; expiresAt: number }
+>();
+const phoneBookingInFlight = new Map<string, Promise<ServiceResult<PhoneBookingResult>>>();
+
+function prunePhoneBookingReplays(nowMs: number): void {
+  for (const [key, entry] of phoneBookingReplays) {
+    if (entry.expiresAt <= nowMs) {
+      phoneBookingReplays.delete(key);
+    }
+  }
+}
+
+async function performPhoneBooking(
+  actor: TodayActor,
+  request: PhoneBookingRequest,
+  fullName: string,
+  mobile: string,
+  startsAt: string,
+  now: Date,
+): Promise<ServiceResult<PhoneBookingResult>> {
   const hold = await createHold(
     {
       serviceId: request.serviceId,
-      startsAt: new Date(startsMs).toISOString(),
+      startsAt,
       ...(request.staffId === undefined ? {} : { staffId: request.staffId }),
     },
     now,
@@ -635,6 +759,7 @@ export async function createPhoneBooking(
     entityTable: "appointments",
     entityId: hold.data.id,
     actorRole: `staff_${actor.role}`,
+    actorStaffId: actor.staffId,
     after: {
       startsAt: hold.data.startsAt,
       staffId: hold.data.staffId,
@@ -872,6 +997,7 @@ async function finishWalkinChange(
       entityTable: "walkin_queue",
       entityId: entryId,
       actorRole: `staff_${actor.role}`,
+      actorStaffId: actor.staffId,
       before: { status: previousStatus },
       after: { status: to, action, staffId: actor.staffId },
     });

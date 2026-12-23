@@ -1,6 +1,6 @@
 import { isDayKey } from "@/lib/domain/reconcile";
 
-import { firstSearchParam } from "./money";
+import { firstSearchParam } from "./search-params";
 import { dayWindow, SHOP_TIME_ZONE } from "./today";
 
 /**

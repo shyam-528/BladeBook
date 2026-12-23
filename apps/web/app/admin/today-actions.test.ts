@@ -26,6 +26,7 @@ const ACTOR = { staffId: "staff-owner", displayName: "Demo Owner", role: "owner"
 const APPOINTMENT_ID = "33333333-3333-4333-8333-333333333333";
 const QUEUE_ID = "44444444-4444-4444-8444-444444444444";
 const SERVICE_ID = "11111111-1111-4111-8111-111111111111";
+const IDEMPOTENCY_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -157,6 +158,7 @@ describe("phoneBookingAction", () => {
         date: "2026-12-21",
         time: "14:30",
         consentBookingMessages: "on",
+        idempotencyKey: IDEMPOTENCY_KEY,
       }),
     );
 
@@ -168,6 +170,7 @@ describe("phoneBookingAction", () => {
       date: "2026-12-21",
       time: "14:30",
       consentBookingMessages: true,
+      idempotencyKey: IDEMPOTENCY_KEY,
     });
     expect(state).toEqual({
       outcome: "success",

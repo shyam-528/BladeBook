@@ -190,13 +190,20 @@ describe("createExpense", () => {
       entityTable: "expenses",
       entityId: "e1",
       actorRole: "staff_owner",
+      actorStaffId: "staff-owner",
       after: {
         category: "Supplies",
         amountPaise: 125_050,
         spentAt: "2026-12-21T18:30:00.000Z",
-        note: "Clippers",
+        noteLength: 8,
       },
     });
+  });
+
+  it("never copies the free-text expense note into the audit payload", async () => {
+    await createExpense(OWNER, INPUT);
+
+    expect(JSON.stringify(audit.insertAuditLog.mock.calls)).not.toContain("Clippers");
   });
 
   it("does not audit a failed insert", async () => {
@@ -262,6 +269,15 @@ describe("exportMoneyCsv", () => {
     expect(result.status).toBe("ok");
     expect(result.status === "ok" ? result.data.csv : "").toContain("expense");
     expect(data.listExpenseRows).toHaveBeenCalled();
+  });
+
+  it("fails closed: no CSV when the export audit cannot be written", async () => {
+    audit.insertAuditLog.mockResolvedValue({ status: "error" });
+
+    const result = await exportMoneyCsv(RECEPTIONIST, "2026-12-22", "2026-12-22");
+
+    expect(result.status).toBe("error");
+    expect(result.status === "error" ? result.error.code : "").toBe("BOOKING_UNAVAILABLE");
   });
 
   it("rejects a reversed range", async () => {

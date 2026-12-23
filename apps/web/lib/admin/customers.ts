@@ -1,5 +1,6 @@
 import { can } from "./permissions";
 import type { StaffRole } from "./roles";
+import { firstSearchParam } from "./search-params";
 import { maskMobile } from "./today";
 
 /**
@@ -63,11 +64,6 @@ export function canRevealCustomerMobile(role: StaffRole): boolean {
 // ---------------------------------------------------------------------------
 // Search
 // ---------------------------------------------------------------------------
-
-/** A repeated query parameter arrives as an array; the first value wins. */
-export function firstSearchParam(value: string | string[] | undefined): string {
-  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
-}
 
 /** The query exactly as typed, trimmed and capped, for the input and page links. */
 export function cleanCustomerQuery(raw: string | null | undefined): string {

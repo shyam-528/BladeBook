@@ -10,6 +10,7 @@ const todayData = vi.hoisted(() => ({
 
 const bookingData = vi.hoisted(() => ({
   findAppointmentById: vi.fn(),
+  findConfirmedBookingForCustomerAt: vi.fn(),
   attachCustomerToHold: vi.fn(),
   confirmAppointment: vi.fn(),
   createCustomer: vi.fn(),
@@ -45,6 +46,7 @@ import {
   createPhoneBooking,
   loadTodayBoard,
   manageWalkin,
+  type PhoneBookingRequest,
   type TodayActor,
 } from "./admin-today";
 
@@ -165,6 +167,7 @@ beforeEach(() => {
   todayData.updateQueueEntryStatus.mockResolvedValue("ok");
 
   bookingData.findAppointmentById.mockResolvedValue({ status: "ok", data: appointment() });
+  bookingData.findConfirmedBookingForCustomerAt.mockResolvedValue({ status: "ok", data: null });
   bookingData.attachCustomerToHold.mockResolvedValue({ status: "ok", data: true });
   bookingData.confirmAppointment.mockResolvedValue({ status: "ok", data: true });
   bookingData.createCustomer.mockResolvedValue({ status: "ok", data: "c1" });
@@ -273,6 +276,15 @@ describe("loadTodayBoard", () => {
       manageWalkins: false,
     });
     expect(catalogue.getServiceCatalogue).not.toHaveBeenCalled();
+  });
+
+  it("gives a barber a neutral payment state, never a false 'Pay at shop'", async () => {
+    const result = await loadTodayBoard(BARBER, NOW);
+
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+
+    expect(result.data.columns[0]?.appointments[0]?.paymentState).toBe("hidden");
   });
 
   it("answers 503 when the day rows cannot be read", async () => {
@@ -479,7 +491,7 @@ describe("changeAppointmentStatus", () => {
 });
 
 describe("createPhoneBooking", () => {
-  const request = {
+  const baseRequest = {
     fullName: "Test Customer 1",
     mobile: "9538329732",
     serviceId: SERVICE_ID,
@@ -488,8 +500,17 @@ describe("createPhoneBooking", () => {
     consentBookingMessages: false,
   };
 
+  /**
+   * A submission with its own idempotency key. The service replays a
+   * successful key for the life of the process, so each test needs a fresh
+   * one unless it is deliberately testing the retry.
+   */
+  function request(overrides: Partial<PhoneBookingRequest> = {}): PhoneBookingRequest {
+    return { ...baseRequest, idempotencyKey: crypto.randomUUID(), ...overrides };
+  }
+
   it("denies a barber before touching the booking services", async () => {
-    const result = await createPhoneBooking(BARBER, request, NOW);
+    const result = await createPhoneBooking(BARBER, request(), NOW);
 
     expect(result).toMatchObject({ status: "error", error: { code: "FORBIDDEN", status: 403 } });
     expect(holds.createHold).not.toHaveBeenCalled();
@@ -497,13 +518,13 @@ describe("createPhoneBooking", () => {
   });
 
   it("lets the owner take a phone booking too", async () => {
-    const result = await createPhoneBooking(OWNER, request, NOW);
+    const result = await createPhoneBooking(OWNER, request(), NOW);
 
     expect(result.status).toBe("ok");
   });
 
   it("creates one booking through the hold service and reports it", async () => {
-    const result = await createPhoneBooking(RECEPTIONIST, request, NOW);
+    const result = await createPhoneBooking(RECEPTIONIST, request(), NOW);
 
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
@@ -532,11 +553,11 @@ describe("createPhoneBooking", () => {
   });
 
   it("writes consent and queues A1 only when the staff recorded an opt-in", async () => {
-    await createPhoneBooking(RECEPTIONIST, request, NOW);
+    await createPhoneBooking(RECEPTIONIST, request(), NOW);
     expect(bookingData.upsertConsent).not.toHaveBeenCalled();
     expect(bookingAutomation.enqueueBookingConfirmation).not.toHaveBeenCalled();
 
-    await createPhoneBooking(RECEPTIONIST, { ...request, consentBookingMessages: true }, NOW);
+    await createPhoneBooking(RECEPTIONIST, request({ consentBookingMessages: true }), NOW);
 
     expect(bookingData.upsertConsent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "booking_messages", granted: true, source: "phone_booking" }),
@@ -552,7 +573,7 @@ describe("createPhoneBooking", () => {
       data: { id: "c1", fullName: "Test Customer 1" },
     });
 
-    await createPhoneBooking(RECEPTIONIST, request, NOW);
+    await createPhoneBooking(RECEPTIONIST, request(), NOW);
 
     expect(bookingData.createCustomer).not.toHaveBeenCalled();
     expect(bookingData.attachCustomerToHold).toHaveBeenCalledWith("h1", "c1");
@@ -568,7 +589,7 @@ describe("createPhoneBooking", () => {
       },
     });
 
-    const result = await createPhoneBooking(RECEPTIONIST, request, NOW);
+    const result = await createPhoneBooking(RECEPTIONIST, request(), NOW);
 
     expect(result).toMatchObject({ status: "error", error: { code: "SLOT_TAKEN", status: 409 } });
     expect(bookingData.findCustomerByMobile).not.toHaveBeenCalled();
@@ -579,7 +600,7 @@ describe("createPhoneBooking", () => {
   it("releases the hold when a later step fails", async () => {
     bookingData.attachCustomerToHold.mockResolvedValue({ status: "ok", data: false });
 
-    const result = await createPhoneBooking(RECEPTIONIST, request, NOW);
+    const result = await createPhoneBooking(RECEPTIONIST, request(), NOW);
 
     expect(result).toMatchObject({ status: "error", error: { status: 503 } });
     expect(bookingData.expireHoldRow).toHaveBeenCalledWith("h1");
@@ -587,19 +608,75 @@ describe("createPhoneBooking", () => {
 
   it("rejects an invalid mobile, a past time and a bad service id", async () => {
     expect(
-      await createPhoneBooking(RECEPTIONIST, { ...request, mobile: "123" }, NOW),
+      await createPhoneBooking(RECEPTIONIST, request({ mobile: "123" }), NOW),
     ).toMatchObject({ status: "error", error: { code: "VALIDATION_ERROR", status: 400 } });
 
     expect(
       await createPhoneBooking(
         RECEPTIONIST,
-        { ...request, date: "2020-01-01", time: "10:00" },
+        request({ date: "2020-01-01", time: "10:00" }),
         NOW,
       ),
     ).toMatchObject({ status: "error", error: { code: "VALIDATION_ERROR", status: 400 } });
 
     expect(
-      await createPhoneBooking(RECEPTIONIST, { ...request, serviceId: "nope" }, NOW),
+      await createPhoneBooking(RECEPTIONIST, request({ serviceId: "nope" }), NOW),
+    ).toMatchObject({ status: "error", error: { code: "VALIDATION_ERROR", status: 400 } });
+
+    expect(holds.createHold).not.toHaveBeenCalled();
+  });
+
+  it("books once for a double submit with the same idempotency key", async () => {
+    const submission = request();
+
+    const first = await createPhoneBooking(RECEPTIONIST, submission, NOW);
+    const second = await createPhoneBooking(RECEPTIONIST, submission, NOW);
+
+    expect(holds.createHold).toHaveBeenCalledTimes(1);
+    expect(first.status).toBe("ok");
+    expect(second.status).toBe("ok");
+    expect(first.status === "ok" ? first.data.appointmentId : "").toBe("h1");
+    expect(second.status === "ok" ? second.data.appointmentId : "").toBe("h1");
+  });
+
+  it("shares one attempt between two concurrent submits of the same key", async () => {
+    const submission = request();
+
+    const [first, second] = await Promise.all([
+      createPhoneBooking(RECEPTIONIST, submission, NOW),
+      createPhoneBooking(RECEPTIONIST, submission, NOW),
+    ]);
+
+    expect(holds.createHold).toHaveBeenCalledTimes(1);
+    expect(first.status).toBe("ok");
+    expect(second.status).toBe("ok");
+  });
+
+  it("returns the original booking for a retry that lands on another instance", async () => {
+    bookingData.findConfirmedBookingForCustomerAt.mockResolvedValue({
+      status: "ok",
+      data: {
+        appointmentId: "a-existing",
+        staffId: "staff-barber",
+        startsAt: "2026-12-21T09:00:00+00:00",
+        pricePaise: 20_000,
+        durationMinutes: 30,
+        customer: { id: "c1", fullName: "Test Customer 1", mobile: "+919538329732" },
+      },
+    });
+
+    const result = await createPhoneBooking(RECEPTIONIST, request(), NOW);
+
+    expect(result.status).toBe("ok");
+    expect(result.status === "ok" ? result.data.appointmentId : "").toBe("a-existing");
+    expect(result.status === "ok" ? result.data.customerMobile : "").toBe("+91 ••••• 9732");
+    expect(holds.createHold).not.toHaveBeenCalled();
+    expect(bookingAutomation.enqueueBookingConfirmation).not.toHaveBeenCalled();
+  });
+
+  it("rejects a submission without a valid idempotency key", async () => {
+    expect(
+      await createPhoneBooking(RECEPTIONIST, request({ idempotencyKey: "not-a-uuid" }), NOW),
     ).toMatchObject({ status: "error", error: { code: "VALIDATION_ERROR", status: 400 } });
 
     expect(holds.createHold).not.toHaveBeenCalled();

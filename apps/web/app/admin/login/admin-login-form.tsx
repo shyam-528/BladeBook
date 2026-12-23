@@ -12,7 +12,7 @@ import { t } from "@/lib/messages";
 import { initialSignInState } from "./sign-in-state";
 import { signInAction } from "./actions";
 
-function errorMessage(error: "invalid" | "validation" | "unavailable"): string {
+function errorMessage(error: "invalid" | "validation" | "unavailable" | "rate_limited"): string {
   switch (error) {
     case "invalid":
       return t("admin.login.errorInvalid");
@@ -20,6 +20,8 @@ function errorMessage(error: "invalid" | "validation" | "unavailable"): string {
       return t("admin.login.errorValidation");
     case "unavailable":
       return t("admin.login.errorUnavailable");
+    case "rate_limited":
+      return t("admin.login.errorRateLimited");
   }
 }
 
