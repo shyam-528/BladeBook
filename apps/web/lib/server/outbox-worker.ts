@@ -23,6 +23,7 @@ import {
   markOutboxSent,
   markOutboxSkipped,
   requeueStaleOutboxLease,
+  reserveMarketingSend,
   type ClaimedOutboxRow,
   type OutboxAppointment,
 } from "@/lib/data/outbox-worker";
@@ -545,10 +546,13 @@ async function processRow(input: ProcessInput): Promise<RowOutcome> {
 
   // From here on the row is marked as sending: if this process dies, recovery
   // dead-letters it instead of resending.
-  const started = await markOutboxSendStarted({ id: row.id, workerId, nowIso });
-
-  if (started.status === "error" || !started.data) {
-    return "lost";
+  if (kind === "marketing") {
+    const result = await reserveMarketingSend({ id: row.id, workerId, nowIso });
+    if (result === "lost") return "lost";
+    if (result !== "started") return skipRow(input, result);
+  } else {
+    const started = await markOutboxSendStarted({ id: row.id, workerId, nowIso });
+    if (started.status === "error" || !started.data) return "lost";
   }
 
   let result: NotifierSendResult;

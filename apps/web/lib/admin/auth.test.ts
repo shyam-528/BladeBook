@@ -17,6 +17,7 @@ const authServer = vi.hoisted(() => ({ createSupabaseAuthServerClient: vi.fn() }
 const staffAuth = vi.hoisted(() => ({ findStaffIdentityByAuthUserId: vi.fn() }));
 
 vi.mock("next/navigation", () => navigation);
+vi.mock("next/server", () => ({ connection: vi.fn() }));
 vi.mock("@/lib/supabase/auth-server", () => authServer);
 vi.mock("@/lib/data/staff-auth", () => staffAuth);
 

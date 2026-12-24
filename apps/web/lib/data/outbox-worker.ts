@@ -165,6 +165,38 @@ export async function listStaleOutboxLeases(input: {
   }
 }
 
+/** Reserve the customer's monthly allowance in the same write as starting the send. */
+export async function reserveMarketingSend(input: {
+  id: string;
+  workerId: string;
+  nowIso: string;
+}) {
+  const admin = getSupabaseAdminClient();
+  if (!admin) return "lost";
+  try {
+    const { data, error } = await admin.rpc("reserve_marketing_send", {
+      p_id: input.id,
+      p_worker: input.workerId,
+      p_now: input.nowIso,
+    });
+    if (error) return "lost";
+    switch (data) {
+      case "started":
+        return "started";
+      case "quiet_hours":
+        return "quiet_hours";
+      case "marketing_cap_reached":
+        return "marketing_cap_reached";
+      case "marketing_consent_missing":
+        return "marketing_consent_missing";
+      default:
+        return "lost";
+    }
+  } catch {
+    return "lost";
+  }
+}
+
 /**
  * Marks the send as started. True only for the worker that still owns the row,
  * so a worker whose lease was recovered aborts before calling the provider.

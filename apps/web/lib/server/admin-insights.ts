@@ -3,6 +3,7 @@ import { canViewInsights, MAX_INSIGHTS_RANGE_DAYS } from "@/lib/admin/insights";
 import { SHOP_TIME_ZONE, dayWindow } from "@/lib/admin/today";
 import {
   dayKeysBetween,
+  countBookings,
   summariseChairUtilisation,
   summariseNoShowRate,
   summarisePeakHours,
@@ -36,6 +37,7 @@ export interface InsightsView {
   timeZone: string;
   /** False when the range recorded no appointments, payments or refunds. */
   hasAnyData: boolean;
+  bookingsCount: number;
   revenue: RevenueSummary;
   utilisation: ChairUtilisationSummary;
   repeat: RepeatRateSummary;
@@ -113,6 +115,7 @@ export async function loadInsights(
     from,
     to,
     days: days.length,
+    bookingsCount: countBookings(rows.appointments),
     timeZone: SHOP_TIME_ZONE,
     hasAnyData: rows.appointments.length > 0 || rows.payments.length > 0 || rows.refunds.length > 0,
     revenue: summariseRevenue({

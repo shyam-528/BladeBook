@@ -23,6 +23,7 @@ function view(overrides: Partial<InsightsView> = {}): InsightsView {
     days: 1,
     timeZone: "Asia/Kolkata",
     hasAnyData: true,
+    bookingsCount: 1,
     revenue: {
       capturedPaise: 20_000,
       refundedPaise: 5_000,

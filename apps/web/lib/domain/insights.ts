@@ -128,6 +128,11 @@ export interface InsightsRefund {
   createdAt: string;
 }
 
+/** A25 counts actual bookings in the selected window, including cancellations. */
+export function countBookings(appointments: readonly { status: string }[]): number {
+  return appointments.filter((row) => row.status !== "held" && row.status !== "expired").length;
+}
+
 export interface RevenueDay {
   /** Shop-local day key, YYYY-MM-DD. */
   day: string;

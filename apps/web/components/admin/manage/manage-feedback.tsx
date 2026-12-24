@@ -40,6 +40,8 @@ export function manageMessage(
       return { tone: "error", text: t("admin.manage.feedback.validation") };
     case "duplicate":
       return { tone: "error", text: t("admin.manage.feedback.duplicate") };
+    case "stock":
+      return { tone: "error", text: t("admin.inventory.stockError") };
     case "overlap":
       return { tone: "error", text: t("admin.manage.feedback.overlap") };
     case "notFound":

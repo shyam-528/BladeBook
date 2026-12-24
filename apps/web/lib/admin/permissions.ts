@@ -169,6 +169,19 @@ const RULES = {
     label: "Activate or deactivate a coupon",
   },
 
+  "manage.product.save": {
+    area: "manage",
+    kind: "mutate",
+    roles: OWNER,
+    label: "Create or edit products",
+  },
+  "manage.stock.move": {
+    area: "manage",
+    kind: "mutate",
+    roles: OWNER,
+    label: "Record stock movements",
+  },
+
   // -- Customers -----------------------------------------------------------
   "customers.view": {
     area: "customers",

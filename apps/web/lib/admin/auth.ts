@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 
 import {
   decideAdminAccess,
@@ -78,6 +79,9 @@ export const getAdminAuthState = cache(async (): Promise<AdminAuthState> => {
  *   page, which explains the role.
  */
 export async function requireAdminArea(area?: AdminArea): Promise<AdminStaffIdentity> {
+  // Each page can be prerendered independently of the layout. Resolve the
+  // session (including its expiry time) only in the incoming request.
+  await connection();
   const state = await getAdminAuthState();
   const decision = decideAdminAccess(state, area);
 

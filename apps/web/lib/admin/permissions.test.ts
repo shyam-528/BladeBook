@@ -40,6 +40,8 @@ const EXPECTED: Record<AdminPermission, readonly StaffRole[]> = {
   "manage.coupon.create": ["owner"],
   "manage.coupon.update": ["owner"],
   "manage.coupon.toggle": ["owner"],
+  "manage.product.save": ["owner"],
+  "manage.stock.move": ["owner"],
 
   "customers.view": ["owner", "receptionist"],
   "customers.reveal_mobile": ["owner", "receptionist"],

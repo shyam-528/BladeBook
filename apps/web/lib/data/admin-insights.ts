@@ -193,8 +193,9 @@ export async function loadInsightsRows(
           client
             .from("payments")
             .select(PAYMENT_COLUMNS)
-            .gte("captured_at", fromIso)
-            .lt("captured_at", toIso)
+            .or(
+              `and(captured_at.gte.${fromIso},captured_at.lt.${toIso}),and(captured_at.is.null,created_at.gte.${fromIso},created_at.lt.${toIso})`,
+            )
             .order("id", { ascending: true })
             .range(offset, offset + limit - 1),
         ),
@@ -202,8 +203,9 @@ export async function loadInsightsRows(
           client
             .from("refunds")
             .select(REFUND_COLUMNS)
-            .gte("processed_at", fromIso)
-            .lt("processed_at", toIso)
+            .or(
+              `and(processed_at.gte.${fromIso},processed_at.lt.${toIso}),and(processed_at.is.null,created_at.gte.${fromIso},created_at.lt.${toIso})`,
+            )
             .order("id", { ascending: true })
             .range(offset, offset + limit - 1),
         ),

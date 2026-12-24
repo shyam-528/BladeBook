@@ -519,6 +519,54 @@ describe.skipIf(!ENABLED)("Phase 5 acceptance: fake-clock verification (real DB)
     }
   });
 
+  it("A19 respects quiet hours, the monthly cap and STOP at provider handoff", async () => {
+    await resetOutbox();
+    const rule = await readAutomationRule("a19_festival_greeting");
+    if (typeof rule?.template_id !== "string") throw new Error("Missing A19 template");
+    const templateId = rule.template_id;
+    const consentId = uuid(501);
+    await insertRow("consents", {
+      id: consentId,
+      customer_id: CUSTOMER_A,
+      type: "marketing_messages",
+      granted: true,
+      granted_at: CREATED_LONG_AGO,
+    });
+    const enqueue = async (scheduledAt: string) => {
+      const result = await enqueueNotification({
+        dedupeKey: `a19_festival_greeting:${scheduledAt.slice(0, 10)}:${CUSTOMER_A}`,
+        customerId: CUSTOMER_A,
+        appointmentId: null,
+        templateId,
+        channel: "whatsapp",
+        recipient: "+919500000001",
+        payload: { festival_name: "Test", coupon_line: "Test offer." },
+        scheduledAt,
+        messageKind: "marketing",
+      });
+      expect(result.status).toBe("ok");
+    };
+
+    const evening = "2031-03-05T15:30:00.000Z"; // 21:00 IST
+    await enqueue(evening);
+    expect((await drain(new Date(evening))).summary.deferred).toBe(1);
+    expect((await drain(new Date("2031-03-06T03:29:59Z"))).sends).toHaveLength(0);
+    expect((await drain(new Date("2031-03-06T03:30:00Z"))).sends).toHaveLength(1);
+    await enqueue("2031-03-07T04:00:00Z");
+    await enqueue("2031-03-08T04:00:00Z");
+    const batch = await drain(new Date("2031-03-08T05:00:00Z"));
+    expect(batch.summary).toMatchObject({ sent: 1, skipped: 1 });
+    expect(batch.sends).toHaveLength(1);
+
+    // Next month has a fresh allowance. Revoke after enqueue, keeping booking consent.
+    await enqueue("2031-04-01T05:00:00Z");
+    await updateRows("consents", { granted: false, revoked_at: "2031-04-01T04:59:00Z" }, "id", consentId);
+    const stopped = await drain(new Date("2031-04-01T05:00:00Z"));
+    expect(stopped.sends).toHaveLength(0);
+    expect(stopped.summary.skipped).toBe(1);
+    await resetOutbox();
+  });
+
   it("A2: nothing at 24 h + 1 min, one row exactly at 24 h, nothing on a repeat scan", async () => {
     const startsAt = FAKE.a2Start;
     const epoch = epochSeconds(startsAt);

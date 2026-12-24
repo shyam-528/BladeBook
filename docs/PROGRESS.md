@@ -1,6 +1,6 @@
 # Progress
 
-Current phase: Phase 7 - Retention, bot and operations (in progress)
+Phase 7 approved. Phase 8 (testing and launch) has not started.
 
 ## Phase 4 plan
 
@@ -34,7 +34,7 @@ Acceptance: with a fake clock every trigger fires once at the right time; cancel
 - T5: Template text document for approval - done. docs/MESSAGE-TEMPLATES.md: all 14 seeded templates (body, ordered variables, utility category), Meta submission checklist, later-phase automation list, OWNER INPUT NEEDED items. Found: 7 bodies end with a parameter (Meta rejection risk), provider_template_name unset, no Tamil rows.
 - T6: Fake-clock verification and fix round - done. The tester found 2 real defects (A22 never fired because PostgREST `HH:MM:SS` times were rejected; enqueue payload keys did not match snake_case template placeholders). Fixed: time parsing accepts `HH:MM:SS`/fractional seconds, payload keys unified with the seeded templates' variables, closing text added to the 7 template bodies that ended with a parameter, A13 grammar corrected. Re-verified: fake-clock integration suite 10/10 against a real DB, 1259 unit tests reported passing, all 9 SQL suites pass (25 migrations at that point). The retry-budget question was later resolved in T7: the effective budget is now one initial send + three retries.
 
-## Phase 7 - Retention, bot and operations (in progress)
+## Phase 7 - Retention, bot and operations (approved)
 
 Plan: T1 inbound WhatsApp webhook + STOP + A11 bot, T2 loyalty/referral/coupons, T3 marketing A15-A19, T4 operations A14/A23-A26, T5 inventory + reports, T6 tester + reviewer.
 Acceptance (PHASES.md): opted-out customers get no marketing; quiet hours and caps are tested; report totals match the payment records.
@@ -43,14 +43,22 @@ Acceptance (PHASES.md): opted-out customers get no marketing; quiet hours and ca
 - T2: Loyalty (A20), referral (A21), coupon application - done. One earn per completed visit (idempotent), 10th-visit reward from the ledger, both-side referral credit on the friend's first paid visit with self/duplicate blocked, server-side coupon quote with exactly-once redemption and discounted snapshots; migration `20261224100000_loyalty_referrals_coupons.sql`; 2297 tests. Open owner input: reward values.
 - T3: Marketing automations A15-A19 - done. A15 (+2 h, same Google review link for all, no rating filter), feedback page with hashed bearer token feeding A16 owner alert, A17 at 21 days, A18 at 60 days with expiry, A19 festival-only (no birthday column). All customer rows are marketing-gated (opt-in, quiet hours, cap, STOP). 5 templates/rules seeded; migration `20261225100000_retention_marketing_automation.sql`; 2365 tests. OWNER INPUT NEEDED: google_review_url, win_back_coupon_code, festival_greeting.
 - T4: Operations automations A14/A23/A24/A25/A26 - done. Closing-time cash-up to owner contacts, calendar-sync scan behind a CalendarIntegration (fake + documented Google stub, external ids persisted), low-stock alerts with a reorder list, Monday weekly report, system-watch alerts with a Today dashboard card (backups explicitly not implemented). Owner reports are utility, deduped per day/week/signature, migration `20261226100000_operations_automations.sql`, SQL suite, 2444 tests.
-- **Paused after T4 (developer request).** Remaining: T5 inventory + reports screens, T6 tester + reviewer, then final checks and approval.
+- T5: Inventory and reports - implemented. Owner-only Manage → Inventory (`/admin/manage/inventory`) creates and edits products, records signed stock movements, and shows low products and the 25 latest movements in IST. Migration `20261227100000_inventory_reports.sql` adds owner alert reads, audited stock changes and duplicate submission protection. A24 runs after saves and in the scheduler. The reorder list remains visible when A24 is off.
+- T5: Insights → Shop reports (`/admin/insights/reports?day=YYYY-MM-DD`) shows a shop day's cash-up alongside the Monday–Sunday week containing that date. The daily and weekly summaries share the A14/A25 formulas. Captured payments less processed refunds determine net revenue. Pending refunds stay separate. A stock movement alone never records a payment.
+- T6 review: A24 previously ignored products beyond the first 100. It now checks all products and pages through open alerts. The Insights query now includes legacy rows without capture or processing timestamps using the creation date. Migration `20261227110000_reserve_marketing_send.sql` locks the marketing consent row and reserves a monthly send before the provider call. It counts in-flight sends, rechecks STOP and enforces 09:00–21:00 IST. A concurrent PostgreSQL test with one remaining slot returned one approval and one cap rejection.
+
+- T6 verification on an isolated Supabase project passed all 34 migrations, all 17 SQL suites and all 17 fake-clock tests with a fake notifier. The A19 test checks 21:00 deferral, 09:00 release, a third monthly send blocked and a subsequent opt-out. No live messages were sent.
+- Browser verification with the guarded demo seed passed 54 tests and skipped the existing local-catalogue booking case. Run `pnpm --filter web exec playwright test --workers=1 --timeout=90000` on this machine. The initial six-worker run timed out under memory pressure. The repeat run uncovered cleanup of completed appointments with append-only loyalty entries. Cleanup now targets only active test appointments. Owner inventory and reports at 360 px and role denials passed. The shared admin guard now waits for the request before checking the session to avoid prerender errors.
+
+- Final checks passed for `pnpm lint`, `pnpm typecheck`, `pnpm --filter web test --maxWorkers=3` (2,513 passed, 17 gated tests run separately above) and `pnpm build` (63 pages generated).
 
 ## Next
 
-- Resume with T5 when the developer says so.
-- Full project history for continuation: docs/PROJECT-HANDOFF.md.
+- Local setup verified after approval. All 34 migrations are applied to the existing local BladeBook database. The approved demo seed was loaded once into the empty database. At 360 px, the booking page showed two services and advanced to barber and time selection. The admin route opened the sign-in form. Start Docker Desktop, run `pnpm db:start` and then `pnpm dev` after a restart. No reset or repeat seed is needed.
+- Open Manage → Inventory and Insights → Shop reports as the owner. See the Phase 7 follow-up in `docs/BACKLOG.md` for outstanding integrations and owner inputs.
+- Phase 8 is next. See `docs/PROJECT-HANDOFF.md` for continuation.
 
-## Developer decision needed
+## Earlier Phase 5 review and deferral history
 
 - T7: Reviewer pass - done, no blockers. Seven should-fix findings in fix rounds: backend/automation first (enqueue-failure audit + A4 replay, queue/waitlist consent persistence, manage-token scrubbing/redacted logs, fail-closed missing rules, retry-budget alignment, A22 catch-up), then the queue consent checkbox UI.
   - Backend/automation fix round - done: cancelled-replay re-enqueues A4, enqueue failures are audit-logged, queue/waitlist APIs persist explicit booking-message consent, terminal outbox payloads scrub raw manage tokens and dev logs no longer print bodies, missing automation rules fail closed, retry budget aligned to 1 send + 3 retries (migration `20261218100000_outbox_max_attempts.sql`), A22 has a bounded 2-hour catch-up window. Reported: 1297 tests, build, 10 SQL suites and fake-clock integration 11/11 pass.
@@ -84,7 +92,7 @@ Done:
 - Transactional outbox: booking confirm/cancel/reschedule and their outbox writes are atomic Postgres RPCs (migration `20261219090000_booking_outbox_transactions.sql`); healing sweep queues missing A1 and due A2/A3 for confirmed appointments; rollback tests force the outbox insert to fail and prove the appointment is unchanged (SQL suite `phase5_t8_booking_outbox_transactions.sql`; integration suite 16/16 on a fresh DB). Paid-webhook confirmation intentionally stays non-transactional (different guard; backstopped by replay dedupe, audit and the sweep).
 
 Still missing (code work blocked by quota):
-- Marketing fail-closed gate until inbound STOP handling exists - not implemented.
+- Superseded in Phase 7. Inbound STOP handling and an atomic pre-send marketing check are now implemented.
 - Pending-refund retries - not implemented; reconciliation still marks pending refunds as in flight.
 - Captured-wins payment status - not implemented: `failed` is terminal (`canTransitionPayment` has `failed: []`), so a Razorpay `failed` -> `captured` sequence is ignored.
 - Manage-link page - not built: no route under `app/**/manage/**`; customers manage bookings via the OTP session or the raw manage token APIs.

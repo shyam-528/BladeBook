@@ -15,6 +15,7 @@ export const MANAGE_ACTION_CODES = [
   "timeOffCreated",
   "validation",
   "duplicate",
+  "stock",
   "overlap",
   "notFound",
   "forbidden",

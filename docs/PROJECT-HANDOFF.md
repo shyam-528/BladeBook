@@ -1,6 +1,6 @@
 # BladeBook - full project handoff
 
-Last updated: 2026-12-23. Written at the end of Phase 6 for continuation on another machine or in a fresh session.
+Last updated 2026-12-24. See `docs/PROGRESS.md` for the current phase and verification results.
 
 ## 1. Status overview
 
@@ -13,11 +13,11 @@ Eight phases are defined in `docs/PHASES.md`.
 | 3 | Booking engine | COMPLETE, approved |
 | 4 | Payments | COMPLETE, approved |
 | 5 | Automation engine and booking messages | COMPLETE (extra hardening deferred - see §8) |
-| 6 | Admin dashboard | COMPLETE, waiting for final approval |
-| 7 | Retention, bot and operations | NOT STARTED |
+| 6 | Admin dashboard | COMPLETE |
+| 7 | Retention, bot and operations | Approved, known gaps in BACKLOG.md |
 | 8 | Testing and launch | NOT STARTED |
 
-Latest verified state (lead-run): `pnpm lint`, `pnpm typecheck`, `pnpm test` (2129 passed, 16 gated integration tests skipped) and `pnpm build` all pass. Phase 6 tester run: owner full-day journey, permission matrix and all 11 SQL suites pass; e2e 49 passed (4 flaky-on-retry), 1 skipped.
+The automated checks used a separate local Supabase project. After approval, the developer's local BladeBook database was brought up to date with all 34 migrations and loaded with the demo fixtures. For this workspace, start Docker Desktop, run `pnpm db:start` and then `pnpm dev`. Skip the reset and seed steps.
 
 ## 2. Product context
 
@@ -26,7 +26,7 @@ BladeBook is a mobile-first barber shop website: storefront, booking engine and 
 ## 3. Repository and stack
 
 - Next.js 16 App Router, strict TypeScript, Tailwind 4, shadcn-style components, Zod, pnpm workspace (`apps/web`), Vitest + Testing Library, Playwright.
-- Supabase: PostgreSQL, Auth (staff email/password; customers use OTP sessions), RLS, SQL migrations in `supabase/migrations/` (29 migrations).
+- Supabase uses PostgreSQL, Auth (staff email/password and customer OTP sessions), RLS and 34 migrations in `supabase/migrations/`.
 - Razorpay behind a `PaymentProvider` interface; WhatsApp Cloud API and Resend behind a `Notifier` interface (fake notifier in development).
 - Jobs: `notification_outbox` + a protected `POST /api/v1/jobs/run` worker; pg_cron wiring is guarded and skipped locally (pg_cron/pg_net absent).
 - Repo: https://github.com/shyam-528/BladeBook
@@ -81,6 +81,11 @@ BladeBook is a mobile-first barber shop website: storefront, booking engine and 
 - Audit log with a safe-detail allowlist, read-only settings view.
 - Fixes after review: Money pagination (was silently truncated at 1000 rows), audit actor ids, audit payload minimisation, phone-booking idempotency, barber payment-state display, STOP wording, login throttling, public signup disabled, payments/refunds staff read-only.
 
+### Phase 7 - Retention, bot and operations
+- Inbound WhatsApp, STOP, booking bot, loyalty and referrals, coupon redemption, feedback and marketing automations.
+- Daily cash-up, weekly reports, stock alerts, calendar adapter and system watch. The Google adapter is a stub. Backup checks and the handoff of a bot hold to the booking page remain open.
+- Owner-only inventory and reports are under Manage and Insights. Stock movements use an atomic ledger write. The worker checks marketing consent, quiet hours and the monthly cap again when reserving a send.
+
 ## 5. Architecture map
 
 - `apps/web/app/(site)/` - public pages, booking, my bookings, queue.
@@ -95,6 +100,8 @@ BladeBook is a mobile-first barber shop website: storefront, booking engine and 
 
 ## 6. How to run and verify
 
+Use the reset and seed commands below only for a disposable local setup. For an existing local stack, start Docker Desktop, run `pnpm db:start`, check `pnpm exec supabase migration list --local` and apply pending migrations with `pnpm exec supabase migration up --local`. Preserve the existing environment file and data.
+
 ```powershell
 pnpm install
 Copy-Item .env.example apps/web/.env.local   # fill from: pnpm exec supabase status
@@ -102,13 +109,21 @@ pnpm db:start
 pnpm db:reset
 pnpm db:seed
 pnpm dev            # http://localhost:3000
-pnpm lint; pnpm typecheck; pnpm test; pnpm test:e2e; pnpm build
 ```
+
+### Local demo accounts
+
+Open [admin sign-in](http://127.0.0.1:3000/admin/login) and use the owner account below for full dashboard access. [Inventory](http://127.0.0.1:3000/admin/manage/inventory) is under Manage and [Shop reports](http://127.0.0.1:3000/admin/insights/reports) is under Insights. The receptionist and barber accounts have restricted access. These accounts are for local demo data only.
 
 - Demo admin logins (development only): `demo.owner@example.test`, `demo.receptionist@example.test`, `demo.barber.a@example.test`, password `demo-password-123`.
 - Dev OTPs are shown in the dev UI and logged server-side; never in production.
+
+### Verification
+
+Run `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` from the repository root. For browser tests against a seeded test stack, run `pnpm --filter web exec playwright test --workers=1 --timeout=90000` to limit memory use.
+
 - SQL suites: run each `supabase/tests/*.sql` via `docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1`.
-- Gated integration suite: set `PHASE5_INTEGRATION=1` (plus Supabase env) after `db:reset`; 16 tests cover the fake-clock acceptance.
+- The 17 gated integration tests need a fresh, unseeded local test database. In PowerShell from `apps/web`, run `$env:PHASE5_INTEGRATION='1'` then `node --env-file=.env.local node_modules/vitest/vitest.mjs run lib/server/__integration__/phase5-fake-clock.test.ts`. Use a disposable database because this suite clears outbox fixtures. Run browser tests separately with the demo seed.
 - Real-stack scripts: `node tests/phase3-acceptance/run.mjs` and `node tests/phase4-acceptance/run.mjs` against a running production server + local Supabase.
 
 ## 7. Left out / deferred processes
@@ -117,15 +132,14 @@ Living documents: `docs/BACKLOG.md` (all deferred items by phase) and `docs/DEFE
 
 Highlights still open before a real launch:
 - Real external accounts: Razorpay test keys (no live provider call has ever been made), WhatsApp Business approval + `provider_template_name` values, Tamil templates, Resend sender, DLT SMS registration, hosting and domain.
-- Inbound WhatsApp webhook and STOP ingestion (Phase 7) - marketing sending is gated until then.
-- Captured-wins payment status, pending-refund retries, `/manage` page with OTP fallback, marketing fail-closed test, and `PHASE5_INTEGRATION` in CI (parked in `docs/DEFERRED-HARDENING.md`).
+- Captured-wins payment status, pending-refund retries, `/manage` page with OTP fallback and `PHASE5_INTEGRATION` in CI (parked in `docs/DEFERRED-HARDENING.md`).
 - Transactional outbox is done for confirm/cancel/reschedule; the paid-webhook path remains non-transactional by design (backstopped by replay dedupe, audit and the sweep).
 - Cash/offline payment recording and close-day cash-up; admin add-walk-in; reschedule/cancel/collect from Today.
 - Gallery table + storage; settings editing; staff creation and role assignment.
 - DPDP data export/deletion flows; data-retention policy for stored webhook payloads.
 - A12 "deposit due" message not enqueued; A10 is wired to Manage time off now.
 - Two-instance phone-booking race needs a unique idempotency column on appointments.
-- Time off excluded from insights utilisation; marketing monthly cap is not atomic; STOP claim in the consent page copy.
+- Insights utilisation still ignores time off. Phase 7 owner inputs and integration gaps are in `docs/BACKLOG.md`.
 
 ## 8. Open questions for the owner
 
@@ -141,10 +155,4 @@ From `docs/UX-JOURNEYS.md` §9 and phase reports:
 
 ## 9. How to continue
 
-Next phases from `docs/PHASES.md`:
-- Phase 7: Loyalty, referral, coupons, inventory, reports, the WhatsApp booking bot (A11), marketing automations (A15-A21, A23-A26), STOP handling, quiet hours/caps.
-- Phase 8: Security review (OWASP), load test, production keys/domain/monitoring/backups + restore drill, runbook, staff guide, launch checklist, soft launch.
-
-Resume prompt for a new session:
-
-> Read AGENTS.md, docs/PROGRESS.md, docs/HANDOFF.md and docs/PROJECT-HANDOFF.md. Phase 6 is complete and awaiting approval. If I approve it, start Phase 7 (retention, bot and operations) from docs/PHASES.md. Keep one writing subagent at a time and stop for approval at the end of each phase.
+Phase 7 is approved. Phase 8 is next in `docs/PHASES.md`. Review the outstanding items in `docs/BACKLOG.md` with the developer before launch.

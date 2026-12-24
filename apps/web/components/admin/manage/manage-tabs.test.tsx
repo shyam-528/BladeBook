@@ -20,6 +20,10 @@ describe("ManageTabs", () => {
       "href",
       "/admin/manage/gallery",
     );
-    expect(screen.getAllByRole("link")).toHaveLength(7);
+    expect(screen.getByRole("link", { name: "Inventory" })).toHaveAttribute(
+      "href",
+      "/admin/manage/inventory",
+    );
+    expect(screen.getAllByRole("link")).toHaveLength(8);
   });
 });

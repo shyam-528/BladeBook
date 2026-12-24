@@ -284,7 +284,15 @@ test("receptionist: Today, Customers and Money open; Manage, Automations, Insigh
   await expect(page.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
 
   // Every other area is denied by the server, not only hidden in the nav.
-  for (const area of ["manage", "automations", "insights", "audit", "settings"]) {
+  for (const area of [
+    "manage",
+    "manage/inventory",
+    "automations",
+    "insights",
+    "insights/reports",
+    "audit",
+    "settings",
+  ]) {
     await page.goto(`/admin/${area}`);
     await expectDenied(page);
   }
@@ -343,10 +351,12 @@ test("barber: Today opens with only their own chair; every other area is denied 
 
   for (const area of [
     "manage",
+    "manage/inventory",
     "customers",
     "automations",
     "money",
     "insights",
+    "insights/reports",
     "audit",
     "settings",
   ]) {

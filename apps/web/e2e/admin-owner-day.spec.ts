@@ -152,7 +152,13 @@ async function removeEarlierRuns(): Promise<void> {
   const ids = (customers ?? []).map((row) => row.id as string);
 
   if (ids.length > 0) {
-    const { error: deleteError } = await db.from("appointments").delete().in("customer_id", ids);
+    // Completed visits have append-only loyalty entries and no longer block
+    // the chair. Only clear active fixtures left by an interrupted run.
+    const { error: deleteError } = await db
+      .from("appointments")
+      .delete()
+      .in("customer_id", ids)
+      .in("status", ["held", "confirmed", "checked_in", "in_service"]);
     if (deleteError) {
       throw new Error(`appointment cleanup failed: ${deleteError.message}`);
     }
@@ -291,9 +297,11 @@ test("the owner runs a full day: phone booking, walk-in, check-in, cash-up, back
   // ---- The owner opens every back-office area without an error ----------
   const areas = [
     "/admin/manage",
+    "/admin/manage/inventory",
     "/admin/customers",
     "/admin/automations",
     "/admin/insights",
+    "/admin/insights/reports",
     "/admin/audit",
     "/admin/settings",
   ];
@@ -306,4 +314,33 @@ test("the owner runs a full day: phone booking, walk-in, check-in, cash-up, back
     await expect(page.getByText(/No access/)).toHaveCount(0);
     await expect(page.getByText(/could not load|couldn't load/i)).toHaveCount(0);
   }
+});
+
+test("owner adds stock and checks the weekly report at 360 px", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await signIn(page, OWNER_EMAIL);
+  await page.goto("/admin/manage/inventory");
+  const sku = "TEST-" + Date.now();
+  await page.getByRole("button", { name: "Add product" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Product name").fill(sku);
+  await dialog.getByLabel("SKU").fill(sku);
+  await dialog.getByLabel("Unit price").fill("99.05");
+  await dialog.getByLabel("Reorder level").fill("3");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const reorder = page.getByRole("link", { name: new RegExp(sku) });
+  await expect(reorder).toBeVisible();
+  await page.getByRole("button", { name: "Record movement for " + sku }).click();
+  await dialog.getByLabel("Change in units").fill("3");
+  await dialog.getByRole("button", { name: "Record movement" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(reorder).toHaveCount(0);
+  await expect(
+    page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: sku }) }),
+  ).toContainText("3 on hand");
+  await expect(page.getByText(sku + " · Purchase")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.goto("/admin/insights/reports");
+  await expect(page.getByRole("heading", { name: "Weekly report" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });

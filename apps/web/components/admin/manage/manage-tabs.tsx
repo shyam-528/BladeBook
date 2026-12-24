@@ -13,6 +13,7 @@ const TABS = [
   { href: "/admin/manage/time-off", labelKey: "admin.manage.tabs.timeOff" },
   { href: "/admin/manage/holidays", labelKey: "admin.manage.tabs.holidays" },
   { href: "/admin/manage/coupons", labelKey: "admin.manage.tabs.coupons" },
+  { href: "/admin/manage/inventory", labelKey: "admin.manage.tabs.inventory" },
   { href: "/admin/manage/gallery", labelKey: "admin.manage.tabs.gallery" },
 ] as const;
 

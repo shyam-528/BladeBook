@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminArea, StaffRole } from "@/lib/admin/roles";
 import { canAccessArea } from "@/lib/admin/roles";
 import { can, type AdminPermission } from "@/lib/admin/permissions";
+import { inventoryAction } from "./inventory-actions";
 
 /**
  * Action-level half of the permission matrix.
@@ -48,6 +49,8 @@ const manageService = vi.hoisted(() => ({
   updateService: vi.fn(),
   updateStaff: vi.fn(),
 }));
+const inventory = vi.hoisted(() => ({ changeInventory: vi.fn() }));
+vi.mock("@/lib/server/admin-inventory", () => inventory);
 const customersService = vi.hoisted(() => ({
   revealCustomerMobile: vi.fn(),
   saveCustomerNotes: vi.fn(),
@@ -333,16 +336,28 @@ const CASES: ActionCase[] = [
     permission: "manage.coupon.toggle",
     area: "manage",
     service: manageService.setCouponActive,
-    call: () =>
-      setCouponActiveAction(initialManageActionState, form({ id: ID, isActive: "true" })),
+    call: () => setCouponActiveAction(initialManageActionState, form({ id: ID, isActive: "true" })),
+  },
+  {
+    id: "manage.product.save",
+    permission: "manage.product.save",
+    area: "manage",
+    service: inventory.changeInventory,
+    call: () => inventoryAction(initialManageActionState, form({ kind: "product" })),
+  },
+  {
+    id: "manage.stock.move",
+    permission: "manage.stock.move",
+    area: "manage",
+    service: inventory.changeInventory,
+    call: () => inventoryAction(initialManageActionState, form({ kind: "movement" })),
   },
   {
     id: "customers.reveal_mobile",
     permission: "customers.reveal_mobile",
     area: "customers",
     service: customersService.revealCustomerMobile,
-    call: () =>
-      revealCustomerMobileAction(initialCustomerActionState, form({ customerId: ID })),
+    call: () => revealCustomerMobileAction(initialCustomerActionState, form({ customerId: ID })),
   },
   {
     id: "customers.edit_note",
@@ -358,10 +373,7 @@ const CASES: ActionCase[] = [
     area: "automations",
     service: automationsService.setAutomationEnabled,
     call: () =>
-      setAutomationEnabledAction(
-        initialAutomationActionState,
-        form({ id: ID, isEnabled: "true" }),
-      ),
+      setAutomationEnabledAction(initialAutomationActionState, form({ id: ID, isEnabled: "true" })),
   },
   {
     id: "automations.timing",
@@ -379,8 +391,7 @@ const CASES: ActionCase[] = [
     permission: "automations.test_send",
     area: "automations",
     service: automationsService.sendTestAutomationMessage,
-    call: () =>
-      sendTestAutomationMessageAction(initialAutomationActionState, form({ ruleId: ID })),
+    call: () => sendTestAutomationMessageAction(initialAutomationActionState, form({ ruleId: ID })),
   },
   {
     id: "money.expense_create",
@@ -434,6 +445,7 @@ beforeEach(() => {
   for (const fn of Object.values(manageService)) {
     fn.mockResolvedValue({ status: "ok", data: { id: ID } });
   }
+  inventory.changeInventory.mockResolvedValue({ code: "saved" });
   manageService.createTimeOff.mockResolvedValue({
     status: "ok",
     data: {
@@ -489,6 +501,8 @@ describe("action permission matrix", () => {
         "manage.coupon.create",
         "manage.coupon.update",
         "manage.coupon.toggle",
+        "manage.product.save",
+        "manage.stock.move",
         "customers.reveal_mobile",
         "customers.edit_note",
         "automations.toggle",

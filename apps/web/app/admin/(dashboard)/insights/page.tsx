@@ -72,6 +72,9 @@ export default async function AdminInsightsPage({ searchParams }: PageProps<"/ad
           {t("admin.insights.title")}
         </h1>
         <p className="max-w-prose text-small text-muted-foreground">{t("admin.insights.intro")}</p>
+        <Button asChild variant="outline" className="self-start">
+          <Link href="/admin/insights/reports">{t("admin.reports.title")}</Link>
+        </Button>
       </header>
 
       <InsightsRangeForm range={range} />

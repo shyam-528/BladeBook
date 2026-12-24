@@ -392,6 +392,19 @@ describe("scanLowStock (A24)", () => {
     reorderLevel: 5,
   };
 
+  it("checks low stock after the first 100 products", async () => {
+    const stocked = Array.from({ length: 100 }, (_, i) => ({
+      ...LOW_PRODUCT,
+      id: String(i),
+      stockQuantity: 5,
+    }));
+    operationsData.listActiveProducts.mockResolvedValue({
+      status: "ok",
+      data: [...stocked, LOW_PRODUCT],
+    });
+    expect(await scanLowStock({ now: NOW })).toMatchObject({ due: 1, enqueued: 1 });
+  });
+
   it("opens one reorder alert and queues one owner alert", async () => {
     operationsData.listActiveProducts.mockResolvedValue({ status: "ok", data: [LOW_PRODUCT] });
 

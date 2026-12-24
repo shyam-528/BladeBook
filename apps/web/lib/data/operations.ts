@@ -485,17 +485,15 @@ export async function listOpenReorderAlerts(): Promise<DataResult<ReorderAlertRe
   }
 
   try {
-    const { data, error } = await admin
-      .from("product_reorder_alerts")
-      .select(REORDER_ALERT_COLUMNS)
-      .is("resolved_at", null)
-      .order("opened_at", { ascending: true });
-
-    if (error) {
-      return FAILED;
-    }
-
-    return ok(((data ?? []) as ReorderAlertDbRow[]).map(mapReorderAlert));
+    const rows = await readAllPages<ReorderAlertDbRow>((offset, limit) =>
+      admin
+        .from("product_reorder_alerts")
+        .select(REORDER_ALERT_COLUMNS)
+        .is("resolved_at", null)
+        .order("id", { ascending: true })
+        .range(offset, offset + limit - 1),
+    );
+    return rows === null ? FAILED : ok(rows.map(mapReorderAlert));
   } catch {
     return FAILED;
   }

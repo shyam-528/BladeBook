@@ -12,6 +12,7 @@ const workerData = vi.hoisted(() => ({
   markOutboxFailed: vi.fn(),
   markOutboxRetry: vi.fn(),
   markOutboxSendStarted: vi.fn(),
+  reserveMarketingSend: vi.fn(),
   markOutboxSent: vi.fn(),
   markOutboxSkipped: vi.fn(),
   requeueStaleOutboxLease: vi.fn(),
@@ -92,6 +93,7 @@ function setup(overrides: { row?: Partial<ClaimedOutboxRow> } = {}) {
   });
   workerData.listStaleOutboxLeases.mockResolvedValue({ status: "ok", data: [] });
   workerData.markOutboxSendStarted.mockResolvedValue({ status: "ok", data: true });
+  workerData.reserveMarketingSend.mockResolvedValue("started");
   workerData.markOutboxSent.mockResolvedValue({ status: "ok", data: true });
   workerData.markOutboxRetry.mockResolvedValue({ status: "ok", data: true });
   workerData.markOutboxFailed.mockResolvedValue({ status: "ok", data: true });
@@ -458,6 +460,26 @@ describe("runOutboxWorker", () => {
     );
     expect(summary.skipped).toBe(1);
   });
+
+  it.each(["lost", "marketing_cap_reached", "marketing_consent_missing", "quiet_hours"])(
+    "does not send after a last-moment marketing reservation failure (%s)",
+    async (reason) => {
+      setup({ row: { messageKind: "marketing", dedupeKey: "a19_festival_greeting:test" } });
+      customerData.listConsents.mockResolvedValue({
+        status: "ok",
+        data: [{ type: "marketing_messages", granted: true }],
+      });
+      workerData.reserveMarketingSend.mockResolvedValue(reason);
+      const { notifier } = await run();
+      expect(workerData.reserveMarketingSend).toHaveBeenCalledOnce();
+      expect(workerData.markOutboxSendStarted).not.toHaveBeenCalled();
+      expect(notifier.send).not.toHaveBeenCalled();
+      if (reason !== "lost")
+        expect(workerData.markOutboxSkipped).toHaveBeenCalledWith(
+          expect.objectContaining({ reason }),
+        );
+    },
+  );
 
   it("sends marketing with consent, daytime and room under the cap", async () => {
     setup({ row: { messageKind: "marketing" } });

@@ -6,6 +6,7 @@ vi.mock("@/lib/supabase/admin", () => mocks);
 
 import {
   listActiveProducts,
+  listOpenReorderAlerts,
   openReorderAlert,
   readOperationSettingValues,
   resolveReorderAlert,
@@ -108,6 +109,19 @@ describe("openReorderAlert", () => {
     opened_at: "2026-12-17T10:00:00.000Z",
     notified_at: null,
   };
+
+  it("reads all open alerts even when the server returns short pages", async () => {
+    const query = thenableQuery([
+      { data: [ALERT_ROW], error: null },
+      { data: [{ ...ALERT_ROW, id: "alert-2", product_id: "p-2" }], error: null },
+      { data: [], error: null },
+    ]);
+    mocks.getSupabaseAdminClient.mockReturnValue({ from: vi.fn(() => query) });
+    expect(await listOpenReorderAlerts()).toMatchObject({
+      status: "ok",
+      data: [{ id: "alert-1" }, { id: "alert-2" }],
+    });
+  });
 
   it("opens an alert", async () => {
     const query = thenableQuery({ data: ALERT_ROW, error: null });

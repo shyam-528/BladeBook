@@ -15,6 +15,7 @@ import {
 } from "@/lib/domain/cashup";
 import {
   summariseNoShowRate,
+  countBookings,
   summarisePeakHours,
   summariseRepeatRate,
   summariseRevenue,
@@ -123,7 +124,6 @@ export interface OperationsAutomationSummary {
 
 const SYSTEM_WATCH_LOOKBACK_HOURS = 24;
 const SYSTEM_WATCH_BATCH_LIMIT = 100;
-const LOW_STOCK_BATCH_LIMIT = 100;
 
 function summary(ruleCode: string): OperationsReportSummary {
   return {
@@ -609,9 +609,7 @@ export async function scanWeeklyReport(input: {
       })),
     });
 
-    const bookingsCount = rows.data.appointments.filter(
-      (row) => row.status !== "held" && row.status !== "expired",
-    ).length;
+    const bookingsCount = countBookings(rows.data.appointments);
     const busyHours =
       peak.busiest.length === 0
         ? "none"
@@ -715,7 +713,7 @@ export async function scanLowStock(input: { now: Date }): Promise<OperationsRepo
     const openByProduct = new Map(alerts.data.map((alert) => [alert.productId, alert]));
     const nowIso = input.now.toISOString();
 
-    for (const product of products.data.slice(0, LOW_STOCK_BATCH_LIMIT)) {
+    for (const product of products.data) {
       const open = openByProduct.get(product.id);
 
       if (product.stockQuantity >= product.reorderLevel) {

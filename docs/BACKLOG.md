@@ -55,11 +55,9 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 ## Deferred from Phase 5 (automation engine)
 
 - Transactional outbox: enqueue writes are separate REST requests from booking writes. Dedupe keys and replay paths prevent duplicates, but a crash between writes can still lose a notice; implement the SPEC §8 DB-function/RPC approach later.
-- WhatsApp inbound webhook/STOP ingestion and delivery receipts (`delivery_events.provider_event_id` is not populated by the worker); must land before marketing (Phase 7).
 - A10 has an automation service but no time-off write path yet; Phase 6 time-off management must call it after insert (rules currently disabled).
 - A22 uses shop opening rather than each barber's shift start; decide whether per-barber timing is wanted.
 - Scheduler purge sweeps for expired holds/offers and old OTP/rate-limit rows are not built.
-- Marketing monthly cap is read-then-send and can race under concurrent workers; reserve/count atomically before Phase 7 marketing.
 - Worker rechecks appointment status/consent before send, but not queue-entry status, hold claim expiry, or A22 snapshot freshness in every case.
 - Real WhatsApp sends still need approved Meta `provider_template_name` values, Tamil templates, and a real domain for links; see docs/MESSAGE-TEMPLATES.md.
 - A12 receipt payload includes a full receipt object and a path that still needs token/session access; A13 customer text currently exposes internal UUID references.
@@ -77,3 +75,10 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - Owner-day e2e opens each area but does not complete a Manage write or Automation toggle against the real stack.
 - `home.spec` has a pre-existing dev/prod mismatch (Gallery teaser is intentionally null in production); several public specs flake on cold compiles.
 - Barber Today payment state is hidden rather than wrong after the fix round (see PROGRESS).
+
+## Phase 7 follow-up
+
+- Let the website adopt an A11 hold from the WhatsApp booking flow. The bot can hold a slot, but the booking page still starts its own flow.
+- Confirm reward and referral values, review URL, win-back coupon, festival greeting and developer alert recipient with the owner before enabling those rules. A19 supports festival greetings only.
+- A23 uses the fake calendar in development. Google Calendar remains a stub. A26 covers outbox and webhook failures. Backup monitoring needs the Phase 8 backup and restore setup.
+- Inventory movements track units only. A stock sale does not create a payment or settle an appointment. Reports use stored payment and refund records.

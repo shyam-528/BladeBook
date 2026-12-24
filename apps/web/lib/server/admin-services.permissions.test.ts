@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { can, type AdminPermission } from "@/lib/admin/permissions";
 import type { StaffRole } from "@/lib/admin/roles";
+import { changeInventory } from "./admin-inventory";
 
 /**
  * Service-level half of the permission matrix.
@@ -245,6 +246,14 @@ const CASES: ServiceCase[] = [
     call: (role) => setCouponActive(ACTORS[role], {} as never),
   },
 
+  {
+    permission: "manage.product.save",
+    call: (role) => changeInventory(ACTORS[role], "product", {}),
+  },
+  {
+    permission: "manage.stock.move",
+    call: (role) => changeInventory(ACTORS[role], "movement", {}),
+  },
   // Customers
   {
     permission: "customers.view",
@@ -345,6 +354,8 @@ describe("service permission matrix", () => {
         "manage.coupon.create",
         "manage.coupon.update",
         "manage.coupon.toggle",
+        "manage.product.save",
+        "manage.stock.move",
         "customers.view",
         "customers.reveal_mobile",
         "customers.edit_note",

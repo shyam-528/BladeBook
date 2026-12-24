@@ -25,7 +25,7 @@ function table(result: ChainResult): Builder {
       Promise.resolve(result).then(resolve, reject),
   };
 
-  for (const method of ["select", "gte", "lt", "lte", "eq", "order", "range", "maybeSingle"]) {
+  for (const method of ["select", "gte", "lt", "lte", "eq", "order", "range", "maybeSingle", "or"]) {
     builder[method] = vi.fn(() => builder);
   }
 
@@ -42,7 +42,7 @@ function pagedTable(pages: ChainResult[]): Builder {
       Promise.resolve(current).then(resolve, reject),
   };
 
-  for (const method of ["select", "gte", "lt", "lte", "eq", "order", "maybeSingle"]) {
+  for (const method of ["select", "gte", "lt", "lte", "eq", "order", "maybeSingle", "or"]) {
     builder[method] = vi.fn(() => builder);
   }
 
@@ -149,10 +149,13 @@ describe("loadInsightsRows", () => {
       },
     });
 
-    expect(tables.payments.gte).toHaveBeenCalledWith("captured_at", FROM_ISO);
-    expect(tables.payments.lt).toHaveBeenCalledWith("captured_at", TO_ISO);
+    expect(tables.payments.or).toHaveBeenCalledWith(
+      `and(captured_at.gte.${FROM_ISO},captured_at.lt.${TO_ISO}),and(captured_at.is.null,created_at.gte.${FROM_ISO},created_at.lt.${TO_ISO})`,
+    );
     expect(tables.payments.range).toHaveBeenCalledWith(0, INSIGHTS_PAGE_SIZE - 1);
-    expect(tables.refunds.gte).toHaveBeenCalledWith("processed_at", FROM_ISO);
+    expect(tables.refunds.or).toHaveBeenCalledWith(
+      `and(processed_at.gte.${FROM_ISO},processed_at.lt.${TO_ISO}),and(processed_at.is.null,created_at.gte.${FROM_ISO},created_at.lt.${TO_ISO})`,
+    );
     expect(tables.appointments.gte).toHaveBeenCalledWith("starts_at", FROM_ISO);
     expect(tables.appointments.lt).toHaveBeenCalledWith("starts_at", TO_ISO);
     expect(tables.staff.eq).toHaveBeenCalledWith("is_active", true);

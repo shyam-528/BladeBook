@@ -46,6 +46,11 @@ const SECTIONS: readonly {
     descriptionKey: "admin.manage.hub.couponsDescription",
   },
   {
+    href: "/admin/manage/inventory",
+    titleKey: "admin.manage.tabs.inventory",
+    descriptionKey: "admin.manage.hub.inventoryDescription",
+  },
+  {
     href: "/admin/manage/gallery",
     titleKey: "admin.manage.tabs.gallery",
     descriptionKey: "admin.manage.hub.galleryDescription",
