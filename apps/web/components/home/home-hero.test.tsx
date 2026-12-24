@@ -14,7 +14,7 @@ describe("Home hero", () => {
     expect(headings[0]).toHaveTextContent(t("home.hero.title"));
   });
 
-  it("links both ways in to the booking route", () => {
+  it("separates timed bookings from walk-ins", () => {
     render(<HomeHero nodeEnv="development" />);
 
     expect(screen.getByRole("link", { name: t("home.hero.bookCta") })).toHaveAttribute(
@@ -23,7 +23,7 @@ describe("Home hero", () => {
     );
     expect(screen.getByRole("link", { name: t("home.hero.queueCta") })).toHaveAttribute(
       "href",
-      "/book",
+      "/queue",
     );
   });
 

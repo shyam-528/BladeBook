@@ -1,6 +1,23 @@
 # Progress
 
-Phase 7 approved. Phase 8 (testing and launch) has not started.
+Phase 8A is ready for review, local only. Stop for developer approval before 8B. No production release or soft launch.
+
+## Phase 8A - Walk-ins and appointment changes (2026-12-24)
+
+- Completed items 1 and 8 of the [ten requested improvements](PHASES.md#honeyglow-local-improvement-sequence). The homepage offers separate timed booking and walk-in paths. Owners and receptionists can look ahead 30 days, reschedule with the original barber or cancel an upcoming confirmed appointment. The existing cancellation and reschedule windows still apply.
+- Staff identity comes from the verified session. Server-side slot selection uses the original service snapshots and excludes the appointment being moved. The database checks staff status, chair and original start under lock and records the staff audit with the update and change notices. Existing waitlist and refund handling continues after the transaction.
+- Applied only `20261228090000_desk_booking_changes.sql` to the local demo. Verified 35 migrations and unchanged counts for appointments, staff, customers and services. No reset or reseed of the original demo.
+- Verified lint, typecheck, production build (64 static pages), 2,555 unit tests, 17 integration tests on a fresh database, 18 SQL suites and the synthetic restore drill. All 56 Chromium tests passed with one worker and zero retries, including a 360 px booking move, dismissal of a cancellation, confirmed cancellation and reload. The original demo answered health readiness, home, queue, booking and admin sign-in checks.
+- Remaining work includes the other eight improvements and [launch risks](LAUNCH.md). 8B covers the storefront redesign and English/Tamil switching.
+
+## Phase 8 - Initial testing and launch baseline (2026-12-24)
+
+- The developer requested local use only and confirmed no production OTP provider is approved. Preserve the original seeded demo. See [launch checklist and security review](LAUNCH.md), [operations runbook](RUNBOOK.md) and [staff guide](STAFF-GUIDE.md).
+- Added security headers, bounded webhook ingestion, redacted request-error events and a booking readiness probe. Unconfigured production OTP requests now fail before writing a code. Development still shows fake codes on screen and omits them from logs.
+- Extended browser coverage through booking, sign-in, rescheduling and cancellation. The contention test now confirms the sole winner and checks the database. CI now includes all SQL suites, an isolated restore drill, the gated integration suite and a seeded browser environment. No application schema change was needed.
+- Lint, typecheck and the production build passed (64 static pages). 2,533 unit tests passed. The 17 gated cases skipped by default passed separately on a fresh database. All 34 migrations applied and 17 SQL suites passed. The synthetic restore, 59 fake payment checks and all 55 Chromium tests passed. The final browser run used one worker and no retries.
+- 50 concurrent availability reads agreed. 50 simultaneous holds produced 1 winner and 49 conflicts. Fake OTP confirmation left one confirmed row. All six audited pages reached the mobile Lighthouse targets. See [results and limitations](LAUNCH.md).
+- Production host, OTP delivery, real provider sandbox checks, backups, alerts, hosted CI evidence, staff and customer pilot remain open. The original demo passed read-only health, readiness, booking and admin sign-in checks after isolated testing.
 
 ## Phase 4 plan
 
@@ -54,9 +71,9 @@ Acceptance (PHASES.md): opted-out customers get no marketing; quiet hours and ca
 
 ## Next
 
-- Local setup verified after approval. All 34 migrations are applied to the existing local BladeBook database. The approved demo seed was loaded once into the empty database. At 360 px, the booking page showed two services and advanced to barber and time selection. The admin route opened the sign-in form. Start Docker Desktop, run `pnpm db:start` and then `pnpm dev` after a restart. No reset or repeat seed is needed.
+- The original demo has 35 migrations. The approved seed was loaded once into the empty database. Start Docker Desktop, run `pnpm db:start` and then `pnpm dev` after a restart. No reset or repeat seed is needed.
 - Open Manage → Inventory and Insights → Shop reports as the owner. See the Phase 7 follow-up in `docs/BACKLOG.md` for outstanding integrations and owner inputs.
-- Phase 8 is next. See `docs/PROJECT-HANDOFF.md` for continuation.
+- Review Phase 8A, then wait for approval before 8B. Keep work local until the developer changes that decision.
 
 ## Earlier Phase 5 review and deferral history
 

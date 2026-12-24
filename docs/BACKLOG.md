@@ -2,6 +2,14 @@
 
 Small changes only; deferred work goes here instead of being stuffed into the current phase.
 
+## Phase 8 - Local-only decision
+
+- Track the ten HoneyGlow improvements in [the Phase 8 sequence](PHASES.md#honeyglow-local-improvement-sequence). Work through one group at a time. 8A covers the homepage queue link and front desk appointment changes.
+
+- No approved production OTP sender. Implement a provider-backed, purpose-specific delivery path with approved templates, delivery failure tests and verified privacy controls. Until then, keep the production OTP and readiness 503 responses. Development fake codes continue to work.
+- Verify the updated CI on GitHub after the developer pushes. Hosted deployment, real payment test mode, proxy configuration, alerts, hosted backup and restore, staff rehearsal and a customer pilot are outstanding. See [launch gates](LAUNCH.md) and [runbook](RUNBOOK.md).
+- Review dependency and action updates, script policy, payload retention, purge scheduling and concurrent OTP attempt accounting before release. Do not enable online payments until payment ordering, refund retries and operational settlement are resolved.
+
 ## Deferred from Phase 1
 
 - Hosting provider decision (must permit commercial use; check current plan limits) - Phase 8.
@@ -49,7 +57,7 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - A refund created one day and processed the next can raise a false `missing_remotely` in the next day's report.
 - `enqueueForRule` ignores `rule.isEnabled`; Phase 5's worker must re-check before sending.
 - A12 only enqueues the receipt half; the "deposit due" payment-link message is not queued.
-- Webhook body has no size cap and the stored payload has no retention policy (DPDP) - harden later.
+- Phase 8 added a 1 MiB webhook body limit. Stored payloads still need an approved retention policy.
 - Latent `payment_method` enum mismatch in `transitionPaymentStatus` (no caller passes it today).
 
 ## Deferred from Phase 5 (automation engine)
@@ -69,7 +77,7 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - Settings is read-only; UX §6.7 expects editing shop facts, booking rules, staff accounts and roles.
 - Manage cannot create staff, assign roles or manage the gallery (no gallery table); gallery needs a table + Storage bucket.
 - Money has no close-day/lock/reopen and no refund or cash-payment recording action, so pay-at-shop balances cannot be cleared; today's admin is read-only for payments.
-- Today has no Reschedule/Cancel/Collect-payment/Add-walk-in controls (walk-ins are added from the public queue page).
+- 8A added rescheduling and cancellation for upcoming confirmed bookings. Collect payment remains in 8D. Walk-ins are added from the public queue page.
 - Chair utilisation ignores time off, so barbers on leave look under-utilised.
 - No Phase 6 SQL suite for automations/audit/settings/payments RLS (covered by the Phase 1 suite + e2e permission spec).
 - Owner-day e2e opens each area but does not complete a Manage write or Automation toggle against the real stack.

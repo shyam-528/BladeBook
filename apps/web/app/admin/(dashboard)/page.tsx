@@ -24,9 +24,14 @@ export const instant = false;
  * webhooks of the last 48 h. It is read through the owner's session (RLS), so
  * only the owner sees it; other roles get no card instead of an empty one.
  */
-export default async function AdminTodayPage() {
+export default async function AdminTodayPage({ searchParams }: PageProps<"/admin">) {
   const actor = await requireAdminArea("today");
-  const board = await loadTodayBoard(actor, new Date());
+  const { date } = await searchParams;
+  const board = await loadTodayBoard(
+    actor,
+    new Date(),
+    typeof date === "string" ? date : undefined,
+  );
 
   if (board.status === "error") {
     return (
@@ -47,8 +52,7 @@ export default async function AdminTodayPage() {
     );
   }
 
-  const health =
-    actor.role === "owner" ? await loadSystemHealthForAdmin(new Date()) : null;
+  const health = actor.role === "owner" ? await loadSystemHealthForAdmin(new Date()) : null;
 
   return (
     <div className="flex flex-col gap-6">

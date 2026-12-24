@@ -1,3 +1,6 @@
+import type { AdminStaffIdentity } from "@/lib/admin/access";
+import { can } from "@/lib/admin/permissions";
+import { dayWindow } from "@/lib/admin/today";
 import { localDateKey } from "@/lib/domain/assignment";
 import { countUpcomingBookings } from "@/lib/domain/policies";
 import {
@@ -18,6 +21,7 @@ import {
   type AppointmentRecord,
   type BookingSettings,
   type CustomerDetails,
+  type DeskChange,
 } from "@/lib/data/booking";
 import { alternativesForAppointment } from "@/lib/server/appointment-alternatives";
 import {
@@ -32,7 +36,8 @@ import {
 import { loadBookingContext } from "@/lib/server/booking-context";
 import { depositForCustomer } from "@/lib/server/deposit";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
-import { verifyManageToken } from "@/lib/server/manage-token";import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
+import { verifyManageToken } from "@/lib/server/manage-token";
+import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
 import {
   refundForCancellation,
   resumePaymentForAppointment,
@@ -60,9 +65,8 @@ import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/valida
  * included; migration 20261219090000). A retry of an already-confirmed
  * booking returns the same details without checking or consuming a second OTP.
  *
- * Reschedule and cancel use one set of rules behind two authentications: the
- * per-booking manage token (public booking link) and the signed-in customer
- * session (`/api/v1/me/...`). The manage token is compared in constant time
+ * Reschedule and cancel share rules across the front desk, per-booking
+ * manage links and signed-in customer sessions. The manage token is compared in constant time
  * against the stored hash; the session is resolved by `requireSession` and the
  * appointment must belong to that customer (anything else is the same 404 as an
  * unknown id). The database exclusion constraint decides reschedule races; the
@@ -430,7 +434,191 @@ export interface RescheduleResponse extends BookingDetails {
 }
 
 /** Who proved they may change this booking; recorded in the audit log. */
-type AppointmentActorRole = "customer_manage_token" | "customer_session";
+type AppointmentActorRole = "customer_manage_token" | "customer_session" | DeskChange;
+
+interface DeskSelection {
+  id: string;
+  expectedStart: string;
+  staffId: string;
+}
+
+type DeskActor = Pick<AdminStaffIdentity, "staffId" | "role">;
+
+async function loadDeskSelection(
+  actor: DeskActor,
+  selection: DeskSelection,
+): Promise<ServiceResult<AppointmentRecord>> {
+  if (!can(actor.role, "today.appointment_change")) {
+    return { status: "error", error: serviceError("FORBIDDEN", "Desk access required.", 403) };
+  }
+  if (
+    !isUuid(selection.id) ||
+    !isUuid(selection.staffId) ||
+    parseInstant(selection.expectedStart) === null
+  ) {
+    return validationError("Choose a booking.");
+  }
+  const row = await findAppointmentById(selection.id);
+  if (row.status === "error") return bookingUnavailable();
+  if (!row.data) return bookingNotFound();
+  if (
+    row.data.status !== "confirmed" ||
+    row.data.staffId !== selection.staffId ||
+    Date.parse(row.data.startsAt) !== Date.parse(selection.expectedStart)
+  ) {
+    return {
+      status: "error",
+      error: serviceError("INVALID_TRANSITION", "Booking changed. Refresh the schedule.", 409),
+    };
+  }
+  return { status: "ok", data: row.data };
+}
+
+/** Slots use the original service snapshots, including combined duration and cleanup. */
+export async function deskMoveOptions(
+  actor: DeskActor,
+  selection: DeskSelection,
+  date: string,
+  now = new Date(),
+): Promise<ServiceResult<string[]>> {
+  const row = await loadDeskSelection(actor, selection);
+  if (row.status === "error") return row;
+  const day = dayWindow(date);
+  if (!day) return validationError("Choose a valid date.");
+  const options = await rescheduleOptions(row.data, Date.parse(day.startsAt), {}, now);
+  if (options.status === "error") return options;
+  const slots = options.data.availability.data.barbers[0]?.slots ?? [];
+  return {
+    status: "ok",
+    data: slots.filter((slot) => Date.parse(slot) !== Date.parse(row.data.startsAt)),
+  };
+}
+
+/** The desk never receives a customer session, manage token or raw contact details. */
+export async function changeBookingAtDesk(
+  actor: DeskActor,
+  selection: DeskSelection,
+  change: { kind: "reschedule"; startsAt: string } | { kind: "cancel" },
+  now = new Date(),
+): Promise<
+  ServiceResult<{
+    startsAt: string;
+    outcome: "moved" | "cancelled" | "cancelled_late" | "check_refund";
+  }>
+> {
+  const row = await loadDeskSelection(actor, selection);
+  if (row.status === "error") return row;
+  const desk = {
+    actorId: actor.staffId,
+    staffId: row.data.staffId,
+    expectedStart: row.data.startsAt,
+  };
+  if (change.kind === "cancel") {
+    const result = await cancelAppointmentRow(row.data, {}, desk, now);
+    if (result.status === "error") return result;
+    return {
+      status: "ok",
+      data: {
+        startsAt: result.data.startsAt,
+        outcome:
+          result.data.refund === null
+            ? "check_refund"
+            : result.data.late
+              ? "cancelled_late"
+              : "cancelled",
+      },
+    };
+  }
+  const target = parseInstant(change.startsAt);
+  if (target === null || target === Date.parse(row.data.startsAt))
+    return validationError("Choose a new time.");
+  const result = await rescheduleAppointmentRow(row.data, target, {}, desk, now);
+  if (result.status === "error") return result;
+  return { status: "ok", data: { startsAt: result.data.startsAt, outcome: "moved" } };
+}
+
+async function rescheduleOptions(
+  appointment: AppointmentRecord,
+  startsAtMs: number,
+  request: Pick<RescheduleBookingRequest, "staffId">,
+  now: Date,
+) {
+  const services = await listAppointmentServices(appointment.id);
+
+  if (services.status === "error") {
+    return internalError();
+  }
+
+  const lines = services.data;
+  const serviceIds = [...new Set(lines.map((line) => line.serviceId))];
+  const primaryServiceId = serviceIds[0];
+
+  if (primaryServiceId === undefined) {
+    // Every real booking has its service snapshot; without one nothing can be
+    // recomputed or validated, so fail instead of guessing.
+    return internalError();
+  }
+
+  const durationMinutes = lines.reduce(
+    (sum, line) => sum + line.durationMinutes * line.quantity,
+    0,
+  );
+  const pricePaise = Math.max(
+    0,
+    lines.reduce((sum, line) => sum + line.pricePaise * line.quantity, 0) -
+      (appointment.discountPaise ?? 0),
+  );
+
+  const targetStart = new Date(startsAtMs);
+  const context = await loadBookingContext(
+    primaryServiceId,
+    new Date(startsAtMs - 2 * DAY_MS),
+    new Date(startsAtMs + 2 * DAY_MS),
+    { excludeAppointmentId: appointment.id },
+  );
+
+  if (context.status === "error") {
+    return context;
+  }
+
+  const settings = context.data.settings;
+  const deadlineMs = Date.parse(appointment.startsAt) - settings.freeCancelHours * HOUR_MS;
+
+  if (now.getTime() > deadlineMs) {
+    return {
+      status: "error" as const,
+      error: serviceError(
+        "RESCHEDULE_WINDOW_CLOSED",
+        "This booking can no longer be rescheduled online. Call the shop.",
+        409,
+        { freeUntil: new Date(deadlineMs).toISOString() },
+      ),
+    };
+  }
+
+  const targetStaffId = request.staffId ?? appointment.staffId;
+  const localDate = localDateKey(targetStart, settings.timeZone);
+
+  if (localDate === null) {
+    return internalError();
+  }
+
+  const availability = buildAvailability(
+    context.data,
+    { service: primaryServiceId, from: localDate, to: localDate, staffId: targetStaffId },
+    now,
+    { durationMinutes, requiredServiceIds: serviceIds },
+  );
+
+  if (availability.status === "error") {
+    return availability;
+  }
+
+  return {
+    status: "ok" as const,
+    data: { availability, targetStaffId, targetStart, settings, pricePaise, durationMinutes },
+  };
+}
 
 /**
  * POST /api/v1/bookings/[id]/reschedule, authenticated by the manage token.
@@ -520,7 +708,7 @@ export async function rescheduleMyAppointment(
 async function rescheduleAppointmentRow(
   appointment: AppointmentRecord,
   startsAtMs: number,
-  request: RescheduleBookingRequest,
+  request: Pick<RescheduleBookingRequest, "staffId">,
   actorRole: AppointmentActorRole,
   now: Date,
 ): Promise<ServiceResult<RescheduleResponse>> {
@@ -544,77 +732,10 @@ async function rescheduleAppointmentRow(
     return { status: "ok", data: { ...details.data, previousStartsAt: appointment.startsAt } };
   }
 
-  const services = await listAppointmentServices(appointment.id);
-
-  if (services.status === "error") {
-    return internalError();
-  }
-
-  const lines = services.data;
-  const serviceIds = [...new Set(lines.map((line) => line.serviceId))];
-  const primaryServiceId = serviceIds[0];
-
-  if (primaryServiceId === undefined) {
-    // Every real booking has its service snapshot; without one nothing can be
-    // recomputed or validated, so fail instead of guessing.
-    return internalError();
-  }
-
-  const durationMinutes = lines.reduce(
-    (sum, line) => sum + line.durationMinutes * line.quantity,
-    0,
-  );
-  const pricePaise = Math.max(
-    0,
-    lines.reduce((sum, line) => sum + line.pricePaise * line.quantity, 0) -
-      (appointment.discountPaise ?? 0),
-  );
-
-  const targetStart = new Date(startsAtMs);
-  const context = await loadBookingContext(
-    primaryServiceId,
-    new Date(startsAtMs - 2 * DAY_MS),
-    new Date(startsAtMs + 2 * DAY_MS),
-    { excludeAppointmentId: appointment.id },
-  );
-
-  if (context.status === "error") {
-    return context;
-  }
-
-  const settings = context.data.settings;
-  const deadlineMs = Date.parse(appointment.startsAt) - settings.freeCancelHours * HOUR_MS;
-
-  if (now.getTime() > deadlineMs) {
-    return {
-      status: "error",
-      error: serviceError(
-        "RESCHEDULE_WINDOW_CLOSED",
-        "This booking can no longer be rescheduled online. Call the shop.",
-        409,
-        { freeUntil: new Date(deadlineMs).toISOString() },
-      ),
-    };
-  }
-
-  const targetStaffId = request.staffId ?? appointment.staffId;
-  const localDate = localDateKey(targetStart, settings.timeZone);
-
-  if (localDate === null) {
-    return internalError();
-  }
-
-  const availability = buildAvailability(
-    context.data,
-    { service: primaryServiceId, from: localDate, to: localDate, staffId: targetStaffId },
-    now,
-    { durationMinutes, requiredServiceIds: serviceIds },
-  );
-
-  if (availability.status === "error") {
-    return availability;
-  }
-
+  const options = await rescheduleOptions(appointment, startsAtMs, request, now);
+  if (options.status === "error") return options;
+  const { availability, targetStaffId, targetStart, settings, pricePaise, durationMinutes } =
+    options.data;
   const barber = availability.data.barbers[0];
   const isFree = barber?.slots.some((slot) => Date.parse(slot) === startsAtMs) ?? false;
 
@@ -631,6 +752,7 @@ async function rescheduleAppointmentRow(
   // example a missing A4 rule) rolls the move back, so the booking and its
   // reminders can never disagree about when it starts.
   const updated = await rescheduleAppointmentWithChangeNotices({
+    ...(typeof actorRole === "object" && { desk: actorRole }),
     id: appointment.id,
     startsAt: targetStart.toISOString(),
     blockedUntil: blockedUntil.toISOString(),
@@ -683,24 +805,26 @@ async function rescheduleAppointmentRow(
     return { status: "ok", data: { ...details.data, previousStartsAt: appointment.startsAt } };
   }
 
-  await insertAuditLog({
-    action: "booking.reschedule",
-    entityTable: "appointments",
-    entityId: appointment.id,
-    actorRole,
-    before: {
-      startsAt: appointment.startsAt,
-      staffId: appointment.staffId,
-      durationMinutes: appointment.durationMinutes,
-      pricePaise: appointment.pricePaise,
-    },
-    after: {
-      startsAt: targetStart.toISOString(),
-      staffId: targetStaffId,
-      durationMinutes,
-      pricePaise,
-    },
-  });
+  // Desk changes write their audit in the same transaction as the change.
+  if (typeof actorRole === "string")
+    await insertAuditLog({
+      action: "booking.reschedule",
+      entityTable: "appointments",
+      entityId: appointment.id,
+      actorRole,
+      before: {
+        startsAt: appointment.startsAt,
+        staffId: appointment.staffId,
+        durationMinutes: appointment.durationMinutes,
+        pricePaise: appointment.pricePaise,
+      },
+      after: {
+        startsAt: targetStart.toISOString(),
+        staffId: targetStaffId,
+        durationMinutes,
+        pricePaise,
+      },
+    });
 
   const latest = await findAppointmentById(appointment.id);
   // If the re-read fails, report what the successful update wrote instead of
@@ -923,13 +1047,15 @@ async function cancelAppointmentRow(
   }
 
   const late = now.getTime() > deadlineMs;
-  const reason = request.reason ?? (late ? "customer_cancelled_late" : "customer_cancelled");
+  const origin = typeof actorRole === "object" ? "desk" : "customer";
+  const reason = request.reason ?? `${origin}_cancelled${late ? "_late" : ""}`;
   // Transactional cancel: the status change, the superseded A2/A3 reminders
   // and the A4 customer/barber notices commit together. A failed notice
   // rolls the cancel back and answers 500 here; the booking stays confirmed
   // and the customer can retry. (The refund and the A6 offer below remain
   // separate idempotent steps after the commit, as before.)
   const cancelled = await cancelAppointmentWithChangeNotices({
+    ...(typeof actorRole === "object" && { desk: actorRole }),
     id: appointment.id,
     nowIso: now.toISOString(),
     cancelReason: reason,
@@ -976,14 +1102,15 @@ async function cancelAppointmentRow(
     return internalError();
   }
 
-  await insertAuditLog({
-    action: "booking.cancel",
-    entityTable: "appointments",
-    entityId: appointment.id,
-    actorRole,
-    before: { status: appointment.status, startsAt: appointment.startsAt },
-    after: { status: "cancelled", late, reason },
-  });
+  if (typeof actorRole === "string")
+    await insertAuditLog({
+      action: "booking.cancel",
+      entityTable: "appointments",
+      entityId: appointment.id,
+      actorRole,
+      before: { status: appointment.status, startsAt: appointment.startsAt },
+      after: { status: "cancelled", late, reason },
+    });
 
   // A4 already committed with the cancel above (superseded reminders included).
 

@@ -1487,7 +1487,7 @@ export async function findOverlappingAppointments(
   }
 }
 
-/** One consent row per customer and type; later answers replace earlier ones. */export async function upsertConsent(input: {
+/** One consent row per customer and type; later answers replace earlier ones. */ export async function upsertConsent(input: {
   customerId: string;
   type: "booking_messages" | "marketing_messages";
   granted: boolean;
@@ -1561,7 +1561,14 @@ export async function findStaffName(staffId: string): Promise<DataResult<string 
 /** What a reschedule update did: applied, lost a race, or the row changed state. */
 export type RescheduleOutcome = "ok" | "conflict" | "not_found";
 
+export interface DeskChange {
+  actorId: string;
+  expectedStart: string;
+  staffId: string;
+}
+
 export interface RescheduleAppointmentInput {
+  desk?: DeskChange;
   id: string;
   startsAt: string;
   blockedUntil: string;
@@ -1594,17 +1601,25 @@ export async function rescheduleAppointmentWithChangeNotices(
   }
 
   try {
-    const { data, error } = await admin.rpc("reschedule_booking_with_change_notices", {
-      p_appointment_id: input.id,
-      p_now: input.nowIso,
-      p_starts_at: input.startsAt,
-      p_blocked_until: input.blockedUntil,
-      p_staff_id: input.staffId,
-      p_duration_minutes: input.durationMinutes,
-      p_price_paise: input.pricePaise,
-      p_manage_url: input.manageUrl,
-      p_time_zone: input.timeZone,
-    });
+    const { data, error } = await admin.rpc(
+      input.desk ? "change_desk_booking" : "reschedule_booking_with_change_notices",
+      {
+        ...(input.desk && {
+          p_actor: input.desk.actorId,
+          p_expected_start: input.desk.expectedStart,
+          p_operation: "reschedule",
+        }),
+        p_appointment_id: input.id,
+        p_now: input.nowIso,
+        p_starts_at: input.startsAt,
+        p_blocked_until: input.blockedUntil,
+        p_staff_id: input.staffId,
+        p_duration_minutes: input.durationMinutes,
+        p_price_paise: input.pricePaise,
+        p_manage_url: input.manageUrl,
+        p_time_zone: input.timeZone,
+      },
+    );
 
     if (error) {
       // 23P01: the exclusion constraint - another appointment owns that time.
@@ -1618,6 +1633,7 @@ export async function rescheduleAppointmentWithChangeNotices(
 }
 
 export interface CancelAppointmentInput {
+  desk?: DeskChange;
   id: string;
   nowIso: string;
   cancelReason: string;
@@ -1645,19 +1661,28 @@ export async function cancelAppointmentWithChangeNotices(
   }
 
   try {
-    const { data, error } = await admin.rpc("cancel_booking_with_change_notices", {
-      p_appointment_id: input.id,
-      p_now: input.nowIso,
-      p_cancel_reason: input.cancelReason,
-      p_manage_url: input.manageUrl,
-      p_time_zone: input.timeZone,
-    });
+    const { data, error } = await admin.rpc(
+      input.desk ? "change_desk_booking" : "cancel_booking_with_change_notices",
+      {
+        ...(input.desk && {
+          p_actor: input.desk.actorId,
+          p_expected_start: input.desk.expectedStart,
+          p_staff_id: input.desk.staffId,
+          p_operation: "cancel",
+        }),
+        p_appointment_id: input.id,
+        p_now: input.nowIso,
+        p_cancel_reason: input.cancelReason,
+        p_manage_url: input.manageUrl,
+        p_time_zone: input.timeZone,
+      },
+    );
 
     if (error) {
       return FAILED;
     }
 
-    return ok(data === true);
+    return ok(input.desk ? data === "ok" : data === true);
   } catch {
     return FAILED;
   }

@@ -44,7 +44,7 @@ export function HomeHero({ nodeEnv }: HomeHeroProps) {
               variant="outline"
               className="border-cream bg-transparent text-cream hover:bg-cream/10 hover:text-cream active:bg-cream/15 focus-visible:outline-ring-on-dark"
             >
-              <Link href="/book">{t("home.hero.queueCta")}</Link>
+              <Link href="/queue">{t("home.hero.queueCta")}</Link>
             </Button>
           </div>
           <p className="text-small text-cream/80">{t("home.hero.hours")}</p>

@@ -78,6 +78,19 @@ Follow the master prompt. Deliver:
 
 **Acceptance:** every gate in section 12 is met, with a written list of remaining risks.
 
+### HoneyGlow local improvement sequence
+
+The developer selected all ten improvements, starting with 8A. Keep the existing demo usable, use disposable test projects, and pause for approval after each group. The local work does not authorize hosting or sending live messages. Production and pilot gates above remain open.
+
+| Group | Agreed improvements | Acceptance |
+|---|---|---|
+| 8A | 1. Correct the walk-in queue link. 8. Reschedule and cancel from the staff dashboard. | The hero opens the correct destination for each action. Owners and receptionists can find upcoming bookings and change them safely. Barbers cannot. Stale changes and overlaps are rejected. Audit and change notices commit together. |
+| 8B | 5. Premium storefront redesign. 6. English and Tamil switching. | Both languages cover the agreed screens, including errors and empty states. Verify layout at 360 px, keyboard access, accurate shop facts and mobile performance. |
+| 8C | 2. Live next available slot. 3. Multiple services in one appointment. 4. Quick repeat booking. | Use server availability, eligible staff, combined duration, buffer and pricing. Preselect previous choices, handle unavailable services and revalidate before confirmation. |
+| 8D | 7. Cash and UPI collection records. | Audited desk settlement and reconciliation without duplicate entries. Online payment confirmation remains exclusive to verified provider webhooks. |
+| 8E | 9. Customer haircut history. | Show authorized visit history, recorded styles and preferences. Only use customer photos with specific permission. |
+| 8F | 10. Installable mobile web app. | Verify installation and offline fallback. Keep private information out of caches and require live confirmation for bookings. |
+
 ## Suggested schedule
 
 Planning estimates for one developer with an AI agent, 3 to 4 focused hours a day. Approval waiting time is not included.

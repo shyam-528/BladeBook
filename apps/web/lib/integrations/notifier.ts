@@ -17,13 +17,17 @@ export interface OtpMessage {
   code: string;
 }
 
-export async function sendOtpMessage(message: OtpMessage): Promise<void> {
-  if (process.env.NODE_ENV !== "development") {
-    return;
-  }
+// Transactional OTP delivery needs its own approved provider and template.
+// A configured reminder or marketing channel cannot deliver login codes.
+export function otpDeliveryAvailable(): boolean {
+  return process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+}
 
-  // Development only: the fake sender stands in for WhatsApp/SMS.
-  console.info(`[fake-notifier] OTP for ${maskMobile(message.mobile)}: ${message.code}`);
+export async function sendOtpMessage(message: OtpMessage): Promise<void> {
+  if (!otpDeliveryAvailable()) throw new Error("OTP delivery unavailable");
+  if (process.env.NODE_ENV === "development") {
+    console.info(`[fake-notifier] OTP for ${maskMobile(message.mobile)}`);
+  }
 }
 
 /** Keeps the full number out of development logs. */

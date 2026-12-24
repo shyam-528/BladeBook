@@ -1,10 +1,20 @@
 # BladeBook handoff
 
-**Phase 7 is approved. Phase 8 has not started.** See [progress](PROGRESS.md) for verification results and [the full handoff](PROJECT-HANDOFF.md) for project history.
+**Paused at the developer's request on 2026-12-24 after Phase 8A.** Two of the ten [HoneyGlow improvements](PHASES.md#honeyglow-local-improvement-sequence) are implemented. Phase 8B has not started. Wait for approval before beginning the storefront redesign and English/Tamil language switch.
+
+### Changes since Phase 7
+
+- **Phase 8** added security headers, webhook size and encoding checks, redacted error events, a readiness endpoint, CI database tests and a restore drill. Development still displays fake OTPs on screen. Production OTP and readiness return 503 until a delivery provider is approved and implemented.
+- **Phase 8A** fixed the walk-in link and added staff rescheduling and cancellation. The new database function checks the actor, original time and chair before committing a change, notifications and staff audit together. The original local demo has 35 migrations and its existing data.
+- **Verified locally** with 2,555 unit tests, 17 database integration tests, 18 SQL suites, 56 Chromium tests, lint, typecheck, production build and a synthetic restore. The 50-request race left one confirmed appointment. The production pilot and hosted CI results remain unverified.
+
+See [progress](PROGRESS.md), [launch risks](LAUNCH.md), [runbook](RUNBOOK.md), [staff guide](STAFF-GUIDE.md) and [full handoff](PROJECT-HANDOFF.md). Keep the project local and preserve the seeded demo.
+
+To try 8A, use **Join walk-in queue** on the homepage. In **Admin → Today**, sign in as an owner or receptionist, choose a future schedule date and select **View day**. Create a demo phone booking if the day is empty. Use **Reschedule** to choose a new slot with the original barber, or **Cancel booking** and review the warning. The barber role retains its own chair and progress controls only.
 
 ## 1. Start the existing local demo
 
-The original development PC has all 34 migrations and the approved demo fixtures. Start Docker Desktop and run these commands from the repository root.
+The original development PC has all 35 migrations and the approved demo fixtures. Start Docker Desktop and run these commands from the repository root.
 
 ```powershell
 pnpm db:start
@@ -31,7 +41,7 @@ On this PC, use `pnpm --filter web exec playwright test --workers=1 --timeout=90
 
 - The customer booking pages are Book, My bookings and Queue.
 - Any barber = earliest free slot; ties broken by fewest bookings that day.
-- Dev OTP is logged server-side and shown in the dev UI only when `NODE_ENV=development`; never returned in production (tested).
+- The local development screen shows the fake OTP. Codes are omitted from logs. Production OTP and readiness return 503 until a real delivery adapter is approved and implemented.
 - Rate limits: 3 OTP/mobile/hour, 10 booking attempts/IP/hour; values in `settings`.
 - Walk-in QR points at `/queue`; waitlist claim window 15 minutes.
 - OTP stored hashed, expiring, attempt-limited; manage tokens random and stored hashed; the 50-request concurrency test hits the real database; confirm re-checks the hold.
@@ -63,4 +73,4 @@ Configure the local Supabase values in `apps/web/.env.local` and keep that file 
 
 ## 6. First prompt for a new session
 
-> Read AGENTS.md, docs/PROGRESS.md, docs/HANDOFF.md and docs/PHASES.md. Phase 7 is approved. Review outstanding risks in docs/BACKLOG.md and plan Phase 8 testing and launch. Preserve the existing local demo database.
+> Read AGENTS.md, docs/PROGRESS.md and docs/PHASES.md. Review Phase 8A and wait for developer approval before 8B. Preserve the existing demo database and use a disposable project for tests. Keep live messaging, payments, hosting and the pilot on hold.

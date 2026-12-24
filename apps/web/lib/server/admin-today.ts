@@ -40,7 +40,7 @@ import {
   insertAuditLog,
   upsertConsent,
 } from "@/lib/data/booking";
-import { formatDateKeyLong, todayKey } from "@/lib/datetime";
+import { addDays, formatDateKeyLong, todayKey } from "@/lib/datetime";
 import { enqueueBookingConfirmation } from "@/lib/server/booking-automation";
 import { getServiceCatalogue, getStaffCatalogue } from "@/lib/server/catalogue";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
@@ -129,6 +129,8 @@ export interface TodayBarberOption {
 
 export interface TodayBoard {
   dateKey: string;
+  todayKey: string;
+  nowIso: string;
   dateLabel: string;
   timeZone: string;
   role: StaffRole;
@@ -172,8 +174,17 @@ function paymentState(rows: readonly { status: string }[]): TodayAppointment["pa
 export async function loadTodayBoard(
   actor: TodayActor,
   now: Date = new Date(),
+  requestedDate?: string,
 ): Promise<ServiceResult<TodayBoard>> {
-  const dateKey = todayKey(SHOP_TIME_ZONE, now);
+  const today = todayKey(SHOP_TIME_ZONE, now);
+  const dateKey =
+    requestedDate &&
+    can(actor.role, "today.appointment_change") &&
+    requestedDate >= today &&
+    requestedDate <= addDays(today, 30) &&
+    dayWindow(requestedDate)
+      ? requestedDate
+      : today;
   const window = dayWindow(dateKey);
 
   if (window === null) {
@@ -319,6 +330,8 @@ export async function loadTodayBoard(
     status: "ok",
     data: {
       dateKey,
+      todayKey: today,
+      nowIso: now.toISOString(),
       dateLabel: formatDateKeyLong(dateKey),
       timeZone: SHOP_TIME_ZONE,
       role: actor.role,

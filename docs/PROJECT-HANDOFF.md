@@ -15,9 +15,9 @@ Eight phases are defined in `docs/PHASES.md`.
 | 5 | Automation engine and booking messages | COMPLETE (extra hardening deferred - see §8) |
 | 6 | Admin dashboard | COMPLETE |
 | 7 | Retention, bot and operations | Approved, known gaps in BACKLOG.md |
-| 8 | Testing and launch | NOT STARTED |
+| 8 | Testing and launch | Local checks complete, production and pilot on hold |
 
-The automated checks used a separate local Supabase project. After approval, the developer's local BladeBook database was brought up to date with all 34 migrations and loaded with the demo fixtures. For this workspace, start Docker Desktop, run `pnpm db:start` and then `pnpm dev`. Skip the reset and seed steps.
+The automated checks used a separate local Supabase project. The developer's original database has all 35 migrations and the existing demo fixtures. For this workspace, start Docker Desktop, run `pnpm db:start` and then `pnpm dev`. Skip the reset and seed steps.
 
 ## 2. Product context
 
@@ -86,6 +86,14 @@ BladeBook is a mobile-first barber shop website: storefront, booking engine and 
 - Daily cash-up, weekly reports, stock alerts, calendar adapter and system watch. The Google adapter is a stub. Backup checks and the handoff of a bot hold to the booking page remain open.
 - Owner-only inventory and reports are under Manage and Insights. Stock movements use an atomic ledger write. The worker checks marketing consent, quiet hours and the monthly cap again when reserving a send.
 
+### Phase 8 - Local verification in progress
+
+The developer chose to stay local and confirmed there is no approved OTP provider. [Launch evidence](LAUNCH.md) covers the security review, slot race, browser flows, payment checks, mobile Lighthouse results and outstanding risks. [Operations](RUNBOOK.md) covers recovery and [the staff guide](STAFF-GUIDE.md) covers rehearsal. Production OTP and readiness now fail closed. All automated database writes used a disposable project, which has been removed.
+
+### Phase 8A - Walk-in entry and appointment changes
+
+The homepage queue action now opens `/queue`. The desk can view the next 30 days from `/admin`, move an upcoming confirmed appointment with the same barber, or confirm a cancellation. The desk reuses booking and refund rules. Migration `20261228090000_desk_booking_changes.sql` adds a restricted transaction that checks staff access and the original chair and start under lock, then commits the booking, change notices and staff audit together. No demo reset or seed was needed.
+
 ## 5. Architecture map
 
 - `apps/web/app/(site)/` - public pages, booking, my bookings, queue.
@@ -116,7 +124,7 @@ pnpm dev            # http://localhost:3000
 Open [admin sign-in](http://127.0.0.1:3000/admin/login) and use the owner account below for full dashboard access. [Inventory](http://127.0.0.1:3000/admin/manage/inventory) is under Manage and [Shop reports](http://127.0.0.1:3000/admin/insights/reports) is under Insights. The receptionist and barber accounts have restricted access. These accounts are for local demo data only.
 
 - Demo admin logins (development only): `demo.owner@example.test`, `demo.receptionist@example.test`, `demo.barber.a@example.test`, password `demo-password-123`.
-- Dev OTPs are shown in the dev UI and logged server-side; never in production.
+- Development OTPs are shown in the local UI only. The notifier omits the code from logs. Production OTP requires an approved delivery adapter.
 
 ### Verification
 
@@ -132,9 +140,9 @@ Living documents: `docs/BACKLOG.md` (all deferred items by phase) and `docs/DEFE
 
 Highlights still open before a real launch:
 - Real external accounts: Razorpay test keys (no live provider call has ever been made), WhatsApp Business approval + `provider_template_name` values, Tamil templates, Resend sender, DLT SMS registration, hosting and domain.
-- Captured-wins payment status, pending-refund retries, `/manage` page with OTP fallback and `PHASE5_INTEGRATION` in CI (parked in `docs/DEFERRED-HARDENING.md`).
+- Payment event ordering, pending-refund retries and the `/manage` page with OTP fallback remain in [deferred hardening](DEFERRED-HARDENING.md). The CI integration suite is wired locally and awaits a hosted run.
 - Transactional outbox is done for confirm/cancel/reschedule; the paid-webhook path remains non-transactional by design (backstopped by replay dedupe, audit and the sweep).
-- Cash/offline payment recording and close-day cash-up; admin add-walk-in; reschedule/cancel/collect from Today.
+- Cash and UPI collection records, day closing and adding walk-ins from the dashboard remain open. 8A added reschedule and cancel controls to Today.
 - Gallery table + storage; settings editing; staff creation and role assignment.
 - DPDP data export/deletion flows; data-retention policy for stored webhook payloads.
 - A12 "deposit due" message not enqueued; A10 is wired to Manage time off now.
@@ -155,4 +163,4 @@ From `docs/UX-JOURNEYS.md` §9 and phase reports:
 
 ## 9. How to continue
 
-Phase 7 is approved. Phase 8 is next in `docs/PHASES.md`. Review the outstanding items in `docs/BACKLOG.md` with the developer before launch.
+Review 8A and stop for approval before the 8B storefront and language work. Follow [the improvement sequence](PHASES.md#honeyglow-local-improvement-sequence) and [the launch checklist](LAUNCH.md). Use the existing demo without a reset or repeat seed. The developer owns Git commits and pushes. Hosting and customer outreach remain on hold.

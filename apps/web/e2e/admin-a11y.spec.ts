@@ -50,10 +50,14 @@ async function expectOneH1(page: Page): Promise<void> {
 }
 
 async function expectMinTouchTarget(locator: Locator): Promise<void> {
-  const box = await locator.boundingBox();
-  expect(box).not.toBeNull();
-  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-  expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+  // The form can be replaced during hydration. Measure the visible control.
+  await expect(locator).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = await locator.boundingBox();
+      return box ? Math.min(box.height, box.width) : 0;
+    })
+    .toBeGreaterThanOrEqual(44);
 }
 
 test("staff sign-in: one h1, main landmark, skip link first, labelled fields, 44 px submit", async ({

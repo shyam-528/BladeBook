@@ -229,6 +229,16 @@ beforeEach(() => {
 });
 
 describe("loadTodayBoard", () => {
+  it("reads a future date for the desk but keeps the barber on today", async () => {
+    const future = await loadTodayBoard(OWNER, NOW, "2026-12-23");
+    expect(future).toMatchObject({
+      status: "ok",
+      data: { dateKey: "2026-12-23", todayKey: "2026-12-21" },
+    });
+    const current = await loadTodayBoard({ ...OWNER, role: "barber" }, NOW, "2026-12-23");
+    expect(current).toMatchObject({ status: "ok", data: { dateKey: "2026-12-21" } });
+  });
+
   it("reads one shop-local day and groups it per barber for the owner", async () => {
     const result = await loadTodayBoard(OWNER, NOW);
 
@@ -616,16 +626,13 @@ describe("createPhoneBooking", () => {
   });
 
   it("rejects an invalid mobile, a past time and a bad service id", async () => {
-    expect(
-      await createPhoneBooking(RECEPTIONIST, request({ mobile: "123" }), NOW),
-    ).toMatchObject({ status: "error", error: { code: "VALIDATION_ERROR", status: 400 } });
+    expect(await createPhoneBooking(RECEPTIONIST, request({ mobile: "123" }), NOW)).toMatchObject({
+      status: "error",
+      error: { code: "VALIDATION_ERROR", status: 400 },
+    });
 
     expect(
-      await createPhoneBooking(
-        RECEPTIONIST,
-        request({ date: "2020-01-01", time: "10:00" }),
-        NOW,
-      ),
+      await createPhoneBooking(RECEPTIONIST, request({ date: "2020-01-01", time: "10:00" }), NOW),
     ).toMatchObject({ status: "error", error: { code: "VALIDATION_ERROR", status: 400 } });
 
     expect(

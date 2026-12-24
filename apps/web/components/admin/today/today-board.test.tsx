@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { moveOptionsAction } from "@/app/admin/desk-actions";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/admin/today-actions", () => ({
@@ -6,6 +7,10 @@ vi.mock("@/app/admin/today-actions", () => ({
   phoneBookingAction: vi.fn(),
   walkinAction: vi.fn(),
   refreshTodayAction: vi.fn(),
+}));
+vi.mock("@/app/admin/desk-actions", () => ({
+  changeAtDeskAction: vi.fn(),
+  moveOptionsAction: vi.fn(),
 }));
 
 import type { TodayBoard as TodayBoardData } from "@/lib/server/admin-today";
@@ -18,6 +23,8 @@ const QUEUE_ID = "44444444-4444-4444-8444-444444444444";
 function board(overrides: Partial<TodayBoardData> = {}): TodayBoardData {
   return {
     dateKey: "2026-12-21",
+    todayKey: "2026-12-21",
+    nowIso: "2026-12-21T00:00:00.000Z",
     dateLabel: "Monday 21 December 2026",
     timeZone: "Asia/Kolkata",
     role: "owner",
@@ -87,6 +94,34 @@ function board(overrides: Partial<TodayBoardData> = {}): TodayBoardData {
 }
 
 describe("TodayBoard", () => {
+  it("offers desk actions only for upcoming, confirmed appointments", () => {
+    const view = render(<TodayBoard board={board({ role: "receptionist" })} />);
+    expect(screen.getAllByRole("button", { name: "Reschedule" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Cancel booking" })).toHaveLength(1);
+    view.rerender(<TodayBoard board={board({ nowIso: "2026-12-21T04:30:00.000Z" })} />);
+    expect(screen.queryByRole("button", { name: "Reschedule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel booking" })).not.toBeInTheDocument();
+  });
+
+  it("never mixes today's live queue and check-in actions into a future schedule", () => {
+    render(<TodayBoard board={board({ todayKey: "2026-12-20" })} />);
+    expect(screen.getByRole("link", { name: "Back to today" })).toHaveAttribute("href", "/admin");
+    expect(screen.queryByRole("button", { name: "Check in" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Demo Walk-in Guest")).not.toBeInTheDocument();
+  });
+
+  it("keeps the move disabled if the desk cannot find a slot or load a date", async () => {
+    vi.mocked(moveOptionsAction)
+      .mockResolvedValueOnce({ error: "unavailable" })
+      .mockResolvedValueOnce({ slots: [] });
+    render(<TodayBoard board={board()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reschedule" }));
+    expect(await screen.findByText(/Unable to verify the booking/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/No other times available/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move booking" })).toBeDisabled();
+  });
+
   it("renders one h1, a barber column and each status as text", () => {
     render(<TodayBoard board={board()} />);
 
@@ -128,6 +163,9 @@ describe("TodayBoard", () => {
     );
 
     expect(screen.queryByRole("button", { name: "New booking" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reschedule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel booking" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Schedule date")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Call next" })).not.toBeInTheDocument();
     expect(screen.getByText("Showing your own chair only.")).toBeInTheDocument();
   });

@@ -111,6 +111,7 @@ vi.mock("@/lib/server/automation-scan", async (importOriginal) => {
 });
 
 import { parseAuditFilters } from "@/lib/admin/audit";
+import { changeBookingAtDesk } from "./bookings";
 import type { AdminStaffIdentity } from "@/lib/admin/access";
 
 import {
@@ -181,6 +182,15 @@ interface ServiceCase {
 const CASES: ServiceCase[] = [
   // Today
   { permission: "today.view", call: (role) => loadTodayBoard(ACTORS[role]) },
+  {
+    permission: "today.appointment_change",
+    call: (role) =>
+      changeBookingAtDesk(
+        ACTORS[role],
+        { id: UUID, staffId: UUID, expectedStart: "2030-01-02T05:00:00Z" },
+        { kind: "cancel" },
+      ),
+  },
   {
     permission: "today.appointment_status",
     call: (role) =>
@@ -336,6 +346,7 @@ describe("service permission matrix", () => {
       [
         "today.view",
         "today.appointment_status",
+        "today.appointment_change",
         "today.phone_booking",
         "today.walkin_manage",
         "manage.view",

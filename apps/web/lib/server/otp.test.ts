@@ -15,7 +15,10 @@ vi.mock("@/lib/data/otp", () => data);
 
 const notifier = vi.hoisted(() => ({ sendOtpMessage: vi.fn() }));
 
-vi.mock("@/lib/integrations/notifier", () => notifier);
+vi.mock("@/lib/integrations/notifier", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/integrations/notifier")>()),
+  ...notifier,
+}));
 
 import type { ServiceResult } from "./errors";
 import {
@@ -135,13 +138,34 @@ describe("requestOtp", () => {
     expect(verifyOtpCode(result.devCode ?? "", stored.codeHash)).toBe(true);
   });
 
-  it("never returns the code in production", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+  it.each(["booking", "session"] as const)(
+    "fails before creating a %s code without a production sender",
+    async (purpose) => {
+      vi.stubEnv("NODE_ENV", "production");
 
-    const result = ok(await requestOtp({ mobile: MOBILE, ip: null }, NOW));
+      const result = await requestOtp({ mobile: MOBILE, ip: null, purpose }, NOW);
 
-    expect(result).not.toHaveProperty("devCode");
-    expect(JSON.stringify(result)).not.toMatch(/\d{6}/);
+      expect(result).toMatchObject({
+        status: "error",
+        error: { status: 503, code: "BOOKING_UNAVAILABLE" },
+      });
+      expect(data.invalidateActiveOtps).not.toHaveBeenCalled();
+      expect(data.insertOtpCode).not.toHaveBeenCalled();
+      expect(notifier.sendOtpMessage).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).not.toMatch(/\d{6}/);
+    },
+  );
+
+  it("retires just the undelivered code and hides provider errors", async () => {
+    notifier.sendOtpMessage.mockRejectedValueOnce(new Error("private details"));
+    const result = await requestOtp({ mobile: MOBILE, ip: null }, NOW);
+    expect(result).toMatchObject({ status: "error", error: { status: 503 } });
+    expect(JSON.stringify(result)).not.toContain("private details");
+    expect(data.markOtpConsumed).toHaveBeenCalledWith(
+      OTP_ID,
+      SETTINGS.otpMaxAttempts,
+      NOW.toISOString(),
+    );
   });
 
   it("rejects an invalid Indian mobile", async () => {

@@ -21,6 +21,7 @@ const EXPECTED: Record<AdminPermission, readonly StaffRole[]> = {
   "today.view": ["owner", "receptionist", "barber"],
   "today.view_all_barbers": ["owner", "receptionist"],
   "today.appointment_status": ["owner", "receptionist", "barber"],
+  "today.appointment_change": ["owner", "receptionist"],
   "today.phone_booking": ["owner", "receptionist"],
   "today.walkin_manage": ["owner", "receptionist"],
 

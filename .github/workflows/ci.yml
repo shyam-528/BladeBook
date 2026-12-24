@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -67,8 +70,34 @@ jobs:
       - name: Install Playwright browser
         run: pnpm --filter web exec playwright install --with-deps chromium
 
-      - name: Run end-to-end tests
-        run: pnpm test:e2e
+      - name: Start disposable Supabase for integration and browser tests
+        run: pnpm exec supabase start > /dev/null
+
+      - name: Run fresh DB tests, then seed and exercise the local site
+        run: |
+          set -euo pipefail
+          # Only the disposable runner's local test configuration. Never use
+          # hosted app credentials, print CLI output or persist it as an artifact.
+          local_env="$(pnpm exec supabase status -o env)"
+          local_value() {
+            printf '%s\n' "$local_env" | sed -n "s/^$1=//p" | tr -d '"'
+          }
+          NEXT_PUBLIC_SUPABASE_URL="$(local_value API_URL)"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY="$(local_value ANON_KEY)"
+          SUPABASE_SERVICE_ROLE_KEY="$(local_value SERVICE_ROLE_KEY)"
+          unset local_env
+          [[ "$NEXT_PUBLIC_SUPABASE_URL" =~ ^http://(127\.0\.0\.1|localhost):54321$ ]]
+          test -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" && test -n "$SUPABASE_SERVICE_ROLE_KEY" || exit 1
+          SESSION_SECRET="$(openssl rand -hex 32)"
+          export NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY SUPABASE_SERVICE_ROLE_KEY SESSION_SECRET
+          PHASE5_INTEGRATION=1 pnpm --filter web exec vitest run lib/server/__integration__/phase5-fake-clock.test.ts
+          pnpm exec supabase db reset --local --no-seed
+          pnpm db:seed > /dev/null
+          pnpm test:e2e
+
+      - name: Stop disposable browser test project
+        if: always()
+        run: pnpm exec supabase stop --no-backup
 
   database:
     name: Database migrations
@@ -85,30 +114,20 @@ jobs:
           version: 3.5.0
 
       - name: Start local Supabase
-        run: supabase start
+        run: supabase start > /dev/null
 
       - name: Apply migrations from scratch
-        run: supabase db reset
+        run: supabase db reset --local --no-seed
 
-      - name: Verify constraints and RLS
+      - name: Run all SQL regression suites
         run: |
-          docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            < supabase/tests/rls_and_constraints.sql
+          for suite in supabase/tests/*.sql; do
+            echo "Running $suite"
+            docker exec -i supabase_db_bladebook psql -Xq -U postgres -d postgres -v ON_ERROR_STOP=1 < "$suite" > /dev/null
+          done
 
-      - name: Independent Phase 1 acceptance checks
-        run: |
-          docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            < supabase/tests/phase1_acceptance_verify.sql
-
-      - name: Phase 3 T4 invariants (A5 hold expiry, reschedule, cancel, no-show)
-        run: |
-          docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            < supabase/tests/phase3_t4_invariants.sql
-
-      - name: Phase 3 T5 invariants (queue idempotency, waitlist claim)
-        run: |
-          docker exec -i supabase_db_bladebook psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            < supabase/tests/phase3_t5_queue.sql
+      - name: Restore synthetic data into an empty database
+        run: docker exec -i supabase_db_bladebook sh -s < scripts/restore-drill.sh
 
       - name: Stop local Supabase
         if: always()

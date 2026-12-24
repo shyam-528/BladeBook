@@ -7,11 +7,13 @@
  *   1. Concurrency: 50 SIMULTANEOUS POST /api/v1/holds for the same
  *      service/staff/slot produce exactly one 201, 49 x 409 SLOT_TAKEN, no 5xx,
  *      and exactly one appointment row for the slot in the database.
+ *      Phase 8: --availability-load adds parallel reads. --confirm-winner
+ *      also confirms the single hold on the disposable development stack.
  *   2. Edge cases: lunch-break gap, Tuesday weekly off, closed holiday,
  *      clean-up buffer (a slot that overlaps only the buffer is rejected, the
  *      next grid slot is accepted) and closing time.
  *   3. OTP environment rule: in production the response and the server log
- *      never contain the 6-digit code; in development they do.
+ *      never contain the 6-digit code. Only development responses contain it.
  *
  * ---------------------------------------------------------------------------
  * HOW TO RUN (PowerShell, from the repository root)
@@ -70,7 +72,9 @@ const TEST_IP_PREFIX = "198.51.100.";
 
 const flags = new Set(process.argv.slice(2));
 const runAll = flags.size === 0 || flags.has("--all");
-const runConcurrency = runAll || flags.has("--concurrency");
+const confirmWinner = flags.has("--confirm-winner");
+const runConcurrency = runAll || flags.has("--concurrency") || confirmWinner;
+const runAvailabilityLoad = flags.has("--availability-load");
 const runEdges = runAll || flags.has("--edges");
 const runOtpProd = runAll || flags.has("--otp-prod");
 const runOtpDev = flags.has("--otp-dev");
@@ -294,6 +298,57 @@ async function releaseHold(holdResponse) {
 // 1. The 50-request concurrency test
 // ---------------------------------------------------------------------------
 
+function reportTiming(label, milliseconds) {
+  const sorted = milliseconds.sort((a, b) => a - b);
+  const percentile = (p) => Math.round(sorted[Math.ceil(sorted.length * p) - 1]);
+  console.log(`  ${label} (n=${sorted.length}): p50=${percentile(0.5)}ms p95=${percentile(0.95)}ms`);
+}
+
+async function availabilityLoadTest() {
+  const { date, slots } = await findWorkingDay();
+  const readings = await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => {
+      const start = performance.now();
+      const result = await availability(date);
+      const available = result.json?.data?.barbers[0]?.slots;
+      return {
+        elapsed: performance.now() - start,
+        matches: result.status === 200 && JSON.stringify(available) === JSON.stringify(slots),
+      };
+    }),
+  );
+  reportTiming("Availability", readings.map((reading) => reading.elapsed));
+  check(`all ${CONCURRENCY} availability reads match the baseline`, readings.every((r) => r.matches));
+}
+
+// Local fake notifications only. The confirmed fixture stays in the disposable DB.
+async function confirmWinningHold(winner, startsAt) {
+  const mobile = randomMobile();
+  const ip = randomIp();
+  const otp = await api("/api/v1/otp", { method: "POST", ip, body: { mobile } });
+  if (otp.status !== 201 || !/^\d{6}$/.test(otp.json?.data?.devCode ?? "")) {
+    throw new Error("Winner confirmation requires the local development notifier.");
+  }
+  const { id, manageToken } = winner.json.data;
+  const booking = await api("/api/v1/bookings", {
+    method: "POST",
+    ip,
+    body: {
+      holdId: id,
+      manageToken,
+      mobile,
+      otpCode: otp.json.data.devCode,
+      consent: { bookingMessages: false, marketingMessages: false },
+    },
+  });
+  check("the winning hold confirms", booking.status === 201, `status=${booking.status}`);
+  const rows = await appointmentsAt(startsAt);
+  check(
+    "exactly one row, the confirmed winner, remains for the slot",
+    rows.length === 1 && rows[0].id === id && rows[0].status === "confirmed",
+  );
+}
+
 async function concurrencyTest() {
   section(`1. ${CONCURRENCY} simultaneous holds for one slot`);
   await clearTestRateLimits();
@@ -311,11 +366,16 @@ async function concurrencyTest() {
     const before = await appointmentsAt(startsAt);
     check("slot starts with no appointment rows", before.length === 0, `rows=${before.length}`);
 
+    const timings = [];
     const responses = await Promise.all(
-      Array.from({ length: CONCURRENCY }, (_, index) =>
-        hold(startsAt, `${TEST_IP_PREFIX}${index + 1}`),
-      ),
+      Array.from({ length: CONCURRENCY }, async (_, index) => {
+        const start = performance.now();
+        const result = await hold(startsAt, `${TEST_IP_PREFIX}${index + 1}`);
+        timings.push(performance.now() - start);
+        return result;
+      }),
     );
+    reportTiming("Hold requests", timings);
 
     const tally = new Map();
     const errorCodes = new Map();
@@ -361,7 +421,9 @@ async function concurrencyTest() {
     check("the row is the held winner", active[0]?.status === "held", `status=${active[0]?.status ?? "<none>"}`);
 
     const winner = responses.find((response) => response.status === 201);
-    if (winner) {
+    if (winner && confirmWinner) {
+      await confirmWinningHold(winner, startsAt);
+    } else if (winner) {
       const released = await api(`/api/v1/holds/${winner.json.data.id}`, {
         method: "DELETE",
         token: winner.json.data.manageToken,
@@ -594,12 +656,13 @@ async function otpProdTest() {
     body: { mobile },
   });
 
-  check("POST /api/v1/otp answers 201", response.status === 201, `status=${response.status}`);
+  check("unconfigured production OTP fails closed",
+    response.status === 503 && response.json?.error?.code === "BOOKING_UNAVAILABLE",
+    `status=${response.status}`);
   check("the response has no devCode field", response.json?.data?.devCode === undefined);
   check(
     "the response contains no 6-digit code",
     !/"?\b\d{6}\b"?/.test(response.text),
-    response.text.slice(0, 160),
   );
 
   if (SERVER_LOG === "") {
@@ -611,7 +674,7 @@ async function otpProdTest() {
 }
 
 async function otpDevTest() {
-  section("3b. OTP in development (code returned and logged)");
+  section("3b. OTP in development (code returned only to the demo client)");
   const mobile = randomMobile();
   const response = await api("/api/v1/otp", {
     method: "POST",
@@ -621,7 +684,7 @@ async function otpDevTest() {
 
   check("POST /api/v1/otp answers 201", response.status === 201, `status=${response.status}`);
   const devCode = response.json?.data?.devCode;
-  check("the response includes a 6-digit devCode", /^\d{6}$/.test(devCode ?? ""), `devCode=${devCode}`);
+  check("the response includes a 6-digit devCode", /^\d{6}$/.test(devCode ?? ""));
 
   if (SERVER_LOG === "") {
     note("SERVER_LOG not set; skipped the development log check");
@@ -629,8 +692,8 @@ async function otpDevTest() {
   }
   if (!/^\d{6}$/.test(devCode ?? "")) return;
 
-  const logged = await waitForLog(new RegExp(`\\[fake-notifier\\] OTP for .*: ${devCode}`));
-  check("the development log contains the fake-notifier line with the code", logged.found);
+  const logged = await waitForLog(/\[fake-notifier\] OTP for \*+\d{4}\s*$/m);
+  check("the fake notifier logs only a masked number", logged.found);
 }
 
 // ---------------------------------------------------------------------------
@@ -638,6 +701,11 @@ async function otpDevTest() {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  const rehearsalPort = confirmWinner ? 3200 : 3100;
+  if ((runAvailabilityLoad || confirmWinner) &&
+      (BASE !== `http://127.0.0.1:${rehearsalPort}` || SUPABASE_URL !== "http://127.0.0.1:55321")) {
+    throw new Error("The load rehearsal requires the isolated local Phase 8 stack.");
+  }
   console.log(`Phase 3 acceptance checks against ${BASE}`);
 
   const health = await api("/api/health");
@@ -647,6 +715,7 @@ async function main() {
 
   await loadCatalogue();
 
+  if (runAvailabilityLoad) await availabilityLoadTest();
   if (runConcurrency) await concurrencyTest();
   if (runEdges) await edgeTests();
   if (runOtpProd) await otpProdTest();

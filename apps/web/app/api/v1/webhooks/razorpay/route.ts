@@ -1,4 +1,4 @@
-import { jsonError } from "@/lib/server/http";
+import { readWebhookBody } from "@/lib/server/webhook-body";
 import { handleRazorpayWebhook } from "@/lib/server/payments-webhook";
 
 /**
@@ -18,13 +18,8 @@ import { handleRazorpayWebhook } from "@/lib/server/payments-webhook";
  */
 
 export async function POST(request: Request) {
-  let rawBody: string;
-
-  try {
-    rawBody = await request.text();
-  } catch {
-    return jsonError(400, "VALIDATION_ERROR", "The webhook body could not be read.");
-  }
+  const rawBody = await readWebhookBody(request);
+  if (typeof rawBody !== "string") return rawBody;
 
   const result = await handleRazorpayWebhook({
     rawBody,

@@ -291,7 +291,9 @@ test("the owner runs a full day: phone booking, walk-in, check-in, cash-up, back
 
   // No online payment exists for a pay-at-shop booking.
   await page.goto("/admin/money?tab=payments");
-  await expect(page.getByRole("heading", { level: 2, name: "Payments", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Payments", exact: true }),
+  ).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: CUSTOMER_NAME })).toHaveCount(0);
 
   // ---- The owner opens every back-office area without an error ----------
@@ -314,6 +316,56 @@ test("the owner runs a full day: phone booking, walk-in, check-in, cash-up, back
     await expect(page.getByText(/No access/)).toHaveCount(0);
     await expect(page.getByText(/could not load|couldn't load/i)).toHaveCount(0);
   }
+});
+
+test("desk moves a future appointment and cancels it at 360 px", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await signIn(page, OWNER_EMAIL);
+  const openDays = [4, 5, 6, 7]
+    .map((offset) => new Date(Date.now() + offset * 86_400_000))
+    .filter((date) => shopWeekday(date) !== 2)
+    .map((date) => shopDateKey(date));
+  const first = openDays[0]!;
+  const second = openDays[1]!;
+  await page.getByLabel("Schedule date").fill(first);
+  await page.getByRole("button", { name: "View day" }).click();
+  await expect(page.getByRole("heading", { name: "Appointment schedule" })).toBeVisible();
+  await page.getByRole("button", { name: "New booking" }).click();
+  const dialog = page.getByRole("dialog");
+  const name = `E2E Phone move ${stamp}`;
+  await dialog.getByLabel("Customer name").fill(name);
+  await dialog.getByLabel("Mobile number").fill(`9${String(Date.now()).slice(-9)}`);
+  await dialog.getByLabel("Service").selectOption({ index: 1 });
+  await dialog.getByLabel("Barber").selectOption({ label: "Demo Barber A" });
+  await expect(dialog.getByLabel("Date", { exact: true })).toHaveValue(first);
+  await dialog.getByLabel("Time", { exact: true }).fill("11:00");
+  await dialog.getByRole("button", { name: "Create booking" }).click();
+  await expect(dialog.getByText(/Booking created for/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  const card = page.locator("article").filter({ hasText: name });
+  await expect(card.getByRole("button", { name: "Check in" })).toHaveCount(0);
+  await card.getByRole("button", { name: "Reschedule" }).click();
+  await dialog.getByLabel("New date").fill(second);
+  await dialog.locator("button[aria-pressed]").first().click();
+  await expect(dialog.getByText(/New time/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Move booking" }).click();
+  await expect(page.getByText(/Booking moved to/)).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.getByRole("link", { name: "View new day" }).click();
+  await expect(page.getByLabel("Schedule date")).toHaveValue(second);
+  await card.getByRole("button", { name: "Cancel booking" }).click();
+  await dialog.getByRole("button", { name: "Keep booking" }).click();
+  await expect(card.getByText("Confirmed")).toBeVisible();
+  await card.getByRole("button", { name: "Cancel booking" }).click();
+  await dialog.getByRole("button", { name: "Confirm cancellation" }).click();
+  await expect(card.getByText("Cancelled", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(card.getByText("Cancelled", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "Reschedule" })).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1);
 });
 
 test("owner adds stock and checks the weekly report at 360 px", async ({ page }) => {

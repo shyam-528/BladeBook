@@ -9,7 +9,7 @@ import {
   invalidateActiveOtps,
   markOtpConsumed,
 } from "@/lib/data/otp";
-import { sendOtpMessage } from "@/lib/integrations/notifier";
+import { otpDeliveryAvailable, sendOtpMessage } from "@/lib/integrations/notifier";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { OTP_PURPOSE_BOOKING, type OtpPurpose } from "@/lib/server/otp-purpose";
 import { normalizeIndianMobile } from "@/lib/server/validation";
@@ -24,8 +24,7 @@ import { normalizeIndianMobile } from "@/lib/server/validation";
  * - Codes expire after `otp_ttl_minutes` and die after `otp_max_attempts`
  *   wrong tries. A new request invalidates the earlier unused codes for the
  *   same purpose (a booking code and a sign-in code never share a slot).
- * - The fake notifier logs the code server-side in development; the response
- *   carries `devCode` only when NODE_ENV=development and never in production.
+ * - Only the development response carries `devCode`. Never log the code.
  */
 
 /** Booking confirmation, the original T3 purpose. */
@@ -93,6 +92,9 @@ export async function requestOtp(
     return validationError("Enter a valid Indian mobile number.");
   }
 
+  // Do not invalidate an earlier code or consume a rate-limit slot if delivery is offline.
+  if (!otpDeliveryAvailable()) return unavailableError();
+
   const settings = await getSecuritySettings();
 
   if (settings.status === "error") {
@@ -141,7 +143,12 @@ export async function requestOtp(
     return internalError();
   }
 
-  await sendOtpMessage({ mobile, code });
+  try {
+    await sendOtpMessage({ mobile, code });
+  } catch {
+    await markOtpConsumed(inserted.data, settings.data.otpMaxAttempts, now.toISOString());
+    return unavailableError();
+  }
 
   const data: OtpRequestResponse = { sent: true, expiresAt: expiresAt.toISOString() };
 

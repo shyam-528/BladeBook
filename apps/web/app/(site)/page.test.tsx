@@ -30,7 +30,7 @@ describe("Home page", () => {
     );
     expect(screen.getByRole("link", { name: t("home.hero.queueCta") })).toHaveAttribute(
       "href",
-      "/book",
+      "/queue",
     );
   });
 

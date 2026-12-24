@@ -13,10 +13,9 @@ test("home hero offers both ways in", async ({ page }) => {
   await page.goto("/");
 
   await expect(page.getByRole("link", { name: "Book a slot" })).toHaveAttribute("href", "/book");
-  await expect(page.getByRole("link", { name: "Join walk-in queue" })).toHaveAttribute(
-    "href",
-    "/book",
-  );
+  await page.getByRole("link", { name: "Join walk-in queue" }).click();
+  await expect(page).toHaveURL(/\/queue$/);
+  await expect(page.getByRole("heading", { name: "Join the queue" })).toBeVisible();
 });
 
 test("home page shows the storefront sections", async ({ page }) => {

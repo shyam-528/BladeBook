@@ -1,4 +1,4 @@
-import { jsonError } from "@/lib/server/http";
+import { readWebhookBody } from "@/lib/server/webhook-body";
 import { handleWhatsAppWebhook, verifyWebhookChallenge } from "@/lib/server/whatsapp-webhook";
 
 /**
@@ -43,13 +43,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  let rawBody: string;
-
-  try {
-    rawBody = await request.text();
-  } catch {
-    return jsonError(400, "VALIDATION_ERROR", "The webhook body could not be read.");
-  }
+  const rawBody = await readWebhookBody(request);
+  if (typeof rawBody !== "string") return rawBody;
 
   const result = await handleWhatsAppWebhook({
     rawBody,

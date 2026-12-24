@@ -1,6 +1,6 @@
 # Deferred hardening handoff (after Phase 5)
 
-Created 2026-12-21. The developer directed us to defer these items and proceed to Phase 6. Nothing here is started; the working tree has no partial changes for it.
+Created 2026-12-21. This is a historical deferral list. Phase 7 implemented inbound STOP handling. Phase 8 wired the gated tests into CI. Check [current progress](PROGRESS.md) before resuming an item.
 
 ## Why deferred
 
@@ -26,15 +26,14 @@ Repeated provider free-usage-limit errors stopped every subagent run before any 
    - Required: a hard capability gate using a typed signal (outbox `message_kind`, rule or template category), stable skip/dead-letter reason, delivery-log entry, zero notifier calls; a test proving an otherwise fully eligible marketing message cannot send while a utility message does.
 
 5. **PHASE5_INTEGRATION in CI** (backend)
-   - Current status: MISSING. The gated real-DB suite is skipped in the normal run (16 tests).
-   - Required: set the flag in the CI database job (which already runs the Supabase stack) and provide the anon/service keys if needed.
+   - Phase 8 configured the 17 tests on a fresh disposable stack before the CI browser seed. The suite passed locally on an unseeded project. Verify the first hosted workflow run after the developer pushes.
 
 6. **Reviewer pass on the payment and manage-link code** (reviewer)
    - Run after items 1-4.
 
 ## Resume prompt
 
-> Read AGENTS.md, docs/PROGRESS.md and this file. Finish the deferred hardening items in order (captured-wins + reconciliation catch, pending-refund retries, /manage page with OTP fallback, marketing fail-closed gate, PHASE5_INTEGRATION in CI), then run the reviewer on the payment and manage-link code. Keep one writing subagent at a time.
+> Read AGENTS.md, docs/PROGRESS.md and docs/LAUNCH.md. Confirm which deferred items remain open. Prioritize payment ordering and reconciliation, pending-refund retries and the manage-link page. Preserve the existing local demo and keep external delivery disabled.
 
 ## Known constraints
 

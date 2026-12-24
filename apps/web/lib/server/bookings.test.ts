@@ -8,6 +8,8 @@ import {
   getBooking,
   rescheduleBooking,
   rescheduleMyAppointment,
+  changeBookingAtDesk,
+  deskMoveOptions,
   type ConfirmBookingRequest,
 } from "./bookings";
 
@@ -80,7 +82,10 @@ const context = vi.hoisted(() => ({ loadBookingContext: vi.fn() }));
 
 vi.mock("@/lib/server/booking-context", () => context);
 
-const coupons = vi.hoisted(() => ({ applyCouponToBooking: vi.fn(), redeemCouponAfterConfirm: vi.fn() }));
+const coupons = vi.hoisted(() => ({
+  applyCouponToBooking: vi.fn(),
+  redeemCouponAfterConfirm: vi.fn(),
+}));
 
 vi.mock("@/lib/server/coupons", () => coupons);
 
@@ -744,7 +749,10 @@ describe("rescheduleBooking", () => {
   it("maps an exclusion-constraint race to 409", async () => {
     withSlot();
     data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed() });
-    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "conflict" });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({
+      status: "ok",
+      data: "conflict",
+    });
 
     const result = await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW);
 
@@ -760,7 +768,10 @@ describe("rescheduleBooking", () => {
         status: "ok",
         data: confirmed({ startsAt: TARGET, blockedUntil: "2026-12-14T05:35:00.000Z" }),
       });
-    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "not_found" });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({
+      status: "ok",
+      data: "not_found",
+    });
 
     const moved = ok(await rescheduleBooking(HOLD_ID, TOKEN, { startsAt: TARGET }, NOW));
 
@@ -1025,6 +1036,83 @@ describe("cancelBooking", () => {
   });
 });
 
+describe("front desk booking changes", () => {
+  const owner = { role: "owner", staffId: "staff-owner" } as const;
+  const desk = { role: "receptionist", staffId: "desk" } as const;
+  const selection = { id: HOLD_ID, staffId: BARBER_ID, expectedStart: "2026-12-14T04:30:00.000Z" };
+  const confirmed = appointment({ status: "confirmed", customerId: CUSTOMER_ID });
+
+  beforeEach(() => data.findAppointmentById.mockResolvedValue({ status: "ok", data: confirmed }));
+
+  it("rejects barber reads and writes before accessing the appointment", async () => {
+    const actor = { role: "barber", staffId: BARBER_ID } as const;
+    for (const result of [
+      await deskMoveOptions(actor, selection, "2026-12-14", NOW),
+      await changeBookingAtDesk(actor, selection, { kind: "cancel" }, NOW),
+      await changeBookingAtDesk(actor, selection, { kind: "reschedule", startsAt: TARGET }, NOW),
+    ])
+      expect(result).toMatchObject({ status: "error", error: { code: "FORBIDDEN" } });
+    expect(data.findAppointmentById).not.toHaveBeenCalled();
+  });
+
+  it("offers slots for the original chair and snapshots, excluding the current time", async () => {
+    withSlot(BARBER_ID, [selection.expectedStart, TARGET]);
+    expect(ok(await deskMoveOptions(desk, selection, "2026-12-14", NOW))).toEqual([TARGET]);
+    expect(availability.buildAvailability).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ staffId: BARBER_ID }),
+      NOW,
+      expect.objectContaining({ durationMinutes: 30 }),
+    );
+  });
+
+  it("routes a move through the staff transaction without returning personal information", async () => {
+    withSlot();
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: confirmed })
+      .mockResolvedValue({ status: "ok", data: { ...confirmed, startsAt: TARGET } });
+    expect(
+      ok(await changeBookingAtDesk(desk, selection, { kind: "reschedule", startsAt: TARGET }, NOW)),
+    ).toEqual({ outcome: "moved", startsAt: TARGET });
+    expect(data.rescheduleAppointmentWithChangeNotices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        desk: { actorId: desk.staffId, staffId: BARBER_ID, expectedStart: selection.expectedStart },
+      }),
+    );
+    expect(data.insertAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("refuses changes to a time that has already moved", async () => {
+    expect(
+      await changeBookingAtDesk(
+        owner,
+        { ...selection, expectedStart: TARGET },
+        { kind: "cancel" },
+        NOW,
+      ),
+    ).toMatchObject({ status: "error", error: { code: "INVALID_TRANSITION" } });
+    expect(data.cancelAppointmentWithChangeNotices).not.toHaveBeenCalled();
+  });
+
+  it("retains the booking deadline and late-refund rules", async () => {
+    const late = new Date("2026-12-14T04:00:00Z");
+    expect(await deskMoveOptions(owner, selection, "2026-12-14", late)).toMatchObject({
+      status: "error",
+      error: { code: "RESCHEDULE_WINDOW_CLOSED" },
+    });
+    expect(ok(await changeBookingAtDesk(owner, selection, { kind: "cancel" }, late)).outcome).toBe(
+      "cancelled_late",
+    );
+    expect(data.cancelAppointmentWithChangeNotices).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cancelReason: "desk_cancelled_late",
+        desk: expect.objectContaining({ actorId: owner.staffId }),
+      }),
+    );
+    expect(payments.refundForCancellation).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("rescheduleMyAppointment", () => {
   function owned(overrides: Record<string, unknown> = {}) {
     return appointment({ status: "confirmed", customerId: CUSTOMER_ID, ...overrides });
@@ -1120,7 +1208,10 @@ describe("rescheduleMyAppointment", () => {
   it("maps an exclusion-constraint race to 409", async () => {
     withSlot();
     data.findAppointmentById.mockResolvedValue({ status: "ok", data: owned() });
-    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({ status: "ok", data: "conflict" });
+    data.rescheduleAppointmentWithChangeNotices.mockResolvedValue({
+      status: "ok",
+      data: "conflict",
+    });
 
     const result = await rescheduleMyAppointment(TOKEN, HOLD_ID, { startsAt: TARGET }, NOW);
 

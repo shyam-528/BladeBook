@@ -58,6 +58,12 @@ const RULES = {
     scope: "own-staff",
     label: "Check in, start, complete or no-show an appointment",
   },
+  "today.appointment_change": {
+    area: "today",
+    kind: "mutate",
+    roles: OWNER_DESK,
+    label: "Reschedule or cancel a confirmed booking",
+  },
   "today.phone_booking": {
     area: "today",
     kind: "mutate",
