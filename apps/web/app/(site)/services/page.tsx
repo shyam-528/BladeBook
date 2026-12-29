@@ -1,7 +1,13 @@
+import Image from "next/image";
+import { Ornament } from "@/components/site/shop-mark";
+import { ScrollControls } from "@/components/home/scroll-controls";
+import { BookingBanner } from "@/components/home/shop-intro";
+import { Message } from "@/lib/messages/customer";
+import { ServicesSection } from "@/components/site/catalogue-sections";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
-import { ServicesSection, ServicesSkeleton } from "@/components/services/services-list";
+import { ServicesSkeleton } from "@/components/services/services-list";
 import { t } from "@/lib/messages";
 import { pageMetadata } from "@/lib/seo";
 
@@ -11,28 +17,38 @@ export const metadata: Metadata = pageMetadata({
   path: "/services",
 });
 
-/**
- * Services page (docs/SPEC.md §9): every service with its category, price,
- * duration and a Book action. The catalogue streams in from the database
- * behind a Suspense boundary; the heading and intro render immediately.
- */
 export default function ServicesPage() {
   return (
-    <main
-      id="main-content"
-      tabIndex={-1}
-      className="mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-gutter py-12 sm:px-gutter-md sm:py-16 lg:px-gutter-lg"
-    >
-      <header className="flex flex-col gap-3">
-        <h1 className="font-heading text-h1 text-foreground sm:text-display">
-          {t("services.page.title")}
+    <main id="main-content" tabIndex={-1} className="services-page">
+      <div className="services-hero surface-dark">
+        <Image
+          src="/barber/beard.jpg"
+          alt=""
+          fill
+          sizes="100vw"
+          loading="eager"
+          fetchPriority="high"
+        />
+        <p className="shop-kicker">
+          <Message id="display.location" />
+        </p>
+        <h1>
+          <Message id="services.page.title" />
         </h1>
-        <p className="max-w-prose text-body text-muted-foreground">{t("services.page.intro")}</p>
-      </header>
-
-      <Suspense fallback={<ServicesSkeleton />}>
-        <ServicesSection />
-      </Suspense>
+        <Ornament />
+        <p className="sr-only">
+          <Message id="services.page.intro" />
+        </p>
+      </div>
+      <div className="menu-band home-band">
+        <div className="shop-wrap">
+          <Suspense fallback={<ServicesSkeleton />}>
+            <ServicesSection />
+          </Suspense>
+        </div>
+      </div>
+      <BookingBanner appointmentOnly />
+      <ScrollControls />
     </main>
   );
 }

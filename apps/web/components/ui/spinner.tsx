@@ -1,8 +1,10 @@
+"use client";
+
 import * as React from "react";
 import { LoaderCircle } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 
 type SpinnerProps = React.ComponentProps<"span"> & {
   /** Announced to assistive technology. Pass "" when visible text already says it. */
@@ -14,6 +16,7 @@ type SpinnerProps = React.ComponentProps<"span"> & {
  * once through role="status".
  */
 function Spinner({ className, label, ...props }: SpinnerProps) {
+  const t = useT();
   const resolvedLabel = label ?? t("common.loading");
   const announced = resolvedLabel.length > 0;
 

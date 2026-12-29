@@ -1,10 +1,22 @@
+"use client";
+
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { t } from "@/lib/messages";
+import { CustomerPage } from "@/components/site/customer-page";
+import { useT } from "@/lib/messages/customer";
 
 export default function NotFound() {
+  return (
+    <CustomerPage>
+      <NotFoundContent />
+    </CustomerPage>
+  );
+}
+
+function NotFoundContent() {
+  const t = useT();
   return (
     <main
       id="main-content"

@@ -28,6 +28,11 @@ describe("Site footer", () => {
       "href",
       "/services",
     );
+    expect(within(nav).getByRole("link", { name: "My bookings" })).toHaveAttribute(
+      "href",
+      "/my-bookings",
+    );
+    expect(within(nav).queryByRole("link", { name: "Barbers" })).not.toBeInTheDocument();
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
   });
 

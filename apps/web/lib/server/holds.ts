@@ -34,6 +34,7 @@ import { isUuid, parseInstant } from "@/lib/server/validation";
  */
 
 export interface CreateHoldRequest {
+  additionalServices?: string[];
   serviceId: string;
   startsAt: string;
   staffId?: string;
@@ -116,6 +117,7 @@ async function attemptHold(
       request.serviceId,
       new Date(startsAtMs - 2 * DAY_MS),
       new Date(startsAtMs + 2 * DAY_MS),
+      { additionalServices: request.additionalServices },
     );
 
     if (context.status === "error") {
@@ -204,13 +206,15 @@ async function attemptHold(
       return internalError();
     }
 
-    const snapshot = await insertAppointmentService({
-      appointmentId: inserted.id,
-      serviceId: service.id,
-      serviceName: service.name,
-      pricePaise: service.pricePaise,
-      durationMinutes: service.durationMinutes,
-    });
+    const appointmentId = inserted.id;
+    const lines = (context.data.services ?? [service]).map((line) => ({
+      appointmentId,
+      serviceId: line.id,
+      serviceName: line.name,
+      pricePaise: line.pricePaise,
+      durationMinutes: line.durationMinutes,
+    }));
+    const snapshot = await insertAppointmentService(lines);
 
     if (snapshot.status === "error") {
       // Do not leave a hold without its service snapshot.

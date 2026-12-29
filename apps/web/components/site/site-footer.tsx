@@ -1,6 +1,9 @@
-import Link from "next/link";
+"use client";
 
-import { t } from "@/lib/messages";
+import Link from "next/link";
+import { ShopMark } from "./shop-mark";
+
+import { useT, useShopText } from "@/lib/messages/customer";
 import { shop } from "@/lib/shop";
 import { policyLinks, siteNavLinks } from "@/lib/site-links";
 
@@ -10,13 +13,17 @@ import { policyLinks, siteNavLinks } from "@/lib/site-links";
  * with Cream text (16:1), so the focus ring switches to Brass.
  */
 export function SiteFooter() {
+  const t = useT();
+  const facts = useShopText();
   return (
-    <footer className="surface-dark border-t border-cream/20 bg-ink text-cream">
-      <div className="mx-auto grid w-full max-w-content gap-8 px-gutter py-10 sm:px-gutter-md lg:grid-cols-[1.5fr_1fr_1fr] lg:gap-12 lg:px-gutter-lg">
-        <div className="flex flex-col gap-3">
-          <p className="font-heading text-h2 text-cream">{shop.name}</p>
+    <footer className="shop-footer surface-dark">
+      <div className="shop-wrap footer-columns">
+        <div className="footer-info">
+          <p className="shop-wordmark">
+            <ShopMark />
+          </p>
           <address className="flex flex-col gap-1 text-small text-cream/80 not-italic">
-            <span>{shop.address}</span>
+            <span>{facts.address}</span>
             <a
               href={shop.phoneHref}
               className="inline-flex min-h-touch w-fit items-center underline-offset-4 hover:text-cream hover:underline"
@@ -30,9 +37,15 @@ export function SiteFooter() {
               {t("site.actions.whatsapp")}
             </a>
           </address>
+        </div>
+        <div className="footer-hours">
+          <h2>{t("display.hours")}</h2>
           <p className="text-small text-cream/80">
-            {t("site.footer.hours", { hours: shop.hours, closedDay: shop.closedDay })}
+            {t("site.footer.hours", { hours: facts.hours, closedDay: facts.closedDay })}
           </p>
+          <Link href="/book" className="classic-action">
+            {t("display.reserve")}
+          </Link>
         </div>
 
         <nav aria-label={t("site.footer.exploreLabel")} className="flex flex-col gap-3">
@@ -50,6 +63,14 @@ export function SiteFooter() {
                 </Link>
               </li>
             ))}
+            <li>
+              <Link
+                href="/my-bookings"
+                className="inline-flex min-h-touch items-center text-small text-cream/80 hover:underline"
+              >
+                {t("myBookings.title")}
+              </Link>
+            </li>
           </ul>
         </nav>
 
@@ -70,6 +91,12 @@ export function SiteFooter() {
             ))}
           </ul>
         </nav>
+      </div>
+      <div className="shop-wrap footer-tail">
+        <span>© {shop.name}</span>
+        <a href="https://www.pexels.com/" rel="noreferrer">
+          {t("display.credit")}
+        </a>
       </div>
     </footer>
   );

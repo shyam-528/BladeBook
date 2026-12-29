@@ -39,6 +39,7 @@ const ACTIVE_STATUSES = new Set(["confirmed", "checked_in", "in_service"]);
 const UNCONFIRMED_STATUSES = new Set(["held"]);
 
 export interface MyAppointmentServiceLine {
+  serviceId: string;
   name: string;
   pricePaise: number;
   durationMinutes: number;
@@ -146,6 +147,7 @@ export async function getMyAppointments(
   for (const line of lines.data) {
     const list = linesByAppointment.get(line.appointmentId) ?? [];
     list.push({
+      serviceId: line.serviceId,
       name: line.serviceName,
       pricePaise: line.pricePaise,
       durationMinutes: line.durationMinutes,

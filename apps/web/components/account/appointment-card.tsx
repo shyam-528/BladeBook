@@ -1,9 +1,12 @@
+"use client";
+
 import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
-import { t, type MessageKey } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
+import { t as english, type MessageKey } from "@/lib/messages";
 import { formatPaise } from "@/lib/money";
 import type { MyAppointment } from "@/lib/server/me";
 
@@ -17,7 +20,7 @@ const STATUS_KEYS: Record<string, MessageKey> = {
 };
 
 /** Catalogue label for a stored status; unknown statuses stay neutral. */
-export function statusLabel(status: string): string {
+export function statusLabel(status: string, t: typeof english = english): string {
   const key = STATUS_KEYS[status];
 
   return key === undefined ? t("myBookings.status.other") : t(key);
@@ -43,10 +46,22 @@ export function AppointmentCard({
   onReschedule,
   onCancel,
 }: AppointmentCardProps) {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
+  // Carry only public choices. A repeat has its own time, quote, consent and OTP.
+  const repeat = new URLSearchParams({ repeat: "1" });
+  if (
+    appointment.services.length &&
+    appointment.services.every((line) => line.serviceId && line.quantity === 1)
+  ) {
+    for (const line of appointment.services) repeat.append("service", line.serviceId);
+    repeat.set("staff", appointment.staffId);
+  }
   const serviceNames =
     appointment.services.length === 0
       ? t("myBookings.noServices")
-      : appointment.services.map((line) => line.name).join(", ");
+      : appointment.services.map((line) => catalogueLabel(line.name)).join(", ");
 
   return (
     <li className="flex flex-col gap-3 rounded-lg border border-border px-4 py-4">
@@ -54,22 +69,18 @@ export function AppointmentCard({
         <Badge
           variant={upcoming ? "brass" : appointment.status === "cancelled" ? "muted" : "default"}
         >
-          {statusLabel(appointment.status)}
+          {statusLabel(appointment.status, t)}
         </Badge>
         <p className="text-small font-medium text-foreground">
-          {formatDateInZone(appointment.startsAt, timeZone)} ·{" "}
-          {formatTimeInZone(appointment.startsAt, timeZone)}
+          {formatDateInZone(appointment.startsAt, timeZone, language)} ·{" "}
+          {formatTimeInZone(appointment.startsAt, timeZone, language)}
         </p>
       </div>
 
       <div className="flex flex-col gap-1 text-small">
         <p className="text-foreground">{serviceNames}</p>
         <p className="text-muted-foreground">
-          {[
-            appointment.staffName,
-            `${t("myBookings.duration", { minutes: appointment.durationMinutes })}`,
-            formatPaise(appointment.pricePaise),
-          ]
+          {[appointment.staffName, formatPaise(appointment.pricePaise)]
             .filter((part) => part !== null && part !== "")
             .join(" · ")}
         </p>
@@ -87,7 +98,7 @@ export function AppointmentCard({
       ) : (
         <div>
           <Button asChild variant="ghost" size="sm">
-            <Link href="/book">{t("myBookings.rebook")}</Link>
+            <Link href={"/book?" + repeat}>{t("myBookings.rebook")}</Link>
           </Button>
         </div>
       )}

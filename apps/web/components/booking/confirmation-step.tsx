@@ -7,7 +7,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import type { BookingDetails } from "@/lib/server/bookings";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import { formatPaise } from "@/lib/money";
 
 export interface ConfirmationStepProps {
@@ -31,6 +31,9 @@ export function ConfirmationStep({
   onBookAnother,
   headingRef,
 }: ConfirmationStepProps) {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
   return (
     <section className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -51,8 +54,10 @@ export function ConfirmationStep({
           <dd className="break-all font-mono text-caption">{booking.id}</dd>
         </div>
         <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">{formatDateInZone(booking.startsAt, timeZone)}</dt>
-          <dd>{formatTimeInZone(booking.startsAt, timeZone)}</dd>
+          <dt className="text-muted-foreground">
+            {formatDateInZone(booking.startsAt, timeZone, language)}
+          </dt>
+          <dd>{formatTimeInZone(booking.startsAt, timeZone, language)}</dd>
         </div>
         <div className="flex justify-between gap-4">
           <dt className="text-muted-foreground">
@@ -70,9 +75,12 @@ export function ConfirmationStep({
         </h3>
         <ul className="flex flex-col gap-1 text-small">
           {booking.services.map((line, index) => (
-            <li key={`${line.name}-${index}`} className="flex justify-between gap-4">
+            <li
+              key={`${catalogueLabel(line.name)}-${index}`}
+              className="flex justify-between gap-4"
+            >
               <span>
-                {line.name}
+                {catalogueLabel(line.name)}
                 {line.quantity > 1 ? ` ×${line.quantity}` : ""}
               </span>
               <span className="tabular-nums">{formatPaise(line.pricePaise * line.quantity)}</span>

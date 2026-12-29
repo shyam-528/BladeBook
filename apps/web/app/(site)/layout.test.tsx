@@ -1,8 +1,11 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import SiteLayout from "./layout";
 import Home from "./page";
+
+// Vitest does not run the Next.js build-time font transform.
+vi.mock("next/font/local", () => ({ default: () => ({ variable: "font-prata" }) }));
 
 function renderLayout() {
   return render(

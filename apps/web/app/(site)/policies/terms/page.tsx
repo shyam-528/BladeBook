@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 
 import { PolicyPage, PolicySection } from "@/components/site/policy-page";
@@ -25,29 +26,29 @@ export default function TermsOfServicePage() {
       currentHref="/policies/terms"
     >
       <PolicySection headingKey="site.policies.terms.shop.heading">
-        <p>{t("site.policies.terms.shop.body")}</p>
+        <p>{<Message id="site.policies.terms.shop.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.booking.heading">
-        <p>{t("site.policies.terms.booking.body")}</p>
-        <p>{t("site.policies.terms.booking.contact")}</p>
+        <p>{<Message id="site.policies.terms.booking.body" />}</p>
+        <p>{<Message id="site.policies.terms.booking.contact" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.prices.heading">
-        <p>{t("site.policies.terms.prices.body")}</p>
-        <p>{t("site.policies.terms.prices.payment")}</p>
+        <p>{<Message id="site.policies.terms.prices.body" />}</p>
+        <p>{<Message id="site.policies.terms.prices.payment" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.changes.heading">
-        <p>{t("site.policies.terms.changes.body")}</p>
+        <p>{<Message id="site.policies.terms.changes.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.messages.heading">
-        <p>{t("site.policies.terms.messages.body")}</p>
+        <p>{<Message id="site.policies.terms.messages.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.content.heading">
-        <p>{t("site.policies.terms.content.body")}</p>
+        <p>{<Message id="site.policies.terms.content.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.liability.heading">
@@ -59,7 +60,7 @@ export default function TermsOfServicePage() {
       </PolicySection>
 
       <PolicySection headingKey="site.policies.terms.updates.heading">
-        <p>{t("site.policies.terms.updates.body")}</p>
+        <p>{<Message id="site.policies.terms.updates.body" />}</p>
       </PolicySection>
     </PolicyPage>
   );

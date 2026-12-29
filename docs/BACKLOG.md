@@ -4,10 +4,12 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 
 ## Phase 8 - Local-only decision
 
-- Track the ten HoneyGlow improvements in [the Phase 8 sequence](PHASES.md#honeyglow-local-improvement-sequence). Work through one group at a time. 8A covers the homepage queue link and front desk appointment changes.
+- Track the ten HoneyGlow improvements in [the Phase 8 sequence](PHASES.md#honeyglow-local-improvement-sequence). Work through one group at a time. 8A through 8C are implemented locally. 8D is next after approval.
+- 8C offers a call link when no openings are available. A public waitlist sign-up covering all services in a single visit still needs a flow and consent review. The current waitlist supports individual services.
 
+- Measure performance on the intended host. Three local production Lighthouse mobile runs scored 86, 100 and 99, so verify consistency before launch.
 - No approved production OTP sender. Implement a provider-backed, purpose-specific delivery path with approved templates, delivery failure tests and verified privacy controls. Until then, keep the production OTP and readiness 503 responses. Development fake codes continue to work.
-- Verify the updated CI on GitHub after the developer pushes. Hosted deployment, real payment test mode, proxy configuration, alerts, hosted backup and restore, staff rehearsal and a customer pilot are outstanding. See [launch gates](LAUNCH.md) and [runbook](RUNBOOK.md).
+- Verify CI when the developer pushes. The previous [8A GitHub run](https://github.com/shyam-528/BladeBook/actions/runs/51532058643) reported React effect and ref lint failures on Linux despite passing local Windows lint. Hosted deployment, real payment test mode, proxy configuration, alerts, hosted backup and restore, staff rehearsal and a customer pilot are outstanding. See [launch gates](LAUNCH.md) and [runbook](RUNBOOK.md).
 - Review dependency and action updates, script policy, payload retention, purge scheduling and concurrent OTP attempt accounting before release. Do not enable online payments until payment ordering, refund retries and operational settlement are resolved.
 
 ## Deferred from Phase 1
@@ -15,7 +17,7 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 - Hosting provider decision (must permit commercial use; check current plan limits) - Phase 8.
 - Real logo and shop photos with consent; docs/SHOP.md currently says to use random ones. No invented photos will be used; clearly marked placeholders only - Phase 2 / when the owner supplies assets.
 - Custom domain - Phase 8.
-- Tamil translation of interface text (keep text in a message catalogue now, translate later) - Phase 2+.
+- The customer interface supports English and Tamil as of 8B. Review the translations with a Tamil-speaking shop representative before release, especially consent and policy text. Staff tools, external templates and translations of new owner-written content remain separate.
 - Hosted Supabase project; Phase 1 develops against the local Supabase stack (Docker).
 - Initialize the git repository and push to GitHub so CI runs (developer step).
 

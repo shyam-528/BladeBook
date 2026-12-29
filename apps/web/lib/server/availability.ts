@@ -1,3 +1,4 @@
+import { addDays } from "@/lib/datetime";
 import {
   assignBarber,
   combineSlots,
@@ -10,7 +11,7 @@ import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { releaseExpiredHolds } from "@/lib/server/hold-expiry";
 
 /**
- * Availability for one service over one day or a short date range.
+ * Availability for one or more services over one day or a short date range.
  *
  * Everything is decided on the server from database rows: the service's
  * duration and price, staff skills, working hours, time off, holidays,
@@ -19,6 +20,7 @@ import { releaseExpiredHolds } from "@/lib/server/hold-expiry";
  */
 
 export interface AvailabilityRequest {
+  additionalServices?: string[];
   service: string;
   from: string;
   to: string;
@@ -87,13 +89,52 @@ export async function getAvailability(
   await releaseExpiredHolds(now);
 
   const range = paddedRange(request.from, request.to);
-  const context = await loadBookingContext(request.service, range.start, range.end);
+  const context = await loadBookingContext(request.service, range.start, range.end, {
+    additionalServices: request.additionalServices,
+  });
 
   if (context.status === "error") {
     return context;
   }
 
   return buildAvailability(context.data, request, now);
+}
+
+export interface NextAvailability {
+  service: AvailabilityServiceInfo;
+  timeZone: string;
+  eligibleStaffIds: string[];
+  next: AnyBarberSlot | null;
+}
+
+/** A live preview needs no writes. The slot engine already ignores expired holds.
+ * Load one set of rows, then stop generating days as soon as we find an opening. */
+export async function getNextAvailability(
+  request: AvailabilityRequest,
+  now: Date,
+): Promise<ServiceResult<NextAvailability>> {
+  const range = paddedRange(request.from, request.to);
+  const context = await loadBookingContext(request.service, range.start, range.end, {
+    additionalServices: request.additionalServices,
+  });
+  if (context.status === "error") return context;
+  for (let day = request.from; day <= request.to; day = addDays(day, 1)) {
+    const result = buildAvailability(context.data, { ...request, from: day, to: day }, now);
+    if (result.status === "error") return result;
+    const { service, timeZone, barbers, anyBarber } = result.data;
+    if (anyBarber.length || !barbers.length || day === request.to) {
+      return {
+        status: "ok",
+        data: {
+          service,
+          timeZone,
+          eligibleStaffIds: barbers.map((b) => b.staffId),
+          next: anyBarber[0] ?? null,
+        },
+      };
+    }
+  }
+  return { status: "error", error: serviceError("VALIDATION_ERROR", "Invalid date range.", 400) };
 }
 
 /**
@@ -189,7 +230,8 @@ function computeBarberSlotSets(
   const staff = qualifiedStaff(
     context,
     staffId,
-    overrides.requiredServiceIds ?? [context.service.id],
+    overrides.requiredServiceIds ??
+      context.services?.map((line) => line.id) ?? [context.service.id],
   );
 
   if (staffId !== undefined && staff.length === 0) {

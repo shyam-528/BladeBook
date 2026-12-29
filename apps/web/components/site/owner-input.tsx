@@ -1,4 +1,7 @@
-import { t, type MessageKey } from "@/lib/messages";
+"use client";
+
+import { useT } from "@/lib/messages/customer";
+import { type MessageKey } from "@/lib/messages";
 import { shop } from "@/lib/shop";
 
 /**
@@ -30,6 +33,7 @@ export interface OwnerInputProps {
  * draft in development and test, an honest contact note in production.
  */
 export function OwnerInput({ messageKey, nodeEnv }: OwnerInputProps) {
+  const t = useT();
   const text = t(messageKey);
 
   if (nodeEnv !== "production" || !hasOwnerInput(text)) {

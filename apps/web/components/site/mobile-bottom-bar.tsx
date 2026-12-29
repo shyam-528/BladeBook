@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 import { shop } from "@/lib/shop";
 
 /**
@@ -19,6 +19,7 @@ import { shop } from "@/lib/shop";
  * own sticky step bar, and two stacked bottom bars would cover the fields.
  */
 export function MobileBottomBar() {
+  const t = useT();
   const pathname = usePathname();
 
   if (pathname?.startsWith("/book")) {
@@ -28,7 +29,7 @@ export function MobileBottomBar() {
   return (
     <nav
       aria-label={t("site.bottomBar.label")}
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-white shadow-[0_-3px_16px_#17140f0a] pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       <div className="mx-auto grid h-bottom-bar w-full max-w-content grid-cols-3 items-center gap-2 px-gutter">
         <Button asChild size="sm" className="w-full flex-col gap-0.5 px-1">

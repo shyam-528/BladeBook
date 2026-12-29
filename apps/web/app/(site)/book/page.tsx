@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -37,9 +38,9 @@ export default function BookPage({ searchParams }: PageProps<"/book">) {
     >
       <header className="flex flex-col gap-2">
         <h1 className="font-heading text-h1 text-foreground sm:text-display">
-          {t("booking.title")}
+          {<Message id="booking.title" />}
         </h1>
-        <p className="text-body text-muted-foreground">{t("booking.intro")}</p>
+        <p className="text-body text-muted-foreground">{<Message id="booking.intro" />}</p>
       </header>
 
       <Suspense fallback={<BookingSkeleton />}>
@@ -60,7 +61,8 @@ async function BookingSection({
   // clock. This is the documented [dynamic] pattern, and this section is
   // already inside the page's Suspense boundary.
   await connection();
-  const preselectedSlug = typeof params.service === "string" ? params.service : undefined;
+  const requested = typeof params.service === "string" ? [params.service] : (params.service ?? []);
+  const staffId = typeof params.staff === "string" ? params.staff : undefined;
   const [servicesResult, staffResult] = await Promise.all([
     getServiceCatalogue(),
     getStaffCatalogue(),
@@ -77,7 +79,11 @@ async function BookingSection({
       staff={staff}
       timeZone={timeZone}
       today={todayKey(timeZone)}
-      {...(preselectedSlug === undefined ? {} : { preselectedSlug })}
+      key={JSON.stringify([requested, staffId, params.date, params.repeat])}
+      preferredDate={typeof params.date === "string" ? params.date : undefined}
+      preselectedServices={requested}
+      preferredStaffId={staffId}
+      repeat={params.repeat === "1"}
       catalogueError={servicesResult.status === "error" || staffResult.status === "error"}
     />
   );

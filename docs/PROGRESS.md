@@ -1,6 +1,64 @@
 # Progress
 
-Phase 8A is ready for review, local only. Stop for developer approval before 8B. No production release or soft launch.
+Phase 8C is ready for local review. The developer approved 8B. Stop for approval before 8D. No production release or soft launch.
+
+## GitHub handoff · 29 December 2026
+
+[Resume Phase 8C on another computer](HANDOFF-8C.md). The final local build and 2,573 unit and component tests passed. The 17 database integration tests remained gated. Review GitHub Actions separately. Approval for 8D is pending.
+
+## Compact booking list during 8C review (2026-12-29)
+
+- The first booking step shows four choices and a bilingual **See more** toggle. Collapsing preserves selected services. The separate Services page retains all 12 cards.
+- Typecheck, lint, 21 booking component tests and 25 focused Chromium tests passed. Checked English at 360 px and Tamil at 320 px.
+
+## Bookable demo catalogue during 8C review (2026-12-29)
+
+- Replaced the display-only menu with ten additional database services assigned to the local demo barber. All 12 now use the same booking, pricing and availability logic. [Setup and temporary durations](PROJECT-HANDOFF.md#local-demo-services) are documented. The guarded supplement inserted ten rows, then zero on repeat. No database reset or schema migration.
+- Homepage service choices show the price. Service durations and the next opening appear on the booking page. Business hours and existing appointment dates remain visible.
+- Lint, typecheck, 2,571 unit and component tests and all 47 public Chromium tests passed. The 17 gated database tests were skipped. At 360 px Tamil booking showed the Head Massage duration while Services showed no timings. A separate browser pass followed all 12 links to calendars with available slots, checked the combined Head Massage and Hair Wash quote and made zero API writes.
+
+## Service prices and gallery during 8C review (2026-12-29)
+
+- The local development menu shows 12 cards with line icons, names and prices. The ten additional prices were approved for display in the demo only. The two published services remain bookable. Timing stays in appointment selection and booking. No database changes.
+- Seven existing Pexels photos illustrate the custom Gallery carousel in English and Tamil. Visitors can drag, swipe, select a card, use the keyboard or enlarge the center photo. Consented work photos remain separate. See [the implementation and registry notes](PROJECT-HANDOFF.md#storefront-reference-update).
+- Both React Bits registry definitions are configured. The official install stopped because the license variable was unavailable. The developer subsequently supplied the motion reference for this independent implementation.
+- Lint, typecheck, 2,573 unit and component tests and 46 public Chromium tests passed. The 17 gated database tests were skipped. Confirmed slide movement and checked both pages at 320 px in Tamil with no horizontal overflow.
+
+## Services revision during 8C review (2026-12-29)
+
+- Removed the public Barbers directory from navigation, the footer, the homepage and the sitemap. Old `/barbers` bookmarks redirect to [Services](http://127.0.0.1:3000/services). The booking flow still offers qualified barbers.
+- Followed the second recording with a full-width photo header, centered service cards and a dark appointment banner. The catalogue shows published services only. Prices, durations and next openings still come from the server. No migration or changes to the demo data.
+- Lint, typecheck and 2,571 unit and component tests passed. The 17 gated database tests were skipped. All 44 public Chromium tests passed, including the redirect, Tamil navigation, service preselection and booking without an automatic hold.
+
+## Storefront revision requested during 8C review (2026-12-29)
+
+- Updated the public layout to follow the supplied desktop screen recording. The photo slider supports buttons, keyboard controls and touch. The desktop header stays visible while scrolling. The mobile action bar and Tamil switch remain available.
+- The appointment panel reads published services and qualified barbers. The next opening, total and duration come from the existing API. Selecting **Choose a time** opens that day’s calendar and checks times again. No hold is created by the shortcut.
+- Added dedicated public styles, a locally bundled display typeface and decorative photos with [source details](PROJECT-HANDOFF.md#storefront-reference-update). The demo uses initials for missing barber portraits and clear empty states for missing gallery photos and reviews. No database changes, live messaging, payment changes or new phase.
+- The production build, lint, typecheck, 2,574 unit and component tests and 47 public Chromium tests passed. The 17 gated database tests were skipped in this UI run. After a final wordmark spacing adjustment, all 13 home and language checks passed again.
+- The homepage fit nine viewport widths from 320 to 1440 pixels in English and Tamil. A local mobile Lighthouse run on the production build scored 91 for performance, 100 for accessibility and 100 for SEO. These are local measurements.
+
+## Phase 8C - Live openings, combined services and repeat visits (2026-12-29)
+
+- Implemented improvements 2, 3 and 4. Seven of ten improvements are now implemented locally. The next group covers staff cash and UPI collection records.
+- The service and barber cards and the booking summary show current openings in English and Tamil. Continue starts on the earliest available date. A preview never reserves the chair.
+- The server quotes all selected services, checks that one barber can perform them all, saves separate line items and blocks the combined time plus one cleanup buffer. The hold and fresh confirmation recheck the selection. No migration or data reset is required.
+- **Book again** uses the previous service IDs and barber when available. The customer reviews current terms, chooses a new time and gives fresh consent. An unavailable service requires a new selection. Rescheduling checks the entire visit.
+- Windows lint, typecheck and 2,570 unit and component tests passed. All 17 gated database integration tests ran separately and passed, as did all 18 SQL suites. No migration was needed because `appointment_services` already stores multiple lines and the existing exclusion constraint covers `blocked_until`.
+- All 59 Chromium tests passed with retries disabled on the separate Supabase project. The first run reached the three-request OTP limit. The final scenarios use one OTP for a single booking and two for the combined booking and account sign-in. The combined case confirms ₹320 for 50 minutes, moves the appointment, cancels it, then checks that **Book again** preselects the two services and barber without placing a hold. The limit is unchanged.
+- The production build generated 65 pages. A mobile Lighthouse check on the local production homepage scored 99 for performance, 100 for accessibility and 100 for SEO. Largest Contentful Paint was 0.9 s and cumulative layout shift was 0. Lighthouse flagged the page and request cache policies as preventing back/forward caching. Keep live availability uncached and recheck performance on the intended host.
+- Checked the English and Tamil combined selection at 360 px. The admin acceptance setup can open Tuesday in the disposable project. The original demo has no active Tuesday hours, in line with the shop’s weekly closure.
+- Stopped the disposable project and restored the development server at http://127.0.0.1:3000. The home, booking, admin login, readiness and live quote routes returned HTTP 200. Readiness was true. The original demo returned ₹320 for 50 minutes plus a single five-minute buffer. No booking was placed in the original demo during this check.
+
+## Phase 8B - Public storefront and Tamil (2026-12-29)
+
+- Implemented improvements 5 and 6. The public site has a new illustrated hero, mobile menu, reusable service cards that preselect the service, refreshed barber profiles, gallery styling, keyboard controls and reduced-motion support.
+- English is the default. Choosing தமிழ் or English changes the public pages, booking flow, account, queue, feedback and policy drafts in place. The browser remembers a language code. Client components hydrate using the server's English snapshot before applying the preference. Admin and outbound messages are unchanged.
+- Only known menu labels are translated. Keep owner-entered names, descriptions and photos as supplied. Review Tamil and policy wording with the shop before launch. Keep real OTP and hosting on hold.
+- No database change. Server reads, booking IDs, pricing, availability, payment checks and consent rules are unchanged. Ran database checks against an isolated local Supabase project.
+- On a separate test project, 18 SQL suites, 17 database integration tests and 58 Chromium tests passed with browser retries disabled. Both homepage and language test files then passed twice more. These include 360 px layout, keyboard navigation, Tamil across reloads, continued booking after a language switch, and English staff sign-in.
+- Local lint, typecheck and all 2,558 unit and component tests passed. After the layout change, 40 read-only Playwright checks passed on the existing demo. The home, booking, admin sign-in and readiness routes all returned HTTP 200 with readiness true. The first production build exposed a route dependency in the root provider. Moving language selection into the public layout and shared fallback screens restored the static build (64 pages). Lighthouse 13.8.0 mobile on the local production homepage recorded performance 86, 100 and 99 (median 99), accessibility 100 and SEO 100 in each run, LCP 0.9 s and CLS 0. The first run missed the performance target of 90. Recheck on the intended host before launch.
+- The developer approved 8B and requested 8C.
 
 ## Phase 8A - Walk-ins and appointment changes (2026-12-24)
 
@@ -8,7 +66,7 @@ Phase 8A is ready for review, local only. Stop for developer approval before 8B.
 - Staff identity comes from the verified session. Server-side slot selection uses the original service snapshots and excludes the appointment being moved. The database checks staff status, chair and original start under lock and records the staff audit with the update and change notices. Existing waitlist and refund handling continues after the transaction.
 - Applied only `20261228090000_desk_booking_changes.sql` to the local demo. Verified 35 migrations and unchanged counts for appointments, staff, customers and services. No reset or reseed of the original demo.
 - Verified lint, typecheck, production build (64 static pages), 2,555 unit tests, 17 integration tests on a fresh database, 18 SQL suites and the synthetic restore drill. All 56 Chromium tests passed with one worker and zero retries, including a 360 px booking move, dismissal of a cancellation, confirmed cancellation and reload. The original demo answered health readiness, home, queue, booking and admin sign-in checks.
-- Remaining work includes the other eight improvements and [launch risks](LAUNCH.md). 8B covers the storefront redesign and English/Tamil switching.
+- At this checkpoint, remaining work included the other eight improvements and [launch risks](LAUNCH.md). 8B covers the storefront redesign and English/Tamil switching.
 
 ## Phase 8 - Initial testing and launch baseline (2026-12-24)
 
@@ -73,7 +131,7 @@ Acceptance (PHASES.md): opted-out customers get no marketing; quiet hours and ca
 
 - The original demo has 35 migrations. The approved seed was loaded once into the empty database. Start Docker Desktop, run `pnpm db:start` and then `pnpm dev` after a restart. No reset or repeat seed is needed.
 - Open Manage → Inventory and Insights → Shop reports as the owner. See the Phase 7 follow-up in `docs/BACKLOG.md` for outstanding integrations and owner inputs.
-- Review Phase 8A, then wait for approval before 8B. Keep work local until the developer changes that decision.
+- Review Phase 8C and wait for approval before 8D. Keep work local until the developer changes that decision.
 
 ## Earlier Phase 5 review and deferral history
 

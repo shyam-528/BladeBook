@@ -27,7 +27,8 @@ import {
 } from "../apps/web/lib/domain/seed-guard.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const seedFile = path.join(repoRoot, "supabase", "seed.sql");
+const servicesOnly = process.argv.includes("--services-only");
+const seedFiles = servicesOnly ? ["demo-services.sql"] : ["seed.sql", "demo-services.sql"];
 const configFile = path.join(repoRoot, "supabase", "config.toml");
 
 /** @returns {Promise<string>} the local database container name */
@@ -56,8 +57,8 @@ try {
   throw error;
 }
 
-const [sql, container] = await Promise.all([
-  readFile(seedFile, "utf8"),
+const [scripts, container] = await Promise.all([
+  Promise.all(seedFiles.map((file) => readFile(path.join(repoRoot, "supabase", file), "utf8"))),
   localDatabaseContainer(),
 ]);
 
@@ -91,7 +92,7 @@ child.stdin.on("error", (error) => {
     console.error(`seed: could not write to psql: ${error.message}`);
   }
 });
-child.stdin.end(sql);
+child.stdin.end(scripts.join("\n"));
 
 const exitCode = await new Promise((resolve) => {
   child.on("close", (code) => resolve(code ?? 1));
@@ -104,4 +105,4 @@ const exitCode = await new Promise((resolve) => {
 if (exitCode !== 0) {
   fail(`seed failed with exit code ${exitCode}`);
 }
-console.log("seed: demo data loaded into the local database");
+console.log(servicesOnly ? "Local demo services checked" : "Local demo data loaded");

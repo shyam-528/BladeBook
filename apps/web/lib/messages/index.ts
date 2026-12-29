@@ -1,14 +1,6 @@
 import { en } from "./en";
 
-/**
- * Message catalogue loader.
- *
- * English is the only catalogue for now. To add Tamil later:
- *   1. Create ./ta.ts whose object satisfies `Messages`.
- *   2. Register it in `catalogues` below.
- *   3. Wrap Tamil UI in an element with lang="ta"; the font stack already
- *      falls back to Noto Sans Tamil.
- */
+/** Shared formatter. Customer language selection is scoped to the public layout. */
 export { en };
 
 /** Widens the literal English strings to `string` so translations can differ. */
@@ -27,17 +19,10 @@ export type MessageKey = LeafPaths<Messages>;
 
 export type MessageValues = Record<string, string | number>;
 
-/** Every locale registered for the app. Tamil will be added here later. */
-export const catalogues = { en } satisfies Record<string, Messages>;
+export type CustomerMessages = Omit<Messages, "admin" | "dev">;
+export const messages: Messages = en;
 
-export type Locale = keyof typeof catalogues;
-
-export const defaultLocale: Locale = "en";
-
-/** The catalogue currently used by `t()`. */
-export const messages: Messages = catalogues[defaultLocale];
-
-function resolve(catalogue: Messages, key: string): string | undefined {
+function resolve(catalogue: CustomerMessages, key: string): string | undefined {
   let current: unknown = catalogue;
 
   for (const part of key.split(".")) {
@@ -55,7 +40,11 @@ function resolve(catalogue: Messages, key: string): string | undefined {
  * A missing key returns the key itself (and warns outside production) so the
  * UI never renders an empty string.
  */
-export function translate(catalogue: Messages, key: MessageKey, values?: MessageValues): string {
+export function translate(
+  catalogue: CustomerMessages,
+  key: MessageKey,
+  values?: MessageValues,
+): string {
   const template = resolve(catalogue, key);
 
   if (template === undefined) {
@@ -75,7 +64,7 @@ export function translate(catalogue: Messages, key: MessageKey, values?: Message
   });
 }
 
-/** Shorthand for the active (currently English) catalogue. */
+/** Default English for metadata, server functions and the staff dashboard. */
 export function t(key: MessageKey, values?: MessageValues): string {
   return translate(messages, key, values);
 }

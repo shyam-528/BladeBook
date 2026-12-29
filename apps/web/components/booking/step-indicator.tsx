@@ -1,7 +1,9 @@
+"use client";
+
 import { Check } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 
 /** Steps of the booking flow; 4 is the confirmation screen. */
 export type BookingStep = 1 | 2 | 3 | 4;
@@ -13,6 +15,7 @@ const STEP_KEYS = ["booking.steps.service", "booking.steps.time", "booking.steps
  * `aria-current="step"` and the text "Step 2 of 3", never dots alone.
  */
 export function StepIndicator({ step }: { step: BookingStep }) {
+  const t = useT();
   const visibleStep = Math.min(step, 3);
 
   return (

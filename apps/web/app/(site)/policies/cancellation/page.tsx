@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 
 import { PolicyPage, PolicySection } from "@/components/site/policy-page";
@@ -26,12 +27,12 @@ export default function CancellationPolicyPage() {
       currentHref="/policies/cancellation"
     >
       <PolicySection headingKey="site.policies.cancellation.free.heading">
-        <p>{t("site.policies.cancellation.free.body")}</p>
+        <p>{<Message id="site.policies.cancellation.free.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.cancellation.how.heading">
-        <p>{t("site.policies.cancellation.how.link")}</p>
-        <p>{t("site.policies.cancellation.how.phone")}</p>
+        <p>{<Message id="site.policies.cancellation.how.link" />}</p>
+        <p>{<Message id="site.policies.cancellation.how.phone" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.cancellation.late.heading">
@@ -47,7 +48,7 @@ export default function CancellationPolicyPage() {
       </PolicySection>
 
       <PolicySection headingKey="site.policies.cancellation.payment.heading">
-        <p>{t("site.policies.cancellation.payment.body")}</p>
+        <p>{<Message id="site.policies.cancellation.payment.body" />}</p>
       </PolicySection>
     </PolicyPage>
   );

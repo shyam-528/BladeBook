@@ -146,6 +146,7 @@ export async function listCustomerAppointments(
 }
 
 export interface AppointmentServiceLineRecord {
+  serviceId: string;
   appointmentId: string;
   serviceName: string;
   pricePaise: number;
@@ -155,6 +156,7 @@ export interface AppointmentServiceLineRecord {
 
 type AppointmentServiceLineRow = {
   appointment_id: string;
+  service_id: string;
   service_name: string;
   price_paise: number;
   duration_minutes: number;
@@ -178,7 +180,7 @@ export async function listAppointmentServiceLines(
   try {
     const { data, error } = await admin
       .from("appointment_services")
-      .select("appointment_id, service_name, price_paise, duration_minutes, quantity")
+      .select("appointment_id, service_id, service_name, price_paise, duration_minutes, quantity")
       .in("appointment_id", [...appointmentIds])
       .order("created_at", { ascending: true });
 
@@ -189,6 +191,7 @@ export async function listAppointmentServiceLines(
     return ok(
       ((data ?? []) as AppointmentServiceLineRow[]).map((row) => ({
         appointmentId: row.appointment_id,
+        serviceId: row.service_id,
         serviceName: row.service_name,
         pricePaise: row.price_paise,
         durationMinutes: row.duration_minutes,

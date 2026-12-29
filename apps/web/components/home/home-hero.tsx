@@ -1,60 +1,122 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
+import { useT } from "@/lib/messages/customer";
 
-import { Button } from "@/components/ui/button";
-import { t } from "@/lib/messages";
-import { cn } from "@/lib/utils";
+const slides = [
+  { picture: "cut", title: "home.hero.title" },
+  { picture: "beard", title: "display.beard" },
+  { picture: "finish", title: "display.finish" },
+] as const;
 
-export interface HomeHeroProps {
-  /** NODE_ENV of the running process, for development-only placeholders. */
-  nodeEnv: string | undefined;
-}
-
-/**
- * Hero: the two ways in (book or walk in) plus verified hours, on an Ink
- * surface. No shop photo exists yet, so outside production a clearly marked
- * placeholder stands in; production keeps the typographic hero only
- * (docs/UX-JOURNEYS.md §3.1, §8.2).
- */
-export function HomeHero({ nodeEnv }: HomeHeroProps) {
-  const showPhotoPlaceholder = nodeEnv !== "production";
-
+export function HomeHero() {
+  const t = useT();
+  const [current, show] = useState(0);
+  // Only download additional photography when a visitor approaches the controls.
+  const [ready, loadSlides] = useState(false);
+  const prepare = () => loadSlides(true);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  function move(by: number) {
+    prepare();
+    show((index) => (index + by + slides.length) % slides.length);
+  }
   return (
-    <section aria-labelledby="home-hero-heading" className="surface-dark bg-ink text-cream">
-      <div
-        className={cn(
-          "mx-auto grid w-full max-w-content gap-8 px-gutter py-12 sm:px-gutter-md sm:py-16 lg:px-gutter-lg lg:py-24",
-          showPhotoPlaceholder && "lg:grid-cols-[1.15fr_1fr] lg:items-center lg:gap-12",
-        )}
-      >
-        <div className="flex flex-col items-start gap-4">
-          <p className="text-caption font-medium tracking-[0.2em] text-brass uppercase">
-            {t("home.hero.eyebrow")}
-          </p>
-          <h1 id="home-hero-heading" className="font-heading text-h1 text-cream sm:text-display">
-            {t("home.hero.title")}
-          </h1>
-          <p className="max-w-prose text-body text-cream/80">{t("home.hero.intro")}</p>
-          <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-            <Button asChild size="lg" className="focus-visible:outline-ring-on-dark">
-              <Link href="/book">{t("home.hero.bookCta")}</Link>
-            </Button>
-            <Button
-              asChild
-              size="lg"
-              variant="outline"
-              className="border-cream bg-transparent text-cream hover:bg-cream/10 hover:text-cream active:bg-cream/15 focus-visible:outline-ring-on-dark"
+    <section
+      className="shop-hero surface-dark"
+      aria-labelledby="home-hero-heading"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft") move(-1);
+        if (event.key === "ArrowRight") move(1);
+      }}
+      onTouchStart={(event) => {
+        prepare();
+        const point = event.touches[0];
+        start.current =
+          point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null;
+      }}
+      onTouchEnd={(event) => {
+        const point = event.changedTouches[0],
+          origin = start.current;
+        start.current = null;
+        if (!point || !origin) return;
+        const dx = point.clientX - origin.x;
+        if (Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(point.clientY - origin.y) * 1.5)
+          move(dx < 0 ? 1 : -1);
+      }}
+    >
+      {slides.map(
+        ({ picture }, index) =>
+          (index === 0 || ready || current === index) && (
+            <div
+              key={picture}
+              aria-hidden="true"
+              data-active={current === index}
+              className={"hero-image shot-" + picture}
             >
-              <Link href="/queue">{t("home.hero.queueCta")}</Link>
-            </Button>
+              <Image
+                src={"/barber/" + picture + ".jpg"}
+                alt=""
+                fill
+                sizes="(max-width: 700px) 100vw, 120vw"
+                loading={index === 0 ? "eager" : "lazy"}
+                fetchPriority={index === 0 ? "high" : "low"}
+              />
+            </div>
+          ),
+      )}
+      <div className="shop-wrap hero-body">
+        <div className="hero-copy">
+          <p className="shop-kicker">{t("home.hero.eyebrow")}</p>
+          <h1 aria-live="polite" id="home-hero-heading" className="salon-title">
+            <span key={current}>{t(slides[current]?.title ?? "home.hero.title")}</span>
+          </h1>
+          <div className="hero-description">
+            <p>{t("home.hero.intro")}</p>
+            <p>{t("home.hero.hours")}</p>
           </div>
-          <p className="text-small text-cream/80">{t("home.hero.hours")}</p>
+          <div className="hero-actions">
+            <Link className="classic-action" href="/book">
+              {t("home.hero.bookCta")}
+            </Link>
+            <Link className="queue-action" href="/queue">
+              {t("home.hero.queueCta")}
+            </Link>
+          </div>
         </div>
-
-        {showPhotoPlaceholder ? (
-          <div className="flex min-h-40 items-center justify-center rounded-lg border border-dashed border-cream/40 bg-cream/5 p-4 text-center text-caption text-cream/70 lg:min-h-64">
-            {t("home.hero.photoPlaceholder")}
-          </div>
-        ) : null}
+      </div>
+      <button
+        onPointerEnter={prepare}
+        onFocus={prepare}
+        className="hero-arrow prev"
+        type="button"
+        aria-label={t("display.previous")}
+        onClick={() => move(-1)}
+      >
+        <ChevronLeft aria-hidden="true" />
+      </button>
+      <button
+        onPointerEnter={prepare}
+        onFocus={prepare}
+        className="hero-arrow next"
+        type="button"
+        aria-label={t("display.next")}
+        onClick={() => move(1)}
+      >
+        <ChevronRight aria-hidden="true" />
+      </button>
+      <div className="hero-pages" onPointerEnter={prepare} onFocus={prepare}>
+        {slides.map(({ picture }, i) => (
+          <button
+            key={picture}
+            type="button"
+            aria-label={t("display.slide", { number: i + 1 })}
+            aria-pressed={i === current}
+            onClick={() => show(i)}
+          />
+        ))}
       </div>
     </section>
   );

@@ -6,7 +6,7 @@ import { availabilityQuerySchema, zodFieldErrors } from "@/lib/server/schemas";
  * GET /api/v1/availability
  *
  * Query: service (slug or id, required), date or from+to (max 31 days),
- * staff (uuid, optional).
+ * extra (other service IDs, comma separated), staff (uuid, optional).
  *
  * Returns slots per barber plus the any-barber combined list. Every value is
  * computed on the server from database rows; the request never carries a
@@ -36,5 +36,5 @@ export async function GET(request: Request) {
     );
   }
 
-  return jsonOk(result.data);
+  return jsonOk(result.data, 200, { "Cache-Control": "no-store" });
 }

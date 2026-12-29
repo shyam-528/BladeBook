@@ -15,14 +15,15 @@ const haircut = {
 };
 
 describe("Popular services", () => {
-  it("renders service cards with the server price and duration", () => {
+  it("renders service cards with the server price and no timings", () => {
     render(<PopularServicesView result={{ status: "ok", data: [haircut] }} />);
 
     expect(screen.getByRole("heading", { name: "Haircut" })).toBeInTheDocument();
-    expect(screen.getByText("₹200 · 30 min")).toBeInTheDocument();
+    expect(screen.getByText("₹200")).toBeInTheDocument();
+    expect(screen.queryByText(/30 min|Next opening|Checking openings/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: t("home.services.bookService", { service: "Haircut" }) }),
-    ).toHaveAttribute("href", "/book");
+    ).toHaveAttribute("href", "/book?service=haircut");
     expect(screen.getByRole("link", { name: t("home.services.seeAll") })).toHaveAttribute(
       "href",
       "/services",

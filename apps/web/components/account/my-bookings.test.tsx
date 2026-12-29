@@ -30,7 +30,9 @@ const upcoming: MyAppointment = {
   pricePaise: 20000,
   staffId: barberAId,
   staffName: "Barber A",
-  services: [{ name: "Haircut", pricePaise: 20000, durationMinutes: 30, quantity: 1 }],
+  services: [
+    { serviceId: haircut.id, name: "Haircut", pricePaise: 20000, durationMinutes: 30, quantity: 1 },
+  ],
   createdAt: "2026-12-01T05:00:00.000Z",
   cancelledAt: null,
 };
@@ -57,7 +59,8 @@ function appointments(overrides: Partial<MyAppointments> = {}): MyAppointments {
 function preferences(granted: {
   bookingMessages: boolean;
   marketingMessages: boolean;
-}): MyPreferences {  const consent = (value: boolean) => ({
+}): MyPreferences {
+  const consent = (value: boolean) => ({
     granted: value,
     grantedAt: value ? "2026-12-01T05:00:00.000Z" : null,
     revokedAt: null,
@@ -229,6 +232,15 @@ describe("My bookings", () => {
     expect(window.sessionStorage.getItem(SESSION_KEY)).toContain("session-token");
   });
 
+  it("rebooks with public choices only, without the old appointment or customer", async () => {
+    storeSession();
+    mockFetch();
+    render(<MyBookings />);
+    expect(await screen.findByRole("link", { name: "Book again" })).toHaveAttribute(
+      "href",
+      "/book?repeat=1&service=" + haircut.id + "&staff=" + barberAId,
+    );
+  });
   it("restores a session from sessionStorage on reload", async () => {
     storeSession();
     mockFetch();

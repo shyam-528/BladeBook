@@ -8,7 +8,7 @@ import { CheckboxField } from "@/components/ui/checkbox-field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { apiGet, apiPatch, bearer, isUnauthorized } from "@/lib/api-client";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 import type { MyPreferences } from "@/lib/server/me";
 
 export interface PreferencesFormProps {
@@ -16,8 +16,8 @@ export interface PreferencesFormProps {
   onSessionInvalid: () => void;
 }
 
-
 export function PreferencesForm({ token, onSessionInvalid }: PreferencesFormProps) {
+  const t = useT();
   const [preferences, setPreferences] = useState<MyPreferences | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);

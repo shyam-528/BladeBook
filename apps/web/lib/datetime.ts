@@ -79,14 +79,14 @@ export function weekdayOf(key: string): number | null {
  * "Wed 10 Dec" for a calendar date key. Formatted in UTC on purpose: the key
  * already names a local date, so no zone conversion is wanted here.
  */
-export function formatDateKey(key: string): string {
+export function formatDateKey(key: string, language: "en" | "ta" = "en"): string {
   const date = new Date(`${key}T12:00:00.000Z`);
 
   if (Number.isNaN(date.getTime())) {
     return key;
   }
 
-  return formatter("en-GB", {
+  return formatter(language === "ta" ? "ta-IN" : "en-GB", {
     timeZone: "UTC",
     weekday: "short",
     day: "numeric",
@@ -95,14 +95,14 @@ export function formatDateKey(key: string): string {
 }
 
 /** "Wednesday 10 December 2026" for a calendar date key. */
-export function formatDateKeyLong(key: string): string {
+export function formatDateKeyLong(key: string, language: "en" | "ta" = "en"): string {
   const date = new Date(`${key}T12:00:00.000Z`);
 
   if (Number.isNaN(date.getTime())) {
     return key;
   }
 
-  return formatter("en-GB", {
+  return formatter(language === "ta" ? "ta-IN" : "en-GB", {
     timeZone: "UTC",
     weekday: "long",
     day: "numeric",
@@ -112,14 +112,18 @@ export function formatDateKeyLong(key: string): string {
 }
 
 /** "10:30 AM" for an instant in the shop zone. */
-export function formatTimeInZone(instant: string | Date, timeZone: string): string {
+export function formatTimeInZone(
+  instant: string | Date,
+  timeZone: string,
+  language: "en" | "ta" = "en",
+): string {
   const date = toDate(instant);
 
   if (date === null) {
     return "";
   }
 
-  return formatter("en-US", {
+  return formatter(language === "ta" ? "ta-IN" : "en-US", {
     timeZone,
     hour: "numeric",
     minute: "2-digit",
@@ -128,14 +132,18 @@ export function formatTimeInZone(instant: string | Date, timeZone: string): stri
 }
 
 /** "Wed 10 Dec" for an instant in the shop zone. */
-export function formatDateInZone(instant: string | Date, timeZone: string): string {
+export function formatDateInZone(
+  instant: string | Date,
+  timeZone: string,
+  language: "en" | "ta" = "en",
+): string {
   const date = toDate(instant);
 
   if (date === null) {
     return "";
   }
 
-  return formatter("en-GB", {
+  return formatter(language === "ta" ? "ta-IN" : "en-GB", {
     timeZone,
     weekday: "short",
     day: "numeric",
@@ -144,14 +152,18 @@ export function formatDateInZone(instant: string | Date, timeZone: string): stri
 }
 
 /** "Wednesday 10 December 2026" for an instant in the shop zone. */
-export function formatDateLongInZone(instant: string | Date, timeZone: string): string {
+export function formatDateLongInZone(
+  instant: string | Date,
+  timeZone: string,
+  language: "en" | "ta" = "en",
+): string {
   const date = toDate(instant);
 
   if (date === null) {
     return "";
   }
 
-  return formatter("en-GB", {
+  return formatter(language === "ta" ? "ta-IN" : "en-GB", {
     timeZone,
     weekday: "long",
     day: "numeric",

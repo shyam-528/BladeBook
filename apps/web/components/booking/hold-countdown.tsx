@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock } from "lucide-react";
 
 import { formatCountdown, formatTimeInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useT } from "@/lib/messages/customer";
 import { cn } from "@/lib/utils";
 
 export interface HoldCountdownProps {
@@ -27,12 +27,11 @@ export interface HoldCountdownProps {
  * The server is still the authority: an expired timer never extends a hold.
  */
 export function HoldCountdown({ expiresAt, timeZone, onExpire, className }: HoldCountdownProps) {
+  const language = useLanguage();
+  const t = useT();
   const expiryMs = Date.parse(expiresAt);
   const [now, setNow] = useState(() => Date.now());
-  const announced = useRef<"none" | "warning" | "expired">("none");
-  const [announcement, setAnnouncement] = useState("");
-  const onExpireRef = useRef(onExpire);
-  onExpireRef.current = onExpire;
+  const expiredAt = useRef<number | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -43,18 +42,15 @@ export function HoldCountdown({ expiresAt, timeZone, onExpire, className }: Hold
   const remaining = Math.max(0, (Number.isNaN(expiryMs) ? 0 : expiryMs) - now);
   const warning = remaining <= 60_000;
 
-  useEffect(() => {
-    if (warning && announced.current === "none") {
-      announced.current = "warning";
-      setAnnouncement(t("booking.time.holdWarning"));
-    }
+  const announcement =
+    remaining === 0 ? t("booking.time.holdExpired") : warning ? t("booking.time.holdWarning") : "";
 
-    if (remaining === 0 && announced.current !== "expired") {
-      announced.current = "expired";
-      setAnnouncement(t("booking.time.holdExpired"));
-      onExpireRef.current?.();
+  useEffect(() => {
+    if (remaining === 0 && !Object.is(expiredAt.current, expiryMs)) {
+      expiredAt.current = expiryMs;
+      onExpire?.();
     }
-  }, [warning, remaining]);
+  }, [remaining, expiryMs, onExpire]);
 
   return (
     <div className={cn("flex flex-col gap-1", className)}>
@@ -74,7 +70,7 @@ export function HoldCountdown({ expiresAt, timeZone, onExpire, className }: Hold
         </span>
         <span className="text-muted-foreground">
           {t("booking.time.holdExpires", {
-            time: formatTimeInZone(expiresAt, timeZone),
+            time: formatTimeInZone(expiresAt, timeZone, language),
           })}
         </span>
       </p>

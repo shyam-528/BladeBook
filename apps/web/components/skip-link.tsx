@@ -1,10 +1,13 @@
-import { t } from "@/lib/messages";
+"use client";
+
+import { useT } from "@/lib/messages/customer";
 
 /**
  * First focusable element on every page: jumps to <main id="main-content">
- * (WCAG 2.1 AA, docs/UX-JOURNEYS.md §7.1). Rendered by the root layout.
+ * (WCAG 2.1 AA, docs/UX-JOURNEYS.md §7.1). Rendered before each route group.
  */
 export function SkipLink() {
+  const t = useT();
   return (
     <a
       href="#main-content"

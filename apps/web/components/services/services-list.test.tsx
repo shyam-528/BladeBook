@@ -48,12 +48,13 @@ describe("groupServicesByCategory", () => {
 });
 
 describe("Services view", () => {
-  it("renders each service with its description, server price, duration and book link", () => {
+  it("renders each service with its server price and link without extra copy or timings", () => {
     render(<ServicesView result={{ status: "ok", data: [haircut] }} />);
 
     expect(screen.getByRole("heading", { level: 3, name: "Haircut" })).toBeInTheDocument();
-    expect(screen.getByText("A classic cut, washed and styled.")).toBeInTheDocument();
-    expect(screen.getByText("₹200 · 30 min")).toBeInTheDocument();
+    expect(screen.queryByText("A classic cut, washed and styled.")).not.toBeInTheDocument();
+    expect(screen.getByText("₹200")).toBeInTheDocument();
+    expect(screen.queryByText(/30 min|Next opening|Checking openings/)).not.toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: t("services.bookService", { service: "Haircut" }) }),
     ).toHaveAttribute("href", "/book?service=haircut");
@@ -69,7 +70,7 @@ describe("Services view", () => {
       />,
     );
 
-    expect(screen.getByText("₹1,234.56 · 30 min")).toBeInTheDocument();
+    expect(screen.getByText("₹1,234.56")).toBeInTheDocument();
   });
 
   it("shows a flat list without category chips when no service has a category", () => {

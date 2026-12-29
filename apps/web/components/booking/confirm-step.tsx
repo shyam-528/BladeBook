@@ -17,7 +17,8 @@ import type { CouponQuote } from "@/lib/server/coupons";
 import type { HoldResponse } from "@/lib/server/holds";
 import { apiPost, bearer, type ApiFailure } from "@/lib/api-client";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
+import type { MessageKey } from "@/lib/messages";
 import { formatPaise } from "@/lib/money";
 import { useResendCooldown } from "@/lib/use-resend-cooldown";
 
@@ -37,7 +38,7 @@ export interface ConfirmStepProps {
   headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
-type FormError = { message: string; action?: "manage" | "time" };
+type FormError = { message: MessageKey; values?: { limit: number }; action?: "manage" | "time" };
 
 interface OtpResponse {
   sent: true;
@@ -51,33 +52,33 @@ function digitsOnly(value: string, maxLength: number): string {
   return value.replace(/\D/g, "").slice(0, maxLength);
 }
 
-function failureToOtpError(failure: ApiFailure): string {
+function failureToOtpError(failure: ApiFailure): MessageKey {
   switch (failure.code) {
     case "OTP_INVALID":
-      return t("booking.confirm.errorOtpInvalid");
+      return "booking.confirm.errorOtpInvalid";
     case "OTP_EXPIRED":
-      return t("booking.confirm.errorOtpExpired");
+      return "booking.confirm.errorOtpExpired";
     case "OTP_ATTEMPTS_EXCEEDED":
-      return t("booking.confirm.errorOtpAttempts");
+      return "booking.confirm.errorOtpAttempts";
     case "RATE_LIMITED":
-      return t("booking.confirm.errorRateLimited");
+      return "booking.confirm.errorRateLimited";
     case "VALIDATION_ERROR":
-      return t("booking.confirm.mobileError");
+      return "booking.confirm.mobileError";
     default:
-      return t("booking.confirm.errorUnavailable");
+      return "booking.confirm.errorUnavailable";
   }
 }
 
 function failureToConfirmError(failure: ApiFailure): FormError {
   switch (failure.code) {
     case "OTP_INVALID":
-      return { message: t("booking.confirm.errorOtpInvalid") };
+      return { message: "booking.confirm.errorOtpInvalid" };
     case "OTP_EXPIRED":
-      return { message: t("booking.confirm.errorOtpExpired") };
+      return { message: "booking.confirm.errorOtpExpired" };
     case "OTP_ATTEMPTS_EXCEEDED":
-      return { message: t("booking.confirm.errorOtpAttempts") };
+      return { message: "booking.confirm.errorOtpAttempts" };
     case "RATE_LIMITED":
-      return { message: t("booking.confirm.errorRateLimited") };
+      return { message: "booking.confirm.errorRateLimited" };
     case "MAX_UPCOMING_BOOKINGS": {
       const limit =
         typeof failure.details === "object" &&
@@ -89,46 +90,49 @@ function failureToConfirmError(failure: ApiFailure): FormError {
       return {
         message:
           limit === null
-            ? t("booking.confirm.errorMaxUpcomingGeneric")
-            : t("booking.confirm.errorMaxUpcoming", { limit }),
+            ? "booking.confirm.errorMaxUpcomingGeneric"
+            : "booking.confirm.errorMaxUpcoming",
+        ...(limit === null ? {} : { values: { limit } }),
         action: "manage",
       };
     }
     case "HOLD_EXPIRED":
-      return { message: t("booking.confirm.errorHoldExpired"), action: "time" };
+      return { message: "booking.confirm.errorHoldExpired", action: "time" };
+    case "SELECTION_CHANGED":
+      return { message: "selection.changed", action: "time" };
     case "SLOT_TAKEN":
-      return { message: t("booking.confirm.errorSlotTaken"), action: "time" };
+      return { message: "booking.confirm.errorSlotTaken", action: "time" };
     case "NETWORK_ERROR":
-      return { message: t("booking.confirm.errorNetwork") };
+      return { message: "booking.confirm.errorNetwork" };
     case "BOOKING_UNAVAILABLE":
-      return { message: t("booking.confirm.errorUnavailable") };
+      return { message: "booking.confirm.errorUnavailable" };
     default:
-      return { message: t("booking.confirm.errorGeneric") };
+      return { message: "booking.confirm.errorGeneric" };
   }
 }
 
-function failureToCouponError(failure: ApiFailure): string {
+function failureToCouponError(failure: ApiFailure): MessageKey {
   switch (failure.code) {
     case "COUPON_NOT_FOUND":
-      return t("booking.confirm.couponNotFound");
+      return "booking.confirm.couponNotFound";
     case "COUPON_INACTIVE":
-      return t("booking.confirm.couponInactive");
+      return "booking.confirm.couponInactive";
     case "COUPON_NOT_STARTED":
-      return t("booking.confirm.couponNotStarted");
+      return "booking.confirm.couponNotStarted";
     case "COUPON_EXPIRED":
-      return t("booking.confirm.couponExpired");
+      return "booking.confirm.couponExpired";
     case "COUPON_MIN_ORDER":
-      return t("booking.confirm.couponMinOrder");
+      return "booking.confirm.couponMinOrder";
     case "COUPON_USAGE_LIMIT":
-      return t("booking.confirm.couponUsageLimit");
+      return "booking.confirm.couponUsageLimit";
     case "COUPON_INVALID":
-      return t("booking.confirm.couponInvalid");
+      return "booking.confirm.couponInvalid";
     case "RATE_LIMITED":
-      return t("booking.confirm.errorRateLimited");
+      return "booking.confirm.errorRateLimited";
     case "NETWORK_ERROR":
-      return t("booking.confirm.errorNetwork");
+      return "booking.confirm.errorNetwork";
     default:
-      return t("booking.confirm.couponErrorGeneric");
+      return "booking.confirm.couponErrorGeneric";
   }
 }
 
@@ -150,8 +154,11 @@ export function ConfirmStep({
   onConfirmed,
   headingRef,
 }: ConfirmStepProps) {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
   const [mobile, setMobile] = useState("");
-  const [mobileError, setMobileError] = useState<string | null>(null);
+  const [mobileError, setMobileError] = useState<MessageKey | null>(null);
   const [fullName, setFullName] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -165,7 +172,7 @@ export function ConfirmStep({
   const [couponCode, setCouponCode] = useState("");
   const [couponQuote, setCouponQuote] = useState<CouponQuote | null>(null);
   const [couponChecking, setCouponChecking] = useState(false);
-  const [couponError, setCouponError] = useState<string | null>(null);
+  const [couponError, setCouponError] = useState<MessageKey | null>(null);
 
   const mobileValid = /^\d{10}$/.test(mobile);
   const canConfirm = otpSent && otpCode.length === 6 && mobileValid && !confirming && !holdExpired;
@@ -173,7 +180,7 @@ export function ConfirmStep({
 
   async function sendCode() {
     if (!mobileValid) {
-      setMobileError(t("booking.confirm.mobileError"));
+      setMobileError("booking.confirm.mobileError");
       return;
     }
 
@@ -282,7 +289,7 @@ export function ConfirmStep({
 
       {error !== null ? (
         <Alert variant="destructive">
-          <AlertTitle>{error.message}</AlertTitle>
+          <AlertTitle>{t(error.message, error.values)}</AlertTitle>
           {error.action === "manage" ? (
             <AlertDescription>
               <Button asChild variant="outline" size="sm" className="mt-2">
@@ -330,7 +337,7 @@ export function ConfirmStep({
         </p>
         {mobileError !== null ? (
           <p id="booking-mobile-error" className="text-small text-destructive">
-            {mobileError}
+            {t(mobileError)}
           </p>
         ) : (
           <p id="booking-mobile-error" hidden />
@@ -404,7 +411,7 @@ export function ConfirmStep({
         </h3>
         <dl className="flex flex-col gap-1 rounded-lg border border-border px-4 py-3 text-small">
           <div className="flex justify-between gap-4">
-            <dt className="text-muted-foreground">{service.name}</dt>
+            <dt className="text-muted-foreground">{catalogueLabel(service.name)}</dt>
             <dd className="tabular-nums">{formatPaise(hold.pricePaise)}</dd>
           </div>
           <div className="flex justify-between gap-4">
@@ -412,8 +419,8 @@ export function ConfirmStep({
               {staffName ?? t("booking.confirm.barberFallback")}
             </dt>
             <dd>
-              {formatDateInZone(hold.startsAt, timeZone)} ·{" "}
-              {formatTimeInZone(hold.startsAt, timeZone)}
+              {formatDateInZone(hold.startsAt, timeZone, language)} ·{" "}
+              {formatTimeInZone(hold.startsAt, timeZone, language)}
             </dd>
           </div>
           <div className="flex justify-between gap-4">
@@ -427,7 +434,9 @@ export function ConfirmStep({
               <dt className="text-muted-foreground">
                 {t("booking.confirm.couponAppliedLabel", { code: couponQuote.code })}
               </dt>
-              <dd className="tabular-nums text-oxblood">-{formatPaise(couponQuote.discountPaise)}</dd>
+              <dd className="tabular-nums text-oxblood">
+                -{formatPaise(couponQuote.discountPaise)}
+              </dd>
             </div>
           ) : null}
           <div className="flex justify-between gap-4 border-t border-border pt-1 font-medium">
@@ -463,7 +472,9 @@ export function ConfirmStep({
               disabled={couponChecking || couponCode.trim().length === 0}
             >
               {couponChecking ? <Spinner label="" /> : null}
-              {couponChecking ? t("booking.confirm.couponChecking") : t("booking.confirm.couponApply")}
+              {couponChecking
+                ? t("booking.confirm.couponChecking")
+                : t("booking.confirm.couponApply")}
             </Button>
           </div>
           <p id="booking-coupon-hint" className="text-caption text-muted-foreground">
@@ -479,7 +490,7 @@ export function ConfirmStep({
                 })}
               </p>
             ) : couponError !== null ? (
-              <p className="text-small text-destructive">{couponError}</p>
+              <p className="text-small text-destructive">{t(couponError)}</p>
             ) : null}
           </div>
         </div>

@@ -169,7 +169,7 @@ Use Ink text on Brass buttons and Cream text on Ink or Oxblood. Do not use Brass
 
 ### **Home page layout** (names, prices and hours are placeholders)
 
-Order: navigation with Book now; hero with Book a slot and Join walk-in queue beside a real shop photo; popular service cards; then barbers, gallery, genuine reviews, map, hours, contact.
+Order: navigation with Book now; hero with Book a slot and Join walk-in queue beside a real shop photo; popular service cards; then appointment selection, gallery, genuine reviews, map, hours, contact.
 
 ### **Mobile booking flow** (placeholder content)
 
@@ -179,10 +179,10 @@ Screen 1: choose service. Screen 2: barber and time, then hold the slot. Screen 
 
 | Page | Must contain |
 |---|---|
-| Home | Hero with Book button, popular services, barbers, gallery, genuine reviews, map, hours |
-| Services | Categories, prices, durations, Book on each item |
-| Barbers | Photo, skills, working days, next free slot |
-| Gallery | Filterable work photos, published only with consent |
+| Home | Hero with Book button, popular services, appointment selection, gallery, genuine reviews, map, hours |
+| Services | Icons, service names and prices. Published cards open booking. Show times and durations during booking. |
+| Former Barbers link | Redirect to Services. Keep barber selection in booking. |
+| Gallery | Labelled sample carousel and a separate filterable gallery of customer photos published only with consent |
 | Book | Step indicator, live slots, price summary, hold timer |
 | My bookings | Upcoming, history, reschedule, cancel, loyalty, message preferences |
 | Queue | Join, position, estimated wait, shop display screen |

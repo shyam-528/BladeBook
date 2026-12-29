@@ -1,7 +1,8 @@
 "use client";
+import type { MessageKey } from "@/lib/messages";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 import { ConfirmationStep } from "@/components/booking/confirmation-step";
 import { ConfirmStep } from "@/components/booking/confirm-step";
@@ -12,8 +13,10 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { apiDelete, apiGet, apiPost, bearer } from "@/lib/api-client";
-import { addDays, nextOpenDate } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useOpening, OpeningText } from "./next-opening";
+import { BOOKING_DAYS, MAX_SERVICES } from "@/lib/booking-options";
+import { addDays, localDateKey, nextOpenDate } from "@/lib/datetime";
+import { useCatalogueLabel, useT } from "@/lib/messages/customer";
 import { formatPaise } from "@/lib/money";
 import { shop } from "@/lib/shop";
 import { cn } from "@/lib/utils";
@@ -23,7 +26,9 @@ import type { CatalogueService, StaffMember } from "@/lib/server/catalogue";
 import type { HoldResponse } from "@/lib/server/holds";
 
 /** The date strip covers the book-ahead window, today first (SPEC §6: 30 days). */
-export const BOOKING_DAYS = 30;
+export { BOOKING_DAYS };
+
+const INITIAL_SERVICE_COUNT = 4;
 
 export interface BookingFlowProps {
   services: CatalogueService[];
@@ -31,8 +36,10 @@ export interface BookingFlowProps {
   timeZone: string;
   /** Today in the shop zone, decided on the server for a stable first render. */
   today: string;
-  /** ?service=slug preselection; ignored when it matches nothing. */
-  preselectedSlug?: string;
+  preselectedServices?: string[];
+  preferredStaffId?: string;
+  preferredDate?: string;
+  repeat?: boolean;
   /** The catalogue read failed: show an error state, not an empty menu. */
   catalogueError?: boolean;
 }
@@ -51,39 +58,106 @@ export function BookingFlow({
   staff,
   timeZone,
   today,
-  preselectedSlug,
+  preselectedServices = [],
+  preferredStaffId,
+  preferredDate,
+  repeat = false,
   catalogueError = false,
 }: BookingFlowProps) {
-  const [step, setStep] = useState<BookingStep>(1);
-  const [serviceId, setServiceId] = useState<string | null>(() => {
-    const match = services.find((service) => service.slug === preselectedSlug);
-
-    return match?.id ?? null;
-  });
-  const [staffId, setStaffId] = useState<string | null>(null);
-  const [date, setDate] = useState(() => nextOpenDate(today, shop.closedWeekday));
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
+  const initial = services.filter(
+    (service) =>
+      preselectedServices.includes(service.id) || preselectedServices.includes(service.slug),
+  );
+  const missing =
+    initial.length !== preselectedServices.length ||
+    initial.length > MAX_SERVICES ||
+    (repeat && !initial.length);
+  const [ids, setIds] = useState<string[]>(() =>
+    missing ? [] : initial.map((service) => service.id),
+  );
+  const [staffId, setStaffId] = useState<string | null>(
+    () =>
+      staff.find(
+        (member) =>
+          !missing &&
+          member.id === preferredStaffId &&
+          initial.every((service) => member.serviceIds.includes(service.id)),
+      )?.id ?? null,
+  );
+  // A homepage preview is only a shortcut to the calendar. Read slots again
+  // for that day and leave the chair unreserved until the customer selects one.
+  const dates = useMemo(
+    () => Array.from({ length: BOOKING_DAYS }, (_, index) => addDays(today, index)),
+    [today],
+  );
+  const shortcut =
+    preferredDate &&
+    dates.includes(preferredDate) &&
+    !repeat &&
+    !catalogueError &&
+    !missing &&
+    initial.length === 1 &&
+    (!preferredStaffId || staffId === preferredStaffId);
+  const [step, setStep] = useState<BookingStep>(shortcut ? 2 : 1);
+  const [showAllServices, setShowAllServices] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const serviceId = ids[0] ?? null;
+  const extra = ids.slice(1).join(",");
+  const opening = useOpening(step === 1 ? ids : [], staffId);
+  const [date, setDate] = useState(() =>
+    shortcut && preferredDate ? preferredDate : nextOpenDate(today, shop.closedWeekday),
+  );
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [availabilityState, setAvailabilityState] = useState<"loading" | "ok" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);
   const [hold, setHold] = useState<HoldResponse | null>(null);
   const [holdExpired, setHoldExpired] = useState(false);
   const [pendingSlot, setPendingSlot] = useState<string | null>(null);
-  const [slotError, setSlotError] = useState<string | null>(null);
+  const [slotError, setSlotError] = useState<MessageKey | null>(null);
   const [confirmation, setConfirmation] = useState<BookingDetails | null>(null);
   const [confirmationConsent, setConfirmationConsent] = useState({
     bookingMessages: false,
     marketingMessages: false,
   });
 
+  const serviceList = useRef<HTMLFieldSetElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const previousStep = useRef<BookingStep>(step);
 
-  const dates = useMemo(
-    () => Array.from({ length: BOOKING_DAYS }, (_, index) => addDays(today, index)),
-    [today],
+  const primary = services.find((service) => service.id === serviceId);
+  const selection = services.filter((service) => ids.includes(service.id));
+  // Keep direct links and repeat bookings visible even when the menu is folded.
+  const suggestions = services
+    .filter((service) => !ids.includes(service.id))
+    .slice(0, Math.max(0, INITIAL_SERVICE_COUNT - selection.length));
+  const preview = services.filter(
+    (service) => selection.includes(service) || suggestions.includes(service),
   );
-
-  const selectedService = services.find((service) => service.id === serviceId) ?? null;
+  const visibleServices = showAllServices ? services : preview;
+  const hiddenCount = services.length - preview.length;
+  const eligible = staff.filter((member) => ids.every((id) => member.serviceIds.includes(id)));
+  const selectedService = primary
+    ? {
+        ...primary,
+        ...opening.data?.service,
+        name: selection.map((line) => catalogueLabel(line.name)).join(" + "),
+      }
+    : null;
+  const canContinue =
+    selectedService &&
+    opening.data &&
+    opening.data.eligibleStaffIds.length > 0 &&
+    opening.data.next !== null;
+  const holdRequest = useRef(0);
+  function chooseTime() {
+    if (!opening.data?.next) return;
+    setDate(localDateKey(opening.data.next.startsAt, timeZone));
+    setAvailability(null);
+    setAvailabilityState("loading");
+    setStep(2);
+  }
 
   // Step changes move focus to the step heading, so keyboard and screen
   // reader users land on the new step (docs/UX-JOURNEYS.md §7.4).
@@ -101,12 +175,11 @@ export function BookingFlow({
 
     const controller = new AbortController();
     const params = new URLSearchParams({ service: serviceId, date });
+    if (extra) params.set("extra", extra);
 
     if (staffId !== null) {
       params.set("staff", staffId);
     }
-
-    setAvailabilityState("loading");
 
     void apiGet<AvailabilityResponse>(`/api/v1/availability?${params.toString()}`, {
       signal: controller.signal,
@@ -126,10 +199,13 @@ export function BookingFlow({
     });
 
     return () => controller.abort();
-  }, [step, serviceId, date, staffId, refreshKey]);
+  }, [step, serviceId, extra, date, staffId, refreshKey]);
 
   /** Releases the current hold on the server (best effort) and forgets it. */
   function releaseHold() {
+    holdRequest.current += 1;
+    setPendingSlot(null);
+    setSlotError(null);
     const current = hold;
 
     setHold(null);
@@ -141,19 +217,13 @@ export function BookingFlow({
   }
 
   function selectService(id: string) {
-    if (id === serviceId) {
-      return;
-    }
-
     releaseHold();
-    setServiceId(id);
+    setEdited(true);
+    const next = ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
+    setIds(next);
     setAvailability(null);
-
     const member = staff.find((entry) => entry.id === staffId);
-
-    if (staffId !== null && member !== undefined && !member.serviceIds.includes(id)) {
-      setStaffId(null);
-    }
+    if (member && !next.every((value) => member.serviceIds.includes(value))) setStaffId(null);
   }
 
   function changeDate(next: string) {
@@ -162,6 +232,7 @@ export function BookingFlow({
     }
 
     releaseHold();
+    setAvailabilityState("loading");
     setDate(next);
   }
 
@@ -171,6 +242,7 @@ export function BookingFlow({
     }
 
     releaseHold();
+    setAvailabilityState("loading");
     setStaffId(next);
   }
 
@@ -180,16 +252,23 @@ export function BookingFlow({
     }
 
     releaseHold();
+    const attempt = holdRequest.current;
     setPendingSlot(startsAt);
     setSlotError(null);
 
-    const result = await apiPost<HoldResponse>(
-      "/api/v1/holds",
-      staffId === null
-        ? { serviceId, startsAt, anyBarber: true }
-        : { serviceId, startsAt, staffId },
-    );
-
+    const result = await apiPost<HoldResponse>("/api/v1/holds", {
+      serviceId,
+      startsAt,
+      ...(extra ? { additionalServices: ids.slice(1) } : {}),
+      ...(staffId === null ? { anyBarber: true } : { staffId }),
+    });
+    if (holdRequest.current !== attempt) {
+      if (result.ok)
+        void apiDelete("/api/v1/holds/" + result.data.id, {
+          headers: bearer(result.data.manageToken),
+        });
+      return;
+    }
     setPendingSlot(null);
 
     if (result.ok) {
@@ -199,18 +278,22 @@ export function BookingFlow({
     }
 
     switch (result.code) {
+      case "SERVICE_NOT_FOUND":
+      case "STAFF_NOT_FOUND":
+        setSlotError("selection.changed");
+        break;
       case "SLOT_TAKEN":
-        setSlotError(t("booking.time.slotTaken"));
+        setSlotError("booking.time.slotTaken");
         setRefreshKey((key) => key + 1);
         break;
       case "RATE_LIMITED":
-        setSlotError(t("booking.time.rateLimited"));
+        setSlotError("booking.time.rateLimited");
         break;
       case "BOOKING_UNAVAILABLE":
-        setSlotError(t("booking.time.unavailable"));
+        setSlotError("booking.time.unavailable");
         break;
       default:
-        setSlotError(t("booking.time.errorGeneric"));
+        setSlotError("booking.time.errorGeneric");
     }
   }
 
@@ -228,6 +311,9 @@ export function BookingFlow({
   function bookAnother() {
     setHold(null);
     setHoldExpired(false);
+    setEdited(true);
+    setStaffId(null);
+    setIds([]);
     setConfirmation(null);
     setSlotError(null);
     setStep(1);
@@ -255,6 +341,17 @@ export function BookingFlow({
             <p className="text-small text-muted-foreground">{t("booking.service.intro")}</p>
           </div>
 
+          {!edited && !catalogueError && (missing || repeat || (preferredStaffId && !staffId)) ? (
+            <div role="status" className="rounded-lg border bg-muted px-4 py-3 text-small">
+              {t(
+                missing
+                  ? "selection.missing"
+                  : preferredStaffId && !staffId
+                    ? "selection.other"
+                    : "selection.repeat",
+              )}
+            </div>
+          ) : null}
           {catalogueError ? (
             <ErrorState
               title={t("booking.service.errorTitle")}
@@ -276,82 +373,142 @@ export function BookingFlow({
               }
             />
           ) : (
-            <fieldset className="flex flex-col gap-2">
-              <legend className="sr-only">{t("booking.service.groupLabel")}</legend>
-              {services.map((service) => {
-                const selected = service.id === serviceId;
-                const priceLine = t("services.priceDuration", {
-                  price: formatPaise(service.pricePaise),
-                  minutes: service.durationMinutes,
-                });
+            <div className="flex flex-col gap-2">
+              <fieldset
+                id="booking-services"
+                ref={serviceList}
+                className="flex min-w-0 flex-col gap-2"
+              >
+                <legend className="sr-only">{t("booking.service.groupLabel")}</legend>
+                {visibleServices.map((service) => {
+                  const selected = ids.includes(service.id);
+                  const priceLine = t("services.priceDuration", {
+                    price: formatPaise(service.pricePaise),
+                    minutes: service.durationMinutes,
+                  });
 
-                return (
-                  <label
-                    key={service.id}
-                    className={cn(
-                      "flex min-h-touch-lg cursor-pointer items-start gap-3 rounded-lg border px-4 py-3",
-                      selected
-                        ? "border-ink bg-accent"
-                        : "border-border bg-background hover:bg-muted",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="booking-service"
-                      value={service.id}
-                      checked={selected}
-                      onChange={() => selectService(service.id)}
-                      aria-label={t("booking.service.selectLabel", {
-                        service: service.name,
-                        price: formatPaise(service.pricePaise),
-                        minutes: service.durationMinutes,
-                      })}
-                      className="peer sr-only"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-input bg-background peer-checked:border-ink peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring"
+                  return (
+                    <label
+                      key={service.id}
+                      className={cn(
+                        "flex min-h-touch-lg cursor-pointer items-center gap-3 rounded-lg border px-4 py-2.5",
+                        selected
+                          ? "border-ink bg-accent"
+                          : "border-border bg-background hover:bg-muted",
+                      )}
                     >
-                      {selected ? <span className="size-2 rounded-full bg-ink" /> : null}
-                    </span>
-                    <span className="flex flex-1 flex-col gap-0.5">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="text-label font-medium text-foreground">
-                          {service.name}
-                        </span>
-                        {selected ? (
-                          <Check aria-hidden="true" className="size-4 text-foreground" />
-                        ) : null}
+                      <input
+                        type="checkbox"
+                        disabled={!selected && ids.length >= MAX_SERVICES}
+                        name="booking-service"
+                        value={service.id}
+                        checked={selected}
+                        onChange={() => selectService(service.id)}
+                        aria-label={t("booking.service.selectLabel", {
+                          service: catalogueLabel(service.name),
+                          price: formatPaise(service.pricePaise),
+                          minutes: service.durationMinutes,
+                        })}
+                        className="peer sr-only"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="flex size-5 shrink-0 items-center justify-center rounded-sm border border-input bg-background peer-checked:border-ink peer-checked:bg-primary peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring"
+                      >
+                        {selected ? <Check className="size-4 text-primary-foreground" /> : null}
                       </span>
-                      <span className="text-small text-muted-foreground">{priceLine}</span>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
+                      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                        <span className="text-label font-medium text-foreground">
+                          {catalogueLabel(service.name)}
+                        </span>
+                        <span className="text-small text-muted-foreground tabular-nums">
+                          {priceLine}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+              {hiddenCount > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="w-full scroll-mb-44 bg-muted text-primary hover:bg-accent hover:text-primary"
+                  aria-expanded={showAllServices}
+                  aria-controls="booking-services"
+                  onClick={(event) => {
+                    const button = event.currentTarget;
+                    const firstNew = services.findIndex((service) => !preview.includes(service));
+                    setShowAllServices(!showAllServices);
+                    requestAnimationFrame(() => {
+                      if (!button.isConnected) return;
+                      const input = serviceList.current?.querySelectorAll("input")[firstNew];
+                      if (showAllServices || !input || input.disabled) {
+                        button.scrollIntoView?.({ block: "nearest" });
+                      } else {
+                        input.focus({ preventScroll: true });
+                        input.closest("label")?.scrollIntoView?.({ block: "center" });
+                      }
+                    });
+                  }}
+                >
+                  {showAllServices
+                    ? t("booking.service.less")
+                    : t("booking.service.more", { count: hiddenCount })}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn(
+                      "motion-safe:transition-transform",
+                      showAllServices && "rotate-180",
+                    )}
+                  />
+                </Button>
+              )}
+            </div>
           )}
 
+          {ids.length >= MAX_SERVICES && (
+            <p role="status">{t("selection.limit", { count: MAX_SERVICES })}</p>
+          )}
           <StickyBar>
+            {serviceId && (
+              <div role="status" className="mb-2 text-small text-muted-foreground">
+                <OpeningText opening={opening} />
+                {staffId && (
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
+                    <span>{staff.find((member) => member.id === staffId)?.displayName}</span>
+                    <button
+                      type="button"
+                      className="underline underline-offset-4"
+                      onClick={() => {
+                        setEdited(true);
+                        changeStaff(null);
+                      }}
+                    >
+                      {t("selection.any")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             {selectedService === null ? (
               <p className="text-small text-muted-foreground">
                 {t("booking.service.continueHint")}
               </p>
             ) : (
-              <p className="flex justify-between gap-4 text-small">
-                <span className="font-medium">{selectedService.name}</span>
-                <span className="tabular-nums text-muted-foreground">
-                  {t("services.priceDuration", {
-                    price: formatPaise(selectedService.pricePaise),
-                    minutes: selectedService.durationMinutes,
-                  })}
-                </span>
-              </p>
+              opening.data && (
+                <p className="flex flex-wrap justify-between gap-1 text-small">
+                  <span className="font-medium">{selectedService.name}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {t("services.priceDuration", {
+                      price: formatPaise(selectedService.pricePaise),
+                      minutes: selectedService.durationMinutes,
+                    })}
+                  </span>
+                </p>
+              )
             )}
-            <Button
-              className="mt-2 w-full"
-              onClick={() => setStep(2)}
-              disabled={selectedService === null}
-            >
+            <Button className="mt-2 w-full" onClick={chooseTime} disabled={!canContinue}>
               {t("common.continue")}
             </Button>
           </StickyBar>
@@ -361,7 +518,7 @@ export function BookingFlow({
       {step === 2 && selectedService !== null ? (
         <TimeStep
           service={selectedService}
-          staff={staff}
+          staff={eligible}
           timeZone={timeZone}
           staffId={staffId}
           onStaffChange={changeStaff}
@@ -375,11 +532,15 @@ export function BookingFlow({
           holdExpired={holdExpired}
           onHoldExpire={expireHold}
           pendingSlot={pendingSlot}
-          slotError={slotError}
+          slotError={slotError ? t(slotError) : null}
           onSelectSlot={(startsAt) => void selectSlot(startsAt)}
           onPickAgain={pickAgain}
           onContinue={() => setStep(3)}
-          onBack={() => setStep(1)}
+          onBack={() => {
+            releaseHold();
+            opening.retry();
+            setStep(1);
+          }}
           headingRef={headingRef}
         />
       ) : null}

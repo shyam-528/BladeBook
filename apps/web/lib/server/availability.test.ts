@@ -15,7 +15,7 @@ const data = vi.hoisted(() => ({
 
 vi.mock("@/lib/data/booking", () => data);
 
-import { getAvailability, buildAvailability } from "./availability";
+import { getNextAvailability, getAvailability, buildAvailability } from "./availability";
 import type { BookingContext } from "./booking-context";
 
 const SERVICE = {
@@ -276,5 +276,44 @@ describe("buildAvailability overrides (reschedule)", () => {
     expect(multi.service.durationMinutes).toBe(60);
     expect(multi.barbers[0]?.slots.length).toBeLessThan(single.barbers[0]?.slots.length ?? 0);
     expect(multi.barbers[0]?.slots[0]).toBe(single.barbers[0]?.slots[0]);
+  });
+});
+
+describe("Live opening preview", () => {
+  it("skips a fully booked day, ignores expired holds and reads only once", async () => {
+    data.listBusyAppointments.mockResolvedValue({
+      status: "ok",
+      data: [
+        busy(BARBER_A.id, "2026-12-14T03:30:00Z", "2026-12-14T12:30:00Z"),
+        busy(
+          BARBER_A.id,
+          "2026-12-21T03:30:00Z",
+          "2026-12-21T12:30:00Z",
+          "held",
+          "2026-12-13T01:00:00Z",
+        ),
+      ],
+    });
+    const answer = ok(
+      await getNextAvailability(
+        { service: SERVICE.id, from: MONDAY, to: "2026-12-21", staffId: BARBER_A.id },
+        NOW,
+      ),
+    );
+    expect(answer.next).toEqual({ startsAt: "2026-12-21T03:30:00.000Z", staffId: BARBER_A.id });
+    expect(data.listBusyAppointments).toHaveBeenCalledTimes(1);
+    expect(data.expireStaleHolds).not.toHaveBeenCalled();
+  });
+  it("represents a closed day and no qualified barber separately", async () => {
+    const query = { service: SERVICE.id, from: "2026-12-15", to: "2026-12-15" };
+    expect(ok(await getNextAvailability(query, NOW))).toMatchObject({
+      next: null,
+      eligibleStaffIds: [BARBER_A.id],
+    });
+    data.listStaffServices.mockResolvedValue({ status: "ok", data: [] });
+    expect(ok(await getNextAvailability(query, NOW))).toMatchObject({
+      next: null,
+      eligibleStaffIds: [],
+    });
   });
 });

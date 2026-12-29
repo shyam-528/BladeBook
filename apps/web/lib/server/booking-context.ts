@@ -1,3 +1,4 @@
+import { MAX_SERVICES } from "@/lib/booking-options";
 import {
   findPublishedService,
   getBookingSettings,
@@ -24,7 +25,9 @@ import { BOOKING_UNAVAILABLE_MESSAGE, serviceError, type ServiceResult } from "@
  * being generated; callers pad it by a day on each side.
  */
 export interface BookingContext {
+  /** Combined quote and the underlying catalogue rows. */
   service: ServiceRecord;
+  services?: ServiceRecord[];
   settings: BookingSettings;
   staff: StaffRecord[];
   staffServices: StaffServiceRecord[];
@@ -35,6 +38,7 @@ export interface BookingContext {
 }
 
 export interface BookingContextOptions {
+  additionalServices?: readonly string[];
   /** Leave this appointment out of the busy intervals (rescheduling it). */
   excludeAppointmentId?: string;
 }
@@ -45,19 +49,31 @@ export async function loadBookingContext(
   rangeEnd: Date,
   options: BookingContextOptions = {},
 ): Promise<ServiceResult<BookingContext>> {
-  const service = await findPublishedService(serviceRef);
-
-  if (service.status === "error") {
-    return unavailable();
+  const refs = [serviceRef, ...(options.additionalServices ?? [])];
+  if (refs.length > MAX_SERVICES || new Set(refs).size !== refs.length) return invalidSelection();
+  const results = await Promise.all(refs.map((ref) => findPublishedService(ref)));
+  const services: ServiceRecord[] = [];
+  for (const result of results) {
+    if (result.status === "error") return unavailable();
+    if (!result.data)
+      return {
+        status: "error",
+        error: serviceError("SERVICE_NOT_FOUND", "This service is not available for booking.", 404),
+      };
+    if (services.some((line) => line.id === result.data?.id)) return invalidSelection();
+    services.push(result.data);
   }
-
-  if (service.data === null) {
-    return {
-      status: "error",
-      error: serviceError("SERVICE_NOT_FOUND", "This service is not available for booking.", 404),
-    };
-  }
-
+  const primary = services[0];
+  const pricePaise = services.reduce((total, line) => total + line.pricePaise, 0);
+  const durationMinutes = services.reduce((total, line) => total + line.durationMinutes, 0);
+  if (!primary || pricePaise > 2_147_483_647 || durationMinutes > 2_147_483_647)
+    return invalidSelection();
+  const service = {
+    ...primary,
+    name: services.map((line) => line.name).join(" + "),
+    pricePaise,
+    durationMinutes,
+  };
   const fromIso = rangeStart.toISOString();
   const toIso = rangeEnd.toISOString();
 
@@ -88,7 +104,8 @@ export async function loadBookingContext(
   return {
     status: "ok",
     data: {
-      service: service.data,
+      service,
+      services,
       settings: settings.data,
       staff: staff.data,
       staffServices: staffServices.data,
@@ -104,5 +121,12 @@ function unavailable(): ServiceResult<never> {
   return {
     status: "error",
     error: serviceError("BOOKING_UNAVAILABLE", BOOKING_UNAVAILABLE_MESSAGE, 503),
+  };
+}
+
+function invalidSelection(): ServiceResult<never> {
+  return {
+    status: "error",
+    error: serviceError("VALIDATION_ERROR", "Choose a valid set of distinct services.", 400),
   };
 }

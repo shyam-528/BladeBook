@@ -1,13 +1,15 @@
+"use client";
+
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { ServiceItem } from "@/components/services/service-item";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getPublishedServices, type DataResult, type ServiceSummary } from "@/lib/data/catalogue";
-import { t } from "@/lib/messages";
-import { formatPaise } from "@/lib/money";
+import type { DataResult, ServiceSummary } from "@/lib/data/catalogue";
+import { useT } from "@/lib/messages/customer";
+
 import { shop } from "@/lib/shop";
 
 export type ServiceGroup = {
@@ -52,29 +54,13 @@ function categoryAnchorId(category: string, index: number): string {
 }
 
 /**
- * Booking link for one service. The booking flow arrives in Phase 3; the
- * `service` query parameter is the documented preselection handoff
- * (docs/UX-JOURNEYS.md §4.0), so linking it now is safe - the server decides
- * the price and availability when the flow exists.
- */
-function bookHref(service: ServiceSummary): string {
-  return `/book?service=${encodeURIComponent(service.slug)}`;
-}
-
-/** Server wrapper: reads the public catalogue, then hands the result to the view. */
-export async function ServicesSection() {
-  const result = await getPublishedServices();
-
-  return <ServicesView result={result} />;
-}
-
-/**
- * Full service list. Prices and durations are displayed exactly as the
+ * Full service list. Published prices are displayed exactly as the
  * database stores them (integer paise, formatted only); nothing is calculated
  * here. Services are grouped by category when categories exist and shown as a
  * flat "All services" list otherwise (docs/UX-JOURNEYS.md §8.2).
  */
 export function ServicesView({ result }: { result: DataResult<ServiceSummary[]> }) {
+  const t = useT();
   if (result.status === "error") {
     return (
       <ErrorState
@@ -115,11 +101,11 @@ export function ServicesView({ result }: { result: DataResult<ServiceSummary[]> 
     >
       {hasCategories ? (
         <nav aria-label={t("services.categories.label")}>
-          <ul className="flex flex-wrap gap-2">
+          <ul className="flex flex-wrap justify-center gap-2">
             <li>
               <a
                 href="#services-list"
-                className="inline-flex min-h-touch items-center rounded-lg border border-ink px-4 text-label text-foreground transition-colors duration-[var(--duration-fast)] hover:bg-muted"
+                className="inline-flex min-h-touch items-center border border-ink px-4 text-label text-foreground transition-colors duration-[var(--duration-fast)] hover:bg-muted"
               >
                 {t("services.categories.all")}
               </a>
@@ -129,7 +115,7 @@ export function ServicesView({ result }: { result: DataResult<ServiceSummary[]> 
                 <li key={group.category}>
                   <a
                     href={`#${categoryAnchorId(group.category, index)}`}
-                    className="inline-flex min-h-touch items-center rounded-lg border border-ink px-4 text-label text-foreground transition-colors duration-[var(--duration-fast)] hover:bg-muted"
+                    className="inline-flex min-h-touch items-center border border-ink px-4 text-label text-foreground transition-colors duration-[var(--duration-fast)] hover:bg-muted"
                   >
                     {group.category}
                   </a>
@@ -154,14 +140,16 @@ export function ServicesView({ result }: { result: DataResult<ServiceSummary[]> 
           >
             <h2
               id={headingId}
-              className={hasCategories ? "font-heading text-h2 text-foreground" : "sr-only"}
+              className={
+                hasCategories ? "text-center font-heading text-h2 text-foreground" : "sr-only"
+              }
             >
               {group.category ??
                 (hasCategories ? t("services.categories.other") : t("services.list.heading"))}
             </h2>
-            <ul className="grid gap-3 sm:grid-cols-2">
+            <ul className="service-grid">
               {group.services.map((service) => (
-                <ServiceItem key={service.id} service={service} />
+                <ServiceItem key={service.slug} service={service} />
               ))}
             </ul>
           </section>
@@ -171,58 +159,18 @@ export function ServicesView({ result }: { result: DataResult<ServiceSummary[]> 
   );
 }
 
-function ServiceItem({ service }: { service: ServiceSummary }) {
-  return (
-    <li>
-      <Card className="h-full gap-3 px-4 py-4 sm:px-6">
-        <div className="flex flex-col gap-1">
-          <h3 className="font-sans text-h3 font-bold text-foreground">{service.name}</h3>
-          {service.description ? (
-            <p className="max-w-prose text-small text-muted-foreground">{service.description}</p>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-small text-muted-foreground">
-            {t("services.priceDuration", {
-              price: formatPaise(service.pricePaise),
-              minutes: service.durationMinutes,
-            })}
-          </p>
-          <Button asChild size="sm" variant="outline">
-            <Link
-              href={bookHref(service)}
-              aria-label={t("services.bookService", { service: service.name })}
-            >
-              {t("services.book")}
-            </Link>
-          </Button>
-        </div>
-      </Card>
-    </li>
-  );
-}
-
-/** Loading fallback: three rows shaped like the real cards, with a text status. */
 export function ServicesSkeleton() {
+  const t = useT();
   return (
-    <section
-      aria-busy="true"
-      aria-label={t("services.list.heading")}
-      className="flex flex-col gap-3"
-    >
+    <section aria-busy="true" aria-label={t("services.list.heading")} className="service-grid">
       <p role="status" className="sr-only">
         {t("services.loading")}
       </p>
-      {[0, 1, 2].map((row) => (
-        <div
-          key={row}
-          className="flex flex-col gap-3 rounded-lg border border-border px-4 py-4 sm:px-6"
-        >
-          <Skeleton className="h-5 w-40" />
-          <div className="flex items-center justify-between gap-3">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-touch w-20 rounded-lg" />
-          </div>
+      {[0, 1].map((row) => (
+        <div key={row} className="menu-card salon-card">
+          <Skeleton className="size-12 rounded-full" />
+          <Skeleton className="h-8 w-36" />
+          <Skeleton className="h-6 w-24" />
         </div>
       ))}
     </section>

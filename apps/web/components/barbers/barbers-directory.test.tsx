@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { BarberDirectory, BarberProfile, HolidaySummary } from "@/lib/data/staff";
@@ -62,13 +62,13 @@ describe("Barbers view", () => {
     expect(workingDays).not.toHaveTextContent("9:00 AM – 6:00 PM");
   });
 
-  it("shows the next free slot as an honest placeholder, never a time", () => {
+  it("shows a service-specific loading state before the server answers", () => {
     render(<BarbersView result={{ status: "ok", data: directoryWith() }} nodeEnv="development" />);
 
     const nextFree = screen.getByText(t("barbers.nextFree.label")).closest("div");
 
     expect(screen.getByText(t("barbers.nextFree.label"))).toBeInTheDocument();
-    expect(nextFree).toHaveTextContent(t("barbers.nextFree.comingSoon"));
+    expect(nextFree).toHaveTextContent(t("selection.checking"));
     expect(nextFree).not.toHaveTextContent(/\d{1,2}:\d{2}\s?(AM|PM)/);
   });
 
@@ -77,20 +77,25 @@ describe("Barbers view", () => {
 
     expect(screen.getByRole("link", { name: "Book with Barber A" })).toHaveAttribute(
       "href",
-      "/book",
+      "/book?service=svc-haircut&staff=" + barber.id,
+    );
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "svc-beard" } });
+    expect(screen.getByRole("link", { name: "Book with Barber A" })).toHaveAttribute(
+      "href",
+      "/book?service=svc-beard&staff=" + barber.id,
     );
   });
 
-  it("shows a labelled photo placeholder in development and initials in production", () => {
+  it("uses initials in both environments without a portrait", () => {
     const { rerender } = render(
       <BarbersView result={{ status: "ok", data: directoryWith() }} nodeEnv="development" />,
     );
 
-    expect(screen.getByText(t("barbers.photoPlaceholder"))).toBeInTheDocument();
+    expect(screen.getByText("BA")).toBeInTheDocument();
 
     rerender(<BarbersView result={{ status: "ok", data: directoryWith() }} nodeEnv="production" />);
 
-    expect(screen.queryByText(t("barbers.photoPlaceholder"))).not.toBeInTheDocument();
+    expect(screen.queryByText(/DEV PLACEHOLDER: staff photo/)).not.toBeInTheDocument();
     expect(screen.getByText("BA")).toBeInTheDocument();
   });
 
@@ -106,7 +111,7 @@ describe("Barbers view", () => {
     );
 
     expect(screen.getByAltText("Photo of Barber A")).toBeInTheDocument();
-    expect(screen.queryByText(t("barbers.photoPlaceholder"))).not.toBeInTheDocument();
+    expect(screen.queryByText(/DEV PLACEHOLDER: staff photo/)).not.toBeInTheDocument();
   });
 
   it("never claims a barber has no services when the skills read failed", () => {

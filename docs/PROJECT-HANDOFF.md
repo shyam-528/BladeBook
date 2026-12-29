@@ -1,6 +1,6 @@
 # BladeBook - full project handoff
 
-Last updated 2026-12-24. See `docs/PROGRESS.md` for the current phase and verification results.
+Last updated 2026-12-29. [Resume Phase 8C](HANDOFF-8C.md). See `docs/PROGRESS.md` for the current phase and verification results.
 
 ## 1. Status overview
 
@@ -15,7 +15,7 @@ Eight phases are defined in `docs/PHASES.md`.
 | 5 | Automation engine and booking messages | COMPLETE (extra hardening deferred - see §8) |
 | 6 | Admin dashboard | COMPLETE |
 | 7 | Retention, bot and operations | Approved, known gaps in BACKLOG.md |
-| 8 | Testing and launch | Local checks complete, production and pilot on hold |
+| 8 | Testing and launch | 8B approved, 8C ready for local review. Production and pilot on hold. |
 
 The automated checks used a separate local Supabase project. The developer's original database has all 35 migrations and the existing demo fixtures. For this workspace, start Docker Desktop, run `pnpm db:start` and then `pnpm dev`. Skip the reset and seed steps.
 
@@ -94,6 +94,49 @@ The developer chose to stay local and confirmed there is no approved OTP provide
 
 The homepage queue action now opens `/queue`. The desk can view the next 30 days from `/admin`, move an upcoming confirmed appointment with the same barber, or confirm a cancellation. The desk reuses booking and refund rules. Migration `20261228090000_desk_booking_changes.sql` adds a restricted transaction that checks staff access and the original chair and start under lock, then commits the booking, change notices and staff audit together. No demo reset or seed was needed.
 
+### Phase 8B - Storefront and language
+
+Review the storefront at 360 px and on desktop. The header changes between English and Tamil without navigating away from an active booking. The local preference is stored under `honeyglow.language`. English is used for the initial HTML, search metadata and staff screens. Unknown owner-supplied content is displayed verbatim. The original barber chair artwork has been superseded by the requested storefront update. No gallery photos or customer reviews were invented.
+
+The Tamil catalogue lives in `apps/web/lib/messages/ta.ts`. The public layout uses `components/site/customer-page.tsx` to mount the language provider from `lib/messages/customer.tsx`. Do not move route detection into the root layout because it breaks static generation. Server reads are in `components/site/catalogue-sections.tsx`. Test with `e2e/language.spec.ts` against a separate seeded test project. No reset or migration is needed for 8B.
+
+### Phase 8C - Live openings, combined visits and repeat booking
+
+`GET /api/v1/availability/next` takes a service ID or slug, optional comma-separated `extra` service IDs and optional `staff`. The server searches up to 30 local dates, ending earlier when it finds a time. The response includes the combined quote, eligible staff IDs, time zone and earliest opening or null. The storefront checks again each visible minute and when the tab becomes visible. Service and barber cards show a preview only. The calendar uses the same parameters plus its date.
+
+`POST /api/v1/holds` keeps `serviceId` and accepts an optional array of `additionalServices`. Each selection allows up to ten distinct services, one of each. The server resolves active published rows, checks every skill, adds the durations and prices and applies one cleanup buffer. The appointment exclusion constraint still protects the full interval. A single insert saves every service snapshot. Failed snapshot writes trigger hold cleanup. Fresh confirmation rechecks the snapshot, staff and slot before payment or confirmation. Replays of already confirmed bookings and pending payment links keep their existing handling.
+
+History passes only public service and staff IDs and a repeat flag to `/book`. No old booking ID, price, time, consent, discount, session or payment details are copied. If any service cannot be matched, the customer chooses again. An unavailable barber falls back to any eligible barber with a notice. Reschedules use booked durations and prices and require every service. No migration or demo refresh is required.
+
+Run `e2e/booking.spec.ts` against a disposable seeded project. The single and combined scenarios share the normal three fake OTP requests per IP per hour. A full rerun needs fresh test fixtures or the next rate-limit window. The admin day test can add working hours on the weekly day off in the disposable project.
+
+### Storefront reference update
+
+All 12 local service cards, the homepage appointment panel and the price list use the same published catalogue. Service durations and slot times appear in booking. See [local demo services](#local-demo-services).
+
+The [Gallery](http://127.0.0.1:3000/gallery) carousel in `apps/web/components/gallery/style-gallery.tsx` is an original implementation based on the last recording. It uses the local Pexels photos listed below with sample labels. The client work gallery still requires consent. The arrow buttons, keyboard, swipe and progress controls change the selected image. Selecting the center opens a larger view. Escape returns focus to the selected photo.
+
+Both [React Bits registries](https://pro.reactbits.dev/docs/installation) are configured in `apps/web/components.json` with the `REACTBITS_LICENSE_KEY` placeholder. The official CLI could not install the licensed component without this variable. The custom gallery has no dependency on it. For a future licensed installation, configure the key locally in the web app and run `npx shadcn@latest add @reactbits-starter/skewed-carousel-tw` from `apps/web`. Keep credentials out of Git.
+
+The second recording guides the Services page. The photo header and dark booking banner use existing local images. The grid shows up to four published services per row. The public Barbers navigation and profiles have been removed. Old links redirect to Services. Customers can still choose a qualified barber during booking.
+
+The developer provided a screen recording of a barbershop theme. The public site now has a sticky charcoal header, a three-slide hero with arrow keys, buttons and swipe, a photo collage, service cards, a split appointment panel, price lists, a return-to-top control and a contact footer. The public stylesheet is `apps/web/app/(site)/storefront.css`. The Prata Latin font and its SIL Open Font License are in `apps/web/app/(site)/fonts`. Tamil retains its existing typeface. Reduced motion disables the entry effects.
+
+The appointment form passes only a public service ID, an optional barber ID and the shop-local date of the next opening. The calendar requests availability again. A stale date or missing selection returns to service review. No customer details, hold, payment or consent are created by the shortcut. Staff tools, data schema and server pricing rules are unchanged.
+
+The images in `apps/web/public/barber` illustrate barbering techniques and equipment. They are separate from HoneyGlow’s portfolio, staff records, customer reviews and structured data. Never represent these images as the shop or its work. See the [Pexels license](https://www.pexels.com/license/). The footer credits the image source.
+
+| Decorative file | Pexels original |
+|---|---|
+| `cut.jpg` | [Photo 7518761](https://images.pexels.com/photos/7518761/pexels-photo-7518761.jpeg) |
+| `beard.jpg` | [Photo 3998417](https://images.pexels.com/photos/3998417/pexels-photo-3998417.jpeg) |
+| `finish.jpg` | [Photo 7518763](https://images.pexels.com/photos/7518763/pexels-photo-7518763.jpeg) |
+| `brush.jpg` | [Photo 1319459](https://images.pexels.com/photos/1319459/pexels-photo-1319459.jpeg) |
+| `profile.jpg` | [Photo 3998415](https://images.pexels.com/photos/3998415/pexels-photo-3998415.jpeg) |
+| `detail.jpg` | [Photo 1805600](https://images.pexels.com/photos/1805600/pexels-photo-1805600.jpeg) |
+| `chair.jpg` | [Photo 3998421](https://images.pexels.com/photos/3998421/pexels-photo-3998421.jpeg) |
+| `scissors.jpg` | [Photo 1319460](https://images.pexels.com/photos/1319460/pexels-photo-1319460.jpeg) |
+
 ## 5. Architecture map
 
 - `apps/web/app/(site)/` - public pages, booking, my bookings, queue.
@@ -163,4 +206,25 @@ From `docs/UX-JOURNEYS.md` §9 and phase reports:
 
 ## 9. How to continue
 
-Review 8A and stop for approval before the 8B storefront and language work. Follow [the improvement sequence](PHASES.md#honeyglow-local-improvement-sequence) and [the launch checklist](LAUNCH.md). Use the existing demo without a reset or repeat seed. The developer owns Git commits and pushes. Hosting and customer outreach remain on hold.
+Review 8C and stop for approval before 8D cash and UPI collection records. Follow [the improvement sequence](PHASES.md#honeyglow-local-improvement-sequence) and [the launch checklist](LAUNCH.md). Use the existing demo without a reset or repeat seed. The developer owns Git commits and pushes. Hosting and customer outreach remain on hold.
+
+### Local demo services
+
+A fresh local setup with `pnpm db:seed` includes all twelve services. For a database that already contains the local demo, run `pnpm db:seed:services` once. This guarded supplement inserts missing rows and assigns newly added services to demo Barber A. It preserves existing appointments, staff settings and price edits. No reset or schema migration is needed.
+
+Haircut and Beard trim retain their existing shop values. The ten items below are demo prices and temporary durations, stored as integer paise and minutes in `supabase/demo-services.sql`. Confirm the menu with the salon before enabling it outside the local demo. The scheduling engine applies the existing five-minute cleanup buffer once per visit.
+
+| Demo service | Price | Duration |
+|---|---:|---:|
+| Smooth Shave | ₹100 | 15 min |
+| Face Masking | ₹150 | 20 min |
+| Head Massage | ₹150 | 20 min |
+| Hair Colouring | ₹500 | 45 min |
+| Hair Straightening | ₹1,000 | 90 min |
+| Bright Facial | ₹500 | 45 min |
+| Hair Spa | ₹400 | 45 min |
+| De-tan | ₹300 | 25 min |
+| Threading | ₹50 | 10 min |
+| Hair Wash | ₹100 | 10 min |
+
+Try [Head Massage and Hair Wash](http://127.0.0.1:3000/book?service=head-massage&service=hair-wash) for a ₹250, 30-minute visit. Viewing availability does not reserve a slot.

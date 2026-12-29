@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 
 import { PolicyList, PolicyPage, PolicySection } from "@/components/site/policy-page";
@@ -39,7 +40,7 @@ export default function PrivacyPolicyPage() {
       currentHref="/policies/privacy"
     >
       <PolicySection headingKey="site.policies.privacy.who.heading">
-        <p>{t("site.policies.privacy.who.body")}</p>
+        <p>{<Message id="site.policies.privacy.who.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.collect.heading">
@@ -51,15 +52,15 @@ export default function PrivacyPolicyPage() {
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.consent.heading">
-        <p>{t("site.policies.privacy.consent.body")}</p>
+        <p>{<Message id="site.policies.privacy.consent.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.payments.heading">
-        <p>{t("site.policies.privacy.payments.body")}</p>
+        <p>{<Message id="site.policies.privacy.payments.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.sharing.heading">
-        <p>{t("site.policies.privacy.sharing.body")}</p>
+        <p>{<Message id="site.policies.privacy.sharing.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.retention.heading">
@@ -67,9 +68,9 @@ export default function PrivacyPolicyPage() {
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.rights.heading">
-        <p>{t("site.policies.privacy.rights.export")}</p>
-        <p>{t("site.policies.privacy.rights.delete")}</p>
-        <p>{t("site.policies.privacy.rights.how")}</p>
+        <p>{<Message id="site.policies.privacy.rights.export" />}</p>
+        <p>{<Message id="site.policies.privacy.rights.delete" />}</p>
+        <p>{<Message id="site.policies.privacy.rights.how" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.cookies.heading">
@@ -77,7 +78,7 @@ export default function PrivacyPolicyPage() {
       </PolicySection>
 
       <PolicySection headingKey="site.policies.privacy.legal.heading">
-        <p>{t("site.policies.privacy.legal.body")}</p>
+        <p>{<Message id="site.policies.privacy.legal.body" />}</p>
       </PolicySection>
     </PolicyPage>
   );

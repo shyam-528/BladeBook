@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -37,21 +38,23 @@ export default async function FeedbackPage({ params }: PageProps<"/feedback/[tok
     >
       {result.status === "ok" ? (
         result.data.alreadySubmitted ? (
-          <FeedbackThanks
-            googleReviewUrl={result.data.googleReviewUrl}
-            alreadySubmitted={true}
-          />
+          <FeedbackThanks googleReviewUrl={result.data.googleReviewUrl} alreadySubmitted={true} />
         ) : (
           <>
             <header className="flex flex-col gap-2">
               <h1 className="font-heading text-h1 text-foreground sm:text-display">
-                {t("feedback.title")}
+                {<Message id="feedback.title" />}
               </h1>
               <p className="text-body text-muted-foreground">
-                {t("feedback.intro", {
-                  name: result.data.firstName,
-                  date: result.data.visitDate,
-                })}
+                {
+                  <Message
+                    id="feedback.intro"
+                    values={{
+                      name: result.data.firstName,
+                      date: result.data.visitDate,
+                    }}
+                  />
+                }
               </p>
             </header>
 
@@ -64,20 +67,24 @@ export default async function FeedbackPage({ params }: PageProps<"/feedback/[tok
             id="feedback-invalid-heading"
             className="font-heading text-h1 text-foreground sm:text-display"
           >
-            {result.error.code === "FEEDBACK_LINK_INVALID"
-              ? t("feedback.invalidTitle")
-              : t("feedback.errorTitle")}
+            {result.error.code === "FEEDBACK_LINK_INVALID" ? (
+              <Message id="feedback.invalidTitle" />
+            ) : (
+              <Message id="feedback.errorTitle" />
+            )}
           </h1>
           <p className="text-body text-muted-foreground">
-            {result.error.code === "FEEDBACK_LINK_INVALID"
-              ? t("feedback.invalidBody", { phone: shop.phoneDisplay })
-              : t("feedback.errorBody")}
+            {result.error.code === "FEEDBACK_LINK_INVALID" ? (
+              <Message id="feedback.invalidBody" values={{ phone: shop.phoneDisplay }} />
+            ) : (
+              <Message id="feedback.errorBody" />
+            )}
           </p>
           <Link
             href="/"
             className="inline-flex min-h-touch w-fit items-center rounded-lg border border-ink px-4 py-2 text-label font-medium text-foreground underline underline-offset-4 hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
-            {t("feedback.backHome")}
+            {<Message id="feedback.backHome" />}
           </Link>
         </section>
       )}

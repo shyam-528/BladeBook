@@ -1,7 +1,19 @@
+"use client";
+
 import { Skeleton } from "@/components/ui/skeleton";
-import { t } from "@/lib/messages";
+import { CustomerPage } from "@/components/site/customer-page";
+import { useT } from "@/lib/messages/customer";
 
 export default function Loading() {
+  return (
+    <CustomerPage>
+      <LoadingContent />
+    </CustomerPage>
+  );
+}
+
+function LoadingContent() {
+  const t = useT();
   return (
     <main
       id="main-content"

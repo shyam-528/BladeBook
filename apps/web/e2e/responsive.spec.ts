@@ -15,7 +15,6 @@ import { expect, test, type Page } from "@playwright/test";
 const PUBLIC_ROUTES = [
   "/",
   "/services",
-  "/barbers",
   "/gallery",
   "/contact",
   "/book",

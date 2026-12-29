@@ -47,17 +47,14 @@ describe("Gallery view", () => {
       "href",
       "/services",
     );
-    expect(screen.queryByText(t("gallery.devTile", { number: 1 }))).not.toBeInTheDocument();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
-  it("shows labelled development placeholders next to the empty state outside production", () => {
+  it("keeps the empty gallery free of mock work photos in development", () => {
     render(<GalleryView result={galleryWith([])} nodeEnv="development" />);
 
     expect(screen.getByRole("heading", { name: t("gallery.emptyTitle") })).toBeInTheDocument();
-    expect(screen.getByText(t("gallery.devTile", { number: 1 }))).toBeInTheDocument();
-    expect(screen.getByText(t("gallery.devTile", { number: 4 }))).toBeInTheDocument();
-    expect(screen.getByText(t("gallery.devNote"))).toBeInTheDocument();
+    expect(screen.queryByText(/DEV PLACEHOLDER/)).not.toBeInTheDocument();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 

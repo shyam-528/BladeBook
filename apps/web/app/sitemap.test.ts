@@ -35,7 +35,6 @@ describe("sitemap", () => {
     expect(urls).toEqual([
       "https://honeyglow.example",
       "https://honeyglow.example/services",
-      "https://honeyglow.example/barbers",
       "https://honeyglow.example/contact",
       "https://honeyglow.example/book",
       "https://honeyglow.example/policies/privacy",
@@ -71,7 +70,6 @@ describe("sitemap", () => {
     expect(urls).toEqual([
       "https://honeyglow.example",
       "https://honeyglow.example/services",
-      "https://honeyglow.example/barbers",
       "https://honeyglow.example/gallery",
       "https://honeyglow.example/contact",
       "https://honeyglow.example/book",

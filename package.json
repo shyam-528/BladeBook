@@ -22,7 +22,8 @@
     "db:stop": "supabase stop",
     "db:status": "supabase status",
     "db:reset": "supabase db reset",
-    "db:seed": "node scripts/seed.mjs"
+    "db:seed": "node scripts/seed.mjs",
+    "db:seed:services": "node scripts/seed.mjs --services-only"
   },
   "devDependencies": {
     "supabase": "^3.5.0"

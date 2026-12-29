@@ -47,7 +47,7 @@ Proposed route names are design suggestions; the API surface in SPEC §11 is the
 |---|---|---|---|---|---|
 | 3.1 | Home | `/` | 2 | public | §9 Pages |
 | 3.2 | Services | `/services` | 2 | public | §9 Pages |
-| 3.3 | Barbers | `/barbers` | 2 | public | §9 Pages |
+| 3.3 | Former Barbers link | `/barbers` | 8C | redirect to Services | §9 Pages |
 | 3.4 | Gallery | `/gallery` | 2 | public | §9 Pages |
 | 3.5 | Contact and policies | `/contact`, `/policies/[slug]` | 2 | public | §9 Pages |
 | 4.1 | Book, step 1: service | `/book` | 3 | public | §6, §9 |
@@ -111,7 +111,7 @@ carries a 1 px Ink border so its boundary passes 3:1; Brass on Ink needs no bord
 | Caption | DM Sans 400 | 12/16 | 12/16 |
 
 Rules: inputs are at least 16 px on mobile (prevents iOS zoom). No long text in all caps. Headings
-never rely on Brass-on-Cream. Text must survive 30 % expansion for a future Tamil catalogue.
+never rely on Brass-on-Cream. Text must survive 30 % expansion for Tamil translations.
 
 ### 1.3 Layout, spacing and shape
 
@@ -137,7 +137,7 @@ never rely on Brass-on-Cream. Text must survive 30 % expansion for a future Tami
 **Mobile header (56 px):** `HoneyGlow` wordmark left, menu button right (44 px). The Book action
 lives in the fixed bottom bar, so the header stays uncluttered at 360 px.
 
-**Desktop header (72 px):** wordmark, links (Services, Barbers, Gallery, Contact), and a Brass
+**Desktop header (72 px):** wordmark, links (Services, Gallery, Contact), and a Brass
 **Book now** button.
 
 **Fixed bottom bar (mobile only):**
@@ -148,7 +148,7 @@ lives in the fixed bottom bar, so the header stays uncluttered at 360 px.
 └────────────────────────────────────────┘
 ```
 
-- Present on Home, Services, Barbers, Gallery, Contact/policies, My bookings and Queue.
+- Present on Home, Services, Gallery, Contact/policies, My bookings and Queue.
 - Hidden during the booking flow, where a sticky step action bar (summary + hold timer + primary
   CTA) takes its place.
 - Absent from the admin dashboard.
@@ -209,7 +209,7 @@ than English, wants a haircut and maybe a beard trim, and books while outside th
 | # | Stage | What the customer does | Screen | What the system does |
 |---|---|---|---|---|
 | 1 | Discover | Searches "barber near me", opens a WhatsApp link, or walks past | Home | Shows real shop name, address, hours, phone and a Book CTA. No invented reviews or photos. |
-| 2 | Check | Reads services, prices and durations; checks the barber and hours | Services, Barbers, Contact | Prices and durations come from the catalogue; hours from settings. Tuesday is shown as closed. |
+| 2 | Check | Reads services, prices and durations; checks the barber and hours | Services, Contact | Prices and durations come from the catalogue; hours from settings. Tuesday is shown as closed. |
 | 3 | Choose path | Taps **Book a slot** or **Join walk-in queue** | Home | Both paths are visible in the hero. |
 | 4 | Book, step 1 | Picks one or more services | 4.1 | Server returns price and total duration. |
 | 5 | Book, step 2 | Picks "any available" or a barber, a date and a time | 4.2 | Server generates slots, creates a 5-minute hold, returns the hold expiry. |
@@ -316,15 +316,14 @@ give hours, location and contact without scrolling forever.
 ── Home · 360 px ─────────────────────────────────────────
 HoneyGlow                                            ☰
 ──────────────────────────────────────────────────────────
-[DEV PLACEHOLDER: real shop hero photo]
-[PROD HIDDEN unless a consented photo exists; the
- typographic hero below is used instead]
+[Three decorative slides with arrows, dots and swipe]
 
 Haircuts and beard trims.
-Walk in or book your chair.                ← DM Serif Display
+Walk in or book your chair.                ← Prata heading, DM Sans body
 
 [ Book a slot ]   [ Join walk-in queue ]
-Open now · closes 20:00                    ← [SERVER], Asia/Kolkata
+Open 7 AM to 8 PM · closed Tuesday
+[Welcome, location, illustrative photo collage]
 ──────────────────────────────────────────────────────────
 Popular services                            See all
 ┌ Haircut ──────────────── ₹200 · 30 min ──────────────┐
@@ -333,21 +332,19 @@ Popular services                            See all
 │                                            [ Book ]  │
 └──────────────────────────────────────────────────────┘
 ──────────────────────────────────────────────────────────
-Your barber
-[DEV: photo]   Barber A
-[PROD: “A”]    All services · 9:00–18:00
-               Next free: [SERVER]
-               [ See barbers ]
+Make an appointment
+[Service] [Barber]
+[Next opening] [Choose a time]
 ──────────────────────────────────────────────────────────
 Gallery                                    [PROD HIDDEN]
-[DEV PLACEHOLDER: 3 work-photo tiles]
+[Customer consent note while empty]
 ──────────────────────────────────────────────────────────
 Reviews                                    [PROD HIDDEN]
-[DEV PLACEHOLDER: no reviews yet]
+[No reviews yet]
 [Never render stars until a real review exists]
 ──────────────────────────────────────────────────────────
 Find us
-[DEV PLACEHOLDER: map]
+[Directions by address until the map pin is verified]
 CNR School opposite, Walajapet, Ranipet
 Call / WhatsApp: 95383 29732
 Mon, Wed–Sun 7:00–20:00 · Tuesday closed
@@ -356,94 +353,33 @@ Footer: Contact · Policies · Language · Privacy
 [ Book ]          [ Call ]          [ Directions ]   ← fixed
 ```
 
-**Desktop adaptation:** hero becomes two columns (copy left, real photo right); services in a
-2-up grid; barber card horizontal; gallery 3-up; map and hours side by side; header navigation
-with **Book now**. The bottom bar disappears.
+The storefront revision follows the developer’s reference recording. The charcoal header stays visible above a full-width hero. The hero is manually controlled and has one heading, real hours, booking and queue links. Keyboard arrows and touch swipes complement the buttons. The introduction uses overlapping decorative photos. Staff, gallery and review content remain separate. See [image sources](PROJECT-HANDOFF.md#storefront-reference-update).
+
+On desktop the live appointment panel places the service and barber selectors alongside a barbering photo. On a phone the controls stack. **Choose a time** opens the next available date for that selection. Check the server’s current slots before showing times and create no hold until the customer selects a slot. Back returns to the selection step. The price list shows published names and prices. Contact and policy links remain in the footer.
 
 **States**
 
-- **Loading:** hero copy and CTAs render immediately; service and barber cards are skeletons;
-  map area is a skeleton. Reviews and gallery are absent until loaded.
+- **Loading:** hero copy and CTAs render immediately; service cards are skeletons;
+  directions use the verified address.
 - **Empty:** if no services exist, hide the popular-services block and show "Services are being
   updated. Call 95383 29732." If no barber exists, hide that block. Reviews and gallery are hidden
-  in production when empty. In development, labelled placeholders appear.
+  in production when empty. In development, concise empty states appear.
 - **Error:** section-level message with **Retry**; the hero and contact block stay usable. If
   hours fail to load, show "Hours unavailable right now" rather than a guess.
 
 ### 3.2 Services
 
-**Purpose:** answer "what does it cost and how long?" and start a booking from any item.
+The photo header introduces the catalogue. Centered cards show an icon, service name and rupee price. Desktop fits up to four per row and phones stack cards. The homepage price list omits durations too. Select a published service to open booking with the service preselected. The appointment panel checks availability and displays the price. Open the booking page to see duration and available times.
 
-```
-── Services · 360 px ─────────────────────────────────────
-‹ Home              Services                        ☰
-──────────────────────────────────────────────────────────
-Services
-Prices and durations for every service.
-──────────────────────────────────────────────────────────
-[ All services ]        ← chips only when categories exist
-──────────────────────────────────────────────────────────
-Haircut
-₹200 · 30 min                                 [ Book ]
-──────────────────────────────────────────────────────────
-Beard trim
-₹120 · 20 min                                 [ Book ]
-──────────────────────────────────────────────────────────
-[OWNER INPUT NEEDED: service categories and order]
-──────────────────────────────────────────────────────────
-[ Book ]          [ Call ]          [ Directions ]   ← fixed
-```
+All 12 seeded services use real booking links in the local demo. Ten have temporary durations. Display loading skeletons until the read completes. An empty catalogue offers a phone link. Errors offer a retry.
 
-**Desktop adaptation:** 2-up cards in a max-1200 px container; category chips stay above the grid.
+### 3.3 Former Barbers link
 
-**States**
-
-- **Loading:** three skeleton rows with the price and Book button shapes.
-- **Empty:** "No services are listed right now. Call 95383 29732." No dummy services.
-- **Error:** "Services couldn't load." + **Retry**; keep the header and contact.
-
-**Build note:** tapping **Book** opens §4.1 with that service preselected. Price and duration are
-displayed from the catalogue; the buffer is operational and is not shown to customers.
-
-### 3.3 Barbers
-
-**Purpose:** show who will cut your hair, what they do, when they work and the next free time.
-
-```
-── Barbers · 360 px ─────────────────────────────────────
-‹ Home             Barbers                         ☰
-──────────────────────────────────────────────────────────
-Barbers
-[DEV PLACEHOLDER: staff photo]
-[PROD: initials avatar if no consented photo]
-
-Barber A
-Haircut · Beard trim
-Hours 9:00–18:00 · Lunch 13:00–14:00
-Working days: [OWNER INPUT NEEDED]
-Shop closed Tuesdays
-Next free: [SERVER]
-[ Book with Barber A ]
-──────────────────────────────────────────────────────────
-[ Book ]          [ Call ]          [ Directions ]   ← fixed
-```
-
-**Desktop adaptation:** card grid; one card today, but the layout must not look broken with one.
-
-**States**
-
-- **Loading:** card skeleton with avatar circle and two text lines.
-- **Empty:** "No barbers are listed yet. Call 95383 29732."
-- **Error:** "Barbers couldn't load." + **Retry**.
-- **No next free slot:** show "No free slot in the next 30 days" and a **Join waitlist** link
-  instead of an invented time.
-
-**Build note:** "Next free" comes from the availability endpoint (SPEC §11), never a browser
-calculation.
+The 8C storefront revision retires the directory. Old bookmarks redirect to Services. The homepage appointment panel and booking flow still offer eligible staff.
 
 ### 3.4 Gallery
 
-**Purpose:** show real work photos, published only with consent. It is not a stock-photo wall.
+The sample carousel uses individually labelled style examples from Pexels. Swipe or use arrow keys to rotate the cards. Select the center image to enlarge it. The separate client work area below shows only consented work.
 
 ```
 ── Gallery · 360 px ─────────────────────────────────────
@@ -476,7 +412,7 @@ keyboard support and focus return.
 
 **Content rule:** `docs/SHOP.md` currently says "use random pic". That conflicts with the
 no-fabricated-photos rule, so this document treats it as "no real assets supplied yet" and uses
-labelled placeholders. See §9, question 3.
+an empty gallery until approved images are published. See §9, question 3.
 
 ### 3.5 Contact and policies
 
@@ -553,7 +489,7 @@ right; policy bodies max 720 px.
 - No account or password. The mobile number plus OTP is the identity for this booking and for the
   manage link later.
 - Entry points: Home **Book a slot** (no preselection), Services **Book** (service preselected),
-  Barbers **Book with …** (barber preselected), and a WhatsApp bot link (A11).
+  Home **Choose a time** (service, optional barber and date), and a WhatsApp bot link (A11).
 - The URL may carry step and preselection, but never price, duration or availability. Those come
   from the server on every step.
 - **Hold:** selecting a slot calls the holds endpoint. The server returns `hold_expires_at`
@@ -577,6 +513,8 @@ right; policy bodies max 720 px.
 
 ### 4.1 Book, step 1: service
 
+Booking initially shows four service choices. **See more** expands the remaining services and **Show less** folds the list again. Selected services stay visible, including those preselected by a link or repeat booking. When more than four are selected the collapsed list keeps every selected service. The public Services catalogue still shows the complete menu.
+
 ```
 ── Book · step 1 of 3 · 360 px ──────────────────────────
 ‹ Cancel                  Book                    ① ② ③
@@ -598,8 +536,7 @@ Total  [SERVER: price · duration]       ← sticky summary
 
 - Rows are 48 px tall with the whole row as the target; the checkbox is the state, not the only
   target.
-- **Assumption A1:** multiple services per appointment are allowed because the schema has
-  `appointment_services`. If the product decides on one service only, the same layout uses radios.
+- The service checkboxes allow up to ten distinct services for one visit. Continue opens the first available date for the whole selection. The customer picks a time before a hold starts.
 - Price and duration totals are server values; the browser never adds them up.
 - Selected services survive Back from step 2.
 
@@ -811,7 +748,7 @@ Upcoming
 │ [ Reschedule ]        [ Cancel ]                     │
 └──────────────────────────────────────────────────────┘
 History
-› Completed · [date] · Haircut · [SERVER price]   [Rebook]
+› Completed · [date] · Haircut · [SERVER price]   [Book again]
 › Cancelled · [date] · Beard trim
 Loyalty
 Stamps: [SERVER] · Reward on your 10th visit
@@ -827,6 +764,7 @@ Privacy
 ```
 
 - The manage link from WhatsApp opens this page already signed in with a short-lived token.
+- **Book again** preselects all past services and the barber if still eligible. Missing services require a new selection. Show the current price and the next opening before asking the customer to choose a fresh time. Never carry forward the old appointment, payment or consent.
 - The same mobile can have at most 2 upcoming bookings (SPEC §6); the page explains the limit
   when the customer tries to book again.
 - Loyalty is an append-only ledger; the UI shows the server count, not a locally computed one.
@@ -1258,7 +1196,7 @@ Target: **WCAG 2.1 AA** on every customer and admin screen.
   have an accessible name. No text baked into images.
 - Forms: visible labels, `aria-describedby` for hints and errors, `aria-invalid` on error, an
   error summary after submit, and values preserved on failure.
-- Language: `lang="en"` now; Tamil content is wrapped with `lang="ta"` when the catalogue is added.
+- The public language switch updates the document language to en or ta. English is the default.
 - Live regions: polite (`role="status"`) for hold warnings, queue updates and toasts; errors are
   announced once, not repeatedly. No announcement of a countdown every second.
 - `prefers-reduced-motion` is respected; no flashing (nothing above 3 flashes per second).
@@ -1332,15 +1270,15 @@ The shop-hours versus barber-hours difference is an open question (§9, Q1).
 | Missing | Where | Development | Production |
 |---|---|---|---|
 | Logo | Header | Wordmark "HoneyGlow" + `[DEV PLACEHOLDER: logo]` | Wordmark only |
-| Shop, barber or work photos | Home hero, Barbers, Gallery | Labelled dashed placeholder tiles | Hidden, or initials avatar; never stock or generated photos presented as real |
+| Shop, barber or work photos | Home hero, Gallery | Labelled dashed placeholder tiles | Hidden, or initials avatar; never stock or generated photos presented as real |
 | Reviews and ratings | Home | `[DEV PLACEHOLDER: no reviews yet]`, no stars | Section hidden |
 | Map pin | Home, Contact | Map placeholder | Address + directions link until the pin is verified |
-| Barber display name and photo | Barbers, booking | "Barber A", avatar placeholder | Owner-configured; if missing, hide the photo and use a neutral role label |
-| Working days | Barbers | `[OWNER INPUT NEEDED]` | Line hidden until configured |
+| Barber display name and photo | Booking | "Barber A", avatar placeholder | Owner-configured; if missing, hide the photo and use a neutral role label |
+| Working days | Booking | `[OWNER INPUT NEEDED]` | Line hidden until configured |
 | Policy text | Policies | `[POLICY TEXT REQUIRED]` | Owner-approved text or a "being updated" note |
 | Service categories | Services | Flat "All services" list | Owner-configured |
 | Loyalty reward | My bookings | `[OWNER INPUT NEEDED]` | Stamps shown; reward line hidden until configured |
-| Tamil copy | All | English only | Tamil catalogue when translated |
+| Tamil copy | Customer pages | English and Tamil | Shop review before launch |
 
 Rule: a placeholder is always visibly labelled in development and is always removed or replaced
 in production. `[OWNER INPUT NEEDED]` and `[POLICY TEXT REQUIRED]` are build-time markers for the
@@ -1349,7 +1287,7 @@ team, never text a customer sees. Missing content never becomes invented content
 ### 8.3 Copy and formatting
 
 - Voice: plain, warm and short. No "best in town", no invented awards, no hype.
-- English now, Tamil later through the message catalogue. Keep sentences short and allow 30 %
+- English and Tamil through the message catalogues. Keep sentences short and allow 30 %
   expansion.
 - Money: ₹ with Indian digit grouping (`₹200`, `₹1,200`), from integer paise on the server.
 - Dates and times: Asia/Kolkata. Wireframes use 24-hour shorthand for compactness; the shipped
@@ -1388,8 +1326,8 @@ team, never text a customer sees. Missing content never becomes invented content
 | Q7 | Which payment methods does the shop accept at the counter? | Cash-up and payment labels |
 | Q8 | What service categories and display order should Services use? | Category chips and booking grouping |
 | Q9 | What is the loyalty reward on the 10th visit, and are referrals active? | My bookings and marketing copy |
-| Q10 | Should the interface be English first with Tamil later, or Tamil first? | Message catalogue and content workload |
-| Q11 | What is the barber's display name and photo? | Barbers page and booking summary |
+| Q10 | English is the default in 8B. Is the Tamil wording approved? | Review translated customer text before release |
+| Q11 | What is the barber's display name and photo? | Booking summary |
 | Q12 | Should a public email or social links be shown? | Contact page completeness |
 | Q13 | Is a 5-minute hold enough for OTP plus a UPI payment, or should the hold extend during an active payment? | UX risk on slow connections; the server already handles the expired-hold refund case |
 

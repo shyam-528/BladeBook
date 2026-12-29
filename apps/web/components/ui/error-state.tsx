@@ -1,8 +1,10 @@
+"use client";
+
 import type { ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 
 type ErrorStateProps = {
   title: string;
@@ -19,6 +21,7 @@ type ErrorStateProps = {
  * reference. role="alert" announces it once (docs/UX-JOURNEYS.md §1.6).
  */
 function ErrorState({ title, description, reference, action, className }: ErrorStateProps) {
+  const t = useT();
   return (
     <div
       role="alert"

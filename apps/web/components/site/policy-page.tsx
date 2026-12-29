@@ -1,9 +1,12 @@
+"use client";
+
 import { MessageCircle, Phone } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { t, type MessageKey } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
+import { type MessageKey } from "@/lib/messages";
 import { shop } from "@/lib/shop";
 import { policyLinks } from "@/lib/site-links";
 
@@ -29,6 +32,7 @@ export interface PolicyPageProps {
  * body, a contact prompt and links to the other policies.
  */
 export function PolicyPage({ titleKey, introKey, currentHref, children }: PolicyPageProps) {
+  const t = useT();
   const relatedLinks = policyLinks.filter((link) => link.href !== currentHref);
 
   return (
@@ -108,6 +112,7 @@ export interface PolicySectionProps {
 
 /** One section of a policy: a heading and its prose body. */
 export function PolicySection({ headingKey, children }: PolicySectionProps) {
+  const t = useT();
   return (
     <section className="flex flex-col gap-3">
       <h2 className="font-heading text-h2 text-foreground">{t(headingKey)}</h2>
@@ -123,6 +128,7 @@ export interface PolicyListProps {
 
 /** Bulleted list of policy points, styled to match the prose. */
 export function PolicyList({ items }: PolicyListProps) {
+  const t = useT();
   return (
     <ul className="flex list-disc flex-col gap-2 pl-5 marker:text-muted-foreground">
       {items.map((item) => (

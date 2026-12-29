@@ -131,6 +131,71 @@ export interface BookingDetails {
   manageToken?: string;
 }
 
+/** Recheck current catalogue rows and the entire chair interval before a new
+ * confirmation or payment. The notice cutoff was satisfied when we held it. */
+async function verifyHeldSelection(
+  appointment: AppointmentRecord,
+  now: Date,
+): Promise<ServiceResult<true>> {
+  const snapshots = await listAppointmentServices(appointment.id);
+  if (snapshots.status === "error") return internalError();
+  const [primary, ...rest] = snapshots.data;
+  if (!primary) return internalError();
+  const start = Date.parse(appointment.startsAt);
+  const context = await loadBookingContext(
+    primary.serviceId,
+    new Date(start - 2 * DAY_MS),
+    new Date(start + 2 * DAY_MS),
+    {
+      excludeAppointmentId: appointment.id,
+      additionalServices: rest.map((line) => line.serviceId),
+    },
+  );
+  const changed = {
+    status: "error" as const,
+    error: serviceError(
+      "SELECTION_CHANGED",
+      "The services or barber changed. Review your selection and choose a new time.",
+      409,
+    ),
+  };
+  if (context.status === "error") return context.error.status === 404 ? changed : context;
+  const { services, settings, service } = context.data;
+  if (
+    snapshots.data.some((line, i) => {
+      const live = services?.[i];
+      return (
+        !live ||
+        live.id !== line.serviceId ||
+        live.pricePaise !== line.pricePaise ||
+        live.durationMinutes !== line.durationMinutes ||
+        line.quantity !== 1
+      );
+    }) ||
+    service.pricePaise !== appointment.pricePaise + (appointment.discountPaise ?? 0) ||
+    service.durationMinutes !== appointment.durationMinutes ||
+    Date.parse(appointment.blockedUntil) !==
+      start + (service.durationMinutes + settings.cleanupBufferMinutes) * 60_000
+  )
+    return changed;
+  const date = localDateKey(appointment.startsAt, settings.timeZone);
+  if (!date) return internalError();
+  const availability = buildAvailability(
+    { ...context.data, settings: { ...settings, minNoticeMinutes: 0 } },
+    { service: primary.serviceId, staffId: appointment.staffId, from: date, to: date },
+    now,
+  );
+  if (availability.status === "error")
+    return availability.error.code === "STAFF_NOT_FOUND" ? changed : availability;
+  if (
+    !availability.data.anyBarber.some(
+      (slot) => slot.staffId === appointment.staffId && Date.parse(slot.startsAt) === start,
+    )
+  )
+    return changed;
+  return { status: "ok", data: true };
+}
+
 export async function confirmBooking(
   request: ConfirmBookingRequest,
   now: Date = new Date(),
@@ -212,6 +277,9 @@ export async function confirmBooking(
   if (otp.status === "error") {
     return otp;
   }
+
+  const current = await verifyHeldSelection(appointment, now);
+  if (current.status === "error") return current;
 
   const customer = await findOrCreateCustomer(mobile, request.fullName);
 
@@ -574,7 +642,7 @@ async function rescheduleOptions(
     primaryServiceId,
     new Date(startsAtMs - 2 * DAY_MS),
     new Date(startsAtMs + 2 * DAY_MS),
-    { excludeAppointmentId: appointment.id },
+    { excludeAppointmentId: appointment.id, additionalServices: serviceIds.slice(1) },
   );
 
   if (context.status === "error") {

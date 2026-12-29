@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { apiPost, type ApiFailure } from "@/lib/api-client";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
+import type { MessageKey } from "@/lib/messages";
 import { useResendCooldown } from "@/lib/use-resend-cooldown";
 
 export interface CustomerSession {
@@ -38,25 +39,25 @@ function digitsOnly(value: string, maxLength: number): string {
   return value.replace(/\D/g, "").slice(0, maxLength);
 }
 
-function otpError(failure: ApiFailure): string {
+function otpError(failure: ApiFailure): MessageKey {
   switch (failure.code) {
     case "OTP_INVALID":
-      return t("myBookings.signIn.errorOtpInvalid");
+      return "myBookings.signIn.errorOtpInvalid";
     case "OTP_EXPIRED":
-      return t("myBookings.signIn.errorOtpExpired");
+      return "myBookings.signIn.errorOtpExpired";
     case "OTP_ATTEMPTS_EXCEEDED":
-      return t("myBookings.signIn.errorOtpAttempts");
+      return "myBookings.signIn.errorOtpAttempts";
     case "RATE_LIMITED":
-      return t("myBookings.signIn.errorRateLimited");
+      return "myBookings.signIn.errorRateLimited";
     case "CUSTOMER_NOT_FOUND":
-      return t("myBookings.signIn.errorCustomerNotFound");
+      return "myBookings.signIn.errorCustomerNotFound";
     case "SESSION_UNAVAILABLE":
     case "BOOKING_UNAVAILABLE":
-      return t("myBookings.signIn.errorUnavailable");
+      return "myBookings.signIn.errorUnavailable";
     case "VALIDATION_ERROR":
-      return t("myBookings.signIn.mobileError");
+      return "myBookings.signIn.mobileError";
     default:
-      return t("myBookings.signIn.errorGeneric");
+      return "myBookings.signIn.errorGeneric";
   }
 }
 
@@ -66,21 +67,22 @@ function otpError(failure: ApiFailure): string {
  * replayed as a sign-in. No account and no password.
  */
 export function SignInForm({ onSignedIn, notice }: SignInFormProps) {
+  const t = useT();
   const [mobile, setMobile] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState("");
   const [devCode, setDevCode] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [mobileError, setMobileError] = useState<string | null>(null);
+  const [error, setError] = useState<MessageKey | null>(null);
+  const [mobileError, setMobileError] = useState<MessageKey | null>(null);
   const [resendIn, startCooldown] = useResendCooldown();
 
   const mobileValid = /^\d{10}$/.test(mobile);
 
   async function sendCode() {
     if (!mobileValid) {
-      setMobileError(t("myBookings.signIn.mobileError"));
+      setMobileError("myBookings.signIn.mobileError");
       return;
     }
 
@@ -137,7 +139,7 @@ export function SignInForm({ onSignedIn, notice }: SignInFormProps) {
 
       {error !== null ? (
         <Alert variant="destructive">
-          <AlertTitle>{error}</AlertTitle>
+          <AlertTitle>{t(error)}</AlertTitle>
         </Alert>
       ) : null}
 
@@ -171,7 +173,7 @@ export function SignInForm({ onSignedIn, notice }: SignInFormProps) {
           {t("myBookings.signIn.mobileHint")}
         </p>
         <p id="sign-in-mobile-error" className="text-small text-destructive">
-          {mobileError ?? ""}
+          {mobileError ? t(mobileError) : ""}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" onClick={sendCode} disabled={sending || !mobileValid}>

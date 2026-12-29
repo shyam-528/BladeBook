@@ -15,7 +15,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { apiPost, bearer, isUnauthorized } from "@/lib/api-client";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import type { MyAppointment } from "@/lib/server/me";
 
 export interface CancelDialogProps {
@@ -52,6 +52,9 @@ export function CancelDialog({
   onDone,
   onSessionInvalid,
 }: CancelDialogProps) {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -93,10 +96,11 @@ export function CancelDialog({
         <DialogHeader>
           <DialogTitle>{t("myBookings.cancelDialog.title")}</DialogTitle>
           <DialogDescription>
-            {`${appointment.services.map((line) => line.name).join(", ")} · ${formatDateInZone(
+            {`${appointment.services.map((line) => catalogueLabel(line.name)).join(", ")} · ${formatDateInZone(
               appointment.startsAt,
               timeZone,
-            )} · ${formatTimeInZone(appointment.startsAt, timeZone)}`}
+              language,
+            )} · ${formatTimeInZone(appointment.startsAt, timeZone, language)}`}
           </DialogDescription>
         </DialogHeader>
 

@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 
 import { QueueJoin } from "@/components/queue/queue-join";
@@ -22,8 +23,10 @@ export default function QueuePage() {
       className="mx-auto flex w-full max-w-booking flex-1 flex-col gap-6 px-gutter py-8 sm:px-gutter-md sm:py-12"
     >
       <header className="flex flex-col gap-2">
-        <h1 className="font-heading text-h1 text-foreground sm:text-display">{t("queue.title")}</h1>
-        <p className="text-body text-muted-foreground">{t("queue.intro")}</p>
+        <h1 className="font-heading text-h1 text-foreground sm:text-display">
+          {<Message id="queue.title" />}
+        </h1>
+        <p className="text-body text-muted-foreground">{<Message id="queue.intro" />}</p>
       </header>
 
       <QueueJoin />

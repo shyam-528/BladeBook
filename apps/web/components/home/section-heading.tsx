@@ -1,7 +1,9 @@
+"use client";
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { Ornament } from "@/components/site/shop-mark";
+import { useT } from "@/lib/messages/customer";
 
-/** Section title row shared by the home sections (h2 + optional action). */
 export function SectionHeading({
   id,
   title,
@@ -11,23 +13,26 @@ export function SectionHeading({
   title: string;
   action?: ReactNode;
 }) {
+  const t = useT();
+  const kicker = id.startsWith("popular-")
+    ? "display.menu"
+    : id.startsWith("barbers-")
+      ? "display.team"
+      : id === "find-us-heading"
+        ? "display.find"
+        : null;
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <h2 id={id} className="font-heading text-h2 text-foreground">
-        {title}
-      </h2>
+    <div className="classic-heading">
+      {kicker && <p className="shop-kicker">{t(kicker)}</p>}
+      <h2 id={id}>{title}</h2>
+      <Ornament />
       {action}
     </div>
   );
 }
-
-/** Quiet text link with a 44 px touch target, e.g. "See all services". */
 export function SectionActionLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <Link
-      href={href}
-      className="inline-flex min-h-touch items-center text-small font-medium text-foreground underline underline-offset-4 hover:decoration-2"
-    >
+    <Link href={href} className="section-link">
       {children}
     </Link>
   );

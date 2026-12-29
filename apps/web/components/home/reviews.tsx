@@ -1,6 +1,8 @@
+"use client";
+
 import { SectionHeading } from "@/components/home/section-heading";
-import { EmptyState } from "@/components/ui/empty-state";
-import { t } from "@/lib/messages";
+
+import { useT } from "@/lib/messages/customer";
 
 export interface ReviewsSectionProps {
   /** NODE_ENV of the running process, for development-only placeholders. */
@@ -14,6 +16,7 @@ export interface ReviewsSectionProps {
  * (docs/SPEC.md §2 rule 3, docs/UX-JOURNEYS.md §8.2).
  */
 export function ReviewsSection({ nodeEnv }: ReviewsSectionProps) {
+  const t = useT();
   if (nodeEnv === "production") {
     return null;
   }
@@ -21,10 +24,7 @@ export function ReviewsSection({ nodeEnv }: ReviewsSectionProps) {
   return (
     <section aria-labelledby="reviews-heading" className="flex flex-col gap-4">
       <SectionHeading id="reviews-heading" title={t("home.reviews.heading")} />
-      <EmptyState
-        title={t("home.reviews.emptyTitle")}
-        description={t("home.reviews.emptyDescription")}
-      />
+      <h3>{t("home.reviews.emptyTitle")}</h3>
       <p className="text-caption text-muted-foreground">{t("home.reviews.placeholder")}</p>
     </section>
   );

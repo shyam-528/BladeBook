@@ -1,53 +1,79 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Menu, X } from "lucide-react";
 import Link from "next/link";
-
-import { DevPlaceholder } from "@/components/dev-placeholder";
-import { Button } from "@/components/ui/button";
-import { t } from "@/lib/messages";
-import { shop } from "@/lib/shop";
+import { ShopMark } from "@/components/site/shop-mark";
+import { chooseLanguage, useLanguage, useT } from "@/lib/messages/customer";
 import { siteNavLinks } from "@/lib/site-links";
+import { cn } from "@/lib/utils";
 
-export interface SiteHeaderProps {
-  /** NODE_ENV of the running process, for development-only placeholders. */
-  nodeEnv: string | undefined;
-}
-
-/**
- * Storefront header: 56 px on mobile, 72 px from the desktop breakpoint with
- * the main navigation and the Book now action (docs/UX-JOURNEYS.md §1.5).
- * On mobile the fixed bottom bar carries the primary actions.
- */
-export function SiteHeader({ nodeEnv }: SiteHeaderProps) {
+export function SiteHeader() {
+  const t = useT();
+  const tamil = useLanguage() === "ta";
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <header className="border-b border-border bg-background">
-      <div className="mx-auto flex h-14 w-full max-w-content items-center justify-between gap-4 px-gutter sm:px-gutter-md lg:h-18 lg:px-gutter-lg">
-        <div className="flex min-w-0 items-center gap-2">
-          <Link
-            href="/"
-            className="inline-flex min-h-touch items-center font-heading text-h3 text-foreground lg:text-h2"
+    <header
+      id="page-top"
+      className="shop-header surface-dark"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <div className="shop-wrap header-row">
+        <Link href="/" onClick={() => setOpen(false)} className="shop-wordmark">
+          <ShopMark />
+        </Link>
+        <div className="ml-auto flex items-center gap-1 lg:order-3 lg:ml-0 lg:gap-5">
+          <button
+            type="button"
+            lang={tamil ? "en" : "ta"}
+            onClick={() => chooseLanguage(tamil ? "en" : "ta")}
+            className="language-toggle"
           >
-            {shop.name}
+            {tamil ? "English" : "தமிழ்"}
+          </button>
+          <Link className="classic-action header-cta" href="/book">
+            {t("site.actions.bookNow")}
           </Link>
-          <DevPlaceholder label={t("site.header.logoPlaceholder")} nodeEnv={nodeEnv} />
+          <button
+            type="button"
+            ref={trigger}
+            aria-controls="storefront-links"
+            aria-label={open ? t("common.close") : t("site.nav.mainLabel")}
+            aria-expanded={open}
+            className="grid size-touch place-items-center rounded-md lg:hidden"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+          </button>
         </div>
-
-        <nav aria-label={t("site.nav.mainLabel")} className="hidden lg:block">
-          <ul className="flex items-center gap-6">
+        <nav
+          id="storefront-links"
+          aria-label={t("site.nav.mainLabel")}
+          className={cn("w-full pb-3 lg:order-2 lg:block lg:w-auto lg:pb-0", !open && "hidden")}
+        >
+          <ul className="main-links">
             {siteNavLinks.map((link) => (
               <li key={link.href}>
-                <Link
-                  href={link.href}
-                  className="inline-flex min-h-touch min-w-touch items-center rounded-sm text-label text-foreground underline-offset-4 hover:underline"
-                >
+                <Link href={link.href} onClick={() => setOpen(false)} className="shop-link">
                   {t(link.labelKey)}
                 </Link>
               </li>
             ))}
           </ul>
+          <Link
+            className="shop-link account-link"
+            href="/my-bookings"
+            onClick={() => setOpen(false)}
+          >
+            {t("myBookings.title")}
+          </Link>
         </nav>
-
-        <Button asChild size="sm" className="hidden lg:inline-flex">
-          <Link href="/book">{t("site.actions.bookNow")}</Link>
-        </Button>
       </div>
     </header>
   );

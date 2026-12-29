@@ -23,7 +23,8 @@ import {
   weekdayOf,
   type PartOfDay,
 } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT, useShopText } from "@/lib/messages/customer";
+import { formatPaise } from "@/lib/money";
 import { shop } from "@/lib/shop";
 import { cn } from "@/lib/utils";
 
@@ -111,6 +112,10 @@ export function TimeStep({
   onBack,
   headingRef,
 }: TimeStepProps) {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
+  const facts = useShopText();
   const qualified = staff.filter((member) => member.serviceIds.includes(service.id));
   const slots =
     availability === null
@@ -138,7 +143,15 @@ export function TimeStep({
         >
           {t("booking.time.heading")}
         </h2>
-        <p className="text-small text-muted-foreground">{service.name}</p>
+        <p className="text-small text-muted-foreground">{catalogueLabel(service.name)}</p>
+        {availabilityState === "ok" && availability && (
+          <p className="text-small font-medium tabular-nums">
+            {t("services.priceDuration", {
+              price: formatPaise(availability.service.pricePaise),
+              minutes: availability.service.durationMinutes,
+            })}
+          </p>
+        )}
       </div>
 
       <fieldset className="flex flex-col gap-2">
@@ -187,7 +200,7 @@ export function TimeStep({
           role="group"
           aria-labelledby="date-label"
           aria-label={t("booking.time.dateStripLabel")}
-          className="flex gap-2 overflow-x-auto pb-2"
+          className="flex gap-2 overflow-x-auto px-1 pt-1 pb-2"
         >
           {dates.map((candidate) => {
             const closed = isClosedDate(candidate);
@@ -201,8 +214,8 @@ export function TimeStep({
                 aria-current={selected ? "date" : undefined}
                 aria-label={
                   closed
-                    ? `${formatDateKey(candidate)}, ${t("booking.time.closed")}`
-                    : formatDateKey(candidate)
+                    ? `${formatDateKey(candidate, language)}, ${t("booking.time.closed")}`
+                    : formatDateKey(candidate, language)
                 }
                 onClick={() => onDateChange(candidate)}
                 className={cn(
@@ -213,7 +226,7 @@ export function TimeStep({
                   closed && "cursor-not-allowed border-border text-muted-foreground opacity-60",
                 )}
               >
-                <span>{formatDateKey(candidate)}</span>
+                <span>{formatDateKey(candidate, language)}</span>
                 <span className="text-caption">
                   {closed
                     ? t("booking.time.closed")
@@ -255,7 +268,7 @@ export function TimeStep({
           <EmptyState
             title={
               closedDay
-                ? t("booking.time.closedTitle", { day: shop.closedDay })
+                ? t("booking.time.closedTitle", { day: facts.closedDay })
                 : t("booking.time.emptyTitle")
             }
             description={
@@ -263,7 +276,7 @@ export function TimeStep({
             }
             action={
               <Button variant="outline" size="sm" onClick={() => onDateChange(nextDay)}>
-                {formatDateKey(nextDay)}
+                {formatDateKey(nextDay, language)}
               </Button>
             }
           />
@@ -277,7 +290,7 @@ export function TimeStep({
                 {group.slots.map((slot) => {
                   const selected = hold !== null && hold.startsAt === slot;
                   const pending = pendingSlot === slot;
-                  const time = formatTimeInZone(slot, timeZone);
+                  const time = formatTimeInZone(slot, timeZone, language);
 
                   return (
                     <li key={slot}>

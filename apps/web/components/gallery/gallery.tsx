@@ -1,3 +1,5 @@
+"use client";
+
 import Image from "next/image";
 import Link from "next/link";
 
@@ -8,12 +10,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { DataResult } from "@/lib/data/catalogue";
 import {
   galleryTags,
-  getPublishedGallery,
   groupGalleryByTag,
   type GalleryData,
   type GalleryItem,
 } from "@/lib/data/gallery";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 
 /**
  * Gallery page content (docs/SPEC.md §9: filterable work photos, published
@@ -33,13 +34,6 @@ export function tagAnchorId(tag: string, index: number): string {
   return slug ? `gallery-tag-${index}-${slug}` : `gallery-tag-${index}`;
 }
 
-/** Server wrapper: reads the public gallery, then hands the result to the view. */
-export async function GallerySection({ nodeEnv }: { nodeEnv: string | undefined }) {
-  const result = await getPublishedGallery();
-
-  return <GalleryView result={result} nodeEnv={nodeEnv} />;
-}
-
 export type GalleryViewProps = {
   result: DataResult<GalleryData>;
   /** NODE_ENV of the running process, for development-only placeholders. */
@@ -47,6 +41,7 @@ export type GalleryViewProps = {
 };
 
 export function GalleryView({ result, nodeEnv }: GalleryViewProps) {
+  const t = useT();
   if (result.status === "error") {
     return (
       <ErrorState
@@ -80,7 +75,6 @@ export function GalleryView({ result, nodeEnv }: GalleryViewProps) {
             </Button>
           }
         />
-        {nodeEnv === "production" ? null : <GalleryDevPlaceholders />}
       </div>
     );
   }
@@ -113,7 +107,7 @@ export function GalleryView({ result, nodeEnv }: GalleryViewProps) {
               {group.tag ??
                 (tags.length > 0 ? t("gallery.groups.untagged") : t("gallery.list.heading"))}
             </h2>
-            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5">
               {group.items.map((item) => (
                 <GalleryTile key={item.id} item={item} nodeEnv={nodeEnv} />
               ))}
@@ -130,6 +124,7 @@ export function GalleryView({ result, nodeEnv }: GalleryViewProps) {
  * JavaScript, exactly like the services category chips.
  */
 export function GalleryFilters({ tags }: { tags: string[] }) {
+  const t = useT();
   return (
     <nav aria-label={t("gallery.filters.label")}>
       <ul className="flex flex-wrap gap-2">
@@ -157,6 +152,7 @@ export function GalleryFilters({ tags }: { tags: string[] }) {
 }
 
 function GalleryTile({ item, nodeEnv }: { item: GalleryItem; nodeEnv: string | undefined }) {
+  const t = useT();
   if (item.photoUrl === null) {
     // Production never shows an item without a photo; development labels it.
     if (nodeEnv === "production") {
@@ -164,7 +160,7 @@ function GalleryTile({ item, nodeEnv }: { item: GalleryItem; nodeEnv: string | u
     }
 
     return (
-      <li className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-muted-foreground/60 bg-muted p-3 text-center text-caption text-muted-foreground">
+      <li className="salon-frame flex aspect-square items-center justify-center rounded-lg border p-3 text-center text-caption text-muted-foreground">
         {t("gallery.devMissingPhoto")}
       </li>
     );
@@ -173,13 +169,13 @@ function GalleryTile({ item, nodeEnv }: { item: GalleryItem; nodeEnv: string | u
   return (
     <li>
       <figure className="flex flex-col gap-1">
-        <div className="relative aspect-square overflow-hidden rounded-lg border border-border bg-muted">
+        <div className="relative aspect-[4/5] overflow-hidden rounded-lg border border-border bg-muted">
           <Image
             src={item.photoUrl}
             alt={item.alt}
             fill
             sizes="(min-width: 640px) 33vw, 50vw"
-            className="object-cover"
+            className="object-cover motion-safe:transition-transform motion-safe:duration-200 motion-safe:hover:scale-105"
           />
         </div>
         {item.tag ? (
@@ -190,27 +186,9 @@ function GalleryTile({ item, nodeEnv }: { item: GalleryItem; nodeEnv: string | u
   );
 }
 
-/** Development-only, clearly labelled stand-ins; never rendered in production. */
-function GalleryDevPlaceholders() {
-  return (
-    <div className="flex flex-col gap-3">
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-        {[1, 2, 3, 4].map((number) => (
-          <li
-            key={number}
-            className="flex aspect-square items-center justify-center rounded-lg border border-dashed border-muted-foreground/60 bg-muted p-3 text-center text-caption text-muted-foreground"
-          >
-            {t("gallery.devTile", { number })}
-          </li>
-        ))}
-      </ul>
-      <p className="text-caption text-muted-foreground">{t("gallery.devNote")}</p>
-    </div>
-  );
-}
-
 /** Loading fallback: square tiles at the final aspect ratio, with a text status. */
 export function GallerySkeleton() {
+  const t = useT();
   return (
     <section
       aria-busy="true"

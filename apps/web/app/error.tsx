@@ -4,14 +4,24 @@ import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
-import { t } from "@/lib/messages";
+import { CustomerPage } from "@/components/site/customer-page";
+import { useT } from "@/lib/messages/customer";
 
 type ErrorProps = {
   error: unknown;
   retry: () => void;
 };
 
-export default function Error({ error, retry }: ErrorProps) {
+export default function Error(props: ErrorProps) {
+  return (
+    <CustomerPage>
+      <ErrorContent {...props} />
+    </CustomerPage>
+  );
+}
+
+function ErrorContent({ error, retry }: ErrorProps) {
+  const t = useT();
   useEffect(() => {
     // Replace with the error reporting service when one is set up.
     console.error(error);

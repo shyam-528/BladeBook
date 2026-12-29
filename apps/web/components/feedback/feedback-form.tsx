@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { apiPost } from "@/lib/api-client";
 import { MAX_FEEDBACK_COMMENT_LENGTH } from "@/lib/automation/retention";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 import type { SubmittedFeedback } from "@/lib/server/feedback";
 
 /**
@@ -42,6 +42,7 @@ export function FeedbackThanks({
   /** True right after a submit: move focus so the result is announced. */
   focusOnMount?: boolean;
 }) {
+  const t = useT();
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -85,6 +86,7 @@ export function FeedbackThanks({
 }
 
 export function FeedbackForm({ token, googleReviewUrl }: FeedbackFormProps) {
+  const t = useT();
   const [rating, setRating] = useState<number | null>(null);
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);

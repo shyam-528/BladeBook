@@ -38,7 +38,7 @@ describe("Home page", () => {
     render(<Home />);
 
     expect(screen.getByText(t("home.services.loading"))).toBeInTheDocument();
-    expect(screen.getByText(t("home.barbers.loading"))).toBeInTheDocument();
+    expect(screen.queryByText(t("home.barbers.loading"))).not.toBeInTheDocument();
   });
 
   it("links the real shop phone number", () => {
@@ -84,7 +84,6 @@ describe("Home page", () => {
   it("shows the development placeholders outside production", () => {
     render(<HomeContent nodeEnv="development" />);
 
-    expect(screen.getByText(t("home.hero.photoPlaceholder"))).toBeInTheDocument();
     expect(screen.getByText(t("home.gallery.placeholderNote"))).toBeInTheDocument();
     expect(screen.getByText(t("home.reviews.placeholder"))).toBeInTheDocument();
   });
@@ -92,7 +91,6 @@ describe("Home page", () => {
   it("hides the development placeholders in production", () => {
     render(<HomeContent nodeEnv="production" />);
 
-    expect(screen.queryByText(t("home.hero.photoPlaceholder"))).not.toBeInTheDocument();
     expect(screen.queryByText(t("home.gallery.placeholderNote"))).not.toBeInTheDocument();
     expect(screen.queryByText(t("home.reviews.placeholder"))).not.toBeInTheDocument();
     expect(screen.getByText(t("home.hero.title"))).toBeInTheDocument();

@@ -24,7 +24,7 @@ test("home page shows the storefront sections", async ({ page }) => {
   const headings = page.getByRole("heading", { level: 2 });
 
   await expect(headings.filter({ hasText: "Popular services" })).toBeVisible();
-  await expect(headings.filter({ hasText: "Your barber" })).toBeVisible();
+  await expect(headings.filter({ hasText: "Your barber" })).toHaveCount(0);
   await expect(headings.filter({ hasText: "Gallery" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "Reviews", exact: true })).toBeVisible();
   await expect(headings.filter({ hasText: "Find us" })).toBeVisible();
@@ -40,6 +40,9 @@ test("home page is accessible: lang, skip link and main landmark", async ({ page
 
   const skipLink = page.getByRole("link", { name: "Skip to main content" });
   await expect(skipLink).toHaveAttribute("href", "#main-content");
+  // Wait for Next to retire the loading landmark as the home page streams in.
+  await expect(page.getByRole("heading", { name: "Haircuts and beard trims." })).toBeVisible();
+  await expect(page.locator("main#main-content")).toHaveCount(1);
   await expect(page.locator("main#main-content")).toBeVisible();
 
   // The skip link is the first tab stop and becomes visible when focused.
@@ -110,14 +113,20 @@ test.describe("at 360 px", () => {
     await expect(page.getByText("Loading services")).toBeHidden();
     await expect(page.getByText("Loading barbers")).toBeHidden();
 
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect(page.getByRole("contentinfo")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    // Wait for the initial navigation and streamed layout to settle before
+    // comparing the bottom edge. The bar must still clear the entire footer.
+    await expect(async () => {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 
-    const barBox = await page.getByRole("navigation", { name: "Quick actions" }).boundingBox();
-    const footerBox = await page.getByRole("contentinfo").boundingBox();
+      const barBox = await page.getByRole("navigation", { name: "Quick actions" }).boundingBox();
+      const footerBox = await page.getByRole("contentinfo").boundingBox();
 
-    expect(barBox).not.toBeNull();
-    expect(footerBox).not.toBeNull();
-    expect(footerBox!.y + footerBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+      expect(barBox).not.toBeNull();
+      expect(footerBox).not.toBeNull();
+      expect(footerBox!.y + footerBox!.height).toBeLessThanOrEqual(barBox!.y + 1);
+    }).toPass({ timeout: 5000 });
   });
 
   test("does not scroll horizontally", async ({ page }) => {
@@ -130,4 +139,52 @@ test.describe("at 360 px", () => {
 
     expect(overflow).toBeLessThanOrEqual(1);
   });
+});
+
+test("carousel controls, sticky navigation and return to top work together", async ({ page }) => {
+  await page.goto("/");
+  const next = page.getByRole("button", { name: "Next slide" });
+  await next.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "A sharper line for your beard.",
+  );
+  await next.press("ArrowLeft");
+  await expect(page.getByRole("button", { name: "Show slide 1" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("heading", { name: "Find us" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("banner")).toBeInViewport();
+  await page.getByRole("button", { name: "Back to top" }).click();
+  await expect(page.getByRole("banner").getByRole("link", { name: "HoneyGlow" })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+});
+test("the home appointment panel opens a fresh calendar for the selected service and barber", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const form = page.locator(".chair-form");
+  await expect(page.locator("#chair-title")).toBeVisible();
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL)
+    test.skip((await form.count()) === 0, "Requires a published service");
+  const service = form.getByRole("combobox", { name: "Service", exact: true });
+  await service.selectOption({ label: "Beard trim" });
+  const barber = form.getByRole("combobox", { name: "Barber", exact: true });
+  await barber.selectOption({ index: 1 });
+  await expect(form.getByRole("button", { name: "Choose a time" })).toBeEnabled();
+  await expect(form.locator("time")).toHaveCount(0);
+  await expect(form.getByRole("status")).toHaveText("₹120");
+  const id = await service.inputValue(),
+    staff = await barber.inputValue();
+  const date = await form.locator('input[name="date"]').inputValue();
+  await form.getByRole("button", { name: "Choose a time" }).click();
+  await expect(page.getByRole("heading", { name: "Barber and time" })).toBeVisible();
+  await expect(page.getByText("₹120 · 20 min", { exact: true })).toBeVisible();
+  const url = new URL(page.url());
+  expect(url.searchParams.get("service")).toBe(id);
+  expect(url.searchParams.get("staff")).toBe(staff);
+  expect(url.searchParams.get("date")).toBe(date);
+  await expect(page.getByRole("timer")).toHaveCount(0);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /^Beard trim,/ })).toBeChecked();
 });

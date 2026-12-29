@@ -15,10 +15,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiGet, bearer, isUnauthorized } from "@/lib/api-client";
-import { t } from "@/lib/messages";
+import { useT } from "@/lib/messages/customer";
 import type { CatalogueService } from "@/lib/server/catalogue";
 import type { MyAppointment, MyAppointments } from "@/lib/server/me";
-
 
 const SESSION_KEY = "bladebook.customerSession";
 
@@ -72,8 +71,8 @@ export interface MyBookingsProps {
   notice?: string;
 }
 
-
 export function MyBookings({ notice: initialNotice }: MyBookingsProps = {}) {
+  const t = useT();
   const [session, setSession] = useState<StoredSession | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [notice, setNotice] = useState<string | null>(initialNotice ?? null);
@@ -95,7 +94,7 @@ export function MyBookings({ notice: initialNotice }: MyBookingsProps = {}) {
     setSession(null);
     setAppointments(null);
     setNotice(t("myBookings.sessionExpired"));
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (session === null) {

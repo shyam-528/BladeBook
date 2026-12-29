@@ -22,7 +22,7 @@ import {
   nextOpenDate,
   todayKey,
 } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import { shop } from "@/lib/shop";
 import type { AvailabilityResponse } from "@/lib/server/availability";
 import type { CatalogueService } from "@/lib/server/catalogue";
@@ -32,7 +32,7 @@ export interface RescheduleDialogProps {
   appointment: MyAppointment;
   token: string;
   timeZone: string;
-  /** Public catalogue, used to turn stored service names back into a slug. */
+  /** Public catalogue for checking that all booked services are still available. */
   services: CatalogueService[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -47,9 +47,7 @@ export interface RescheduleDialogProps {
  * endpoint for the booking's service and barber, then posts the chosen start
  * to /api/v1/me/appointments/[id]/reschedule.
  *
- * The appointments API returns service names but not service ids, so the
- * catalogue is matched by exact name. When nothing matches, the dialog says so
- * and points at the phone instead of guessing.
+ * Missing services get an explicit fallback. Never offer a partial visit.
  */
 export function RescheduleDialog({
   appointment,
@@ -61,6 +59,9 @@ export function RescheduleDialog({
   onDone,
   onSessionInvalid,
 }: RescheduleDialogProps) {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
   const [today, setToday] = useState("");
   const [date, setDate] = useState("");
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
@@ -70,9 +71,18 @@ export function RescheduleDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const lines = appointment.services;
   const service =
-    services.find((entry) => appointment.services.some((line) => line.name === entry.name)) ?? null;
-  const serviceSlug = service?.slug ?? null;
+    lines.length &&
+    lines.every(
+      (line) => line.quantity === 1 && services.some((entry) => entry.id === line.serviceId),
+    )
+      ? (lines[0]?.serviceId ?? null)
+      : null;
+  const extra = lines
+    .slice(1)
+    .map((line) => line.serviceId)
+    .join(",");
 
   // A fresh dialog for each opening: "today" is read when it opens, so a page
   // left open overnight cannot reschedule into the past, and the date starts
@@ -89,13 +99,14 @@ export function RescheduleDialog({
   }, [open, timeZone]);
 
   useEffect(() => {
-    if (!open || serviceSlug === null) {
+    if (!open || !date || service === null) {
       return;
     }
 
     const controller = new AbortController();
     const params = new URLSearchParams({
-      service: serviceSlug,
+      service,
+      ...(extra ? { extra } : {}),
       date,
       staff: appointment.staffId,
     });
@@ -119,7 +130,7 @@ export function RescheduleDialog({
     });
 
     return () => controller.abort();
-  }, [open, serviceSlug, date, appointment.staffId, refreshKey]);
+  }, [open, service, extra, date, appointment.staffId, refreshKey]);
 
   const slots =
     availability === null
@@ -144,8 +155,8 @@ export function RescheduleDialog({
     if (result.ok) {
       onDone(
         t("myBookings.rescheduleDialog.success", {
-          date: formatDateInZone(result.data.startsAt, timeZone),
-          time: formatTimeInZone(result.data.startsAt, timeZone),
+          date: formatDateInZone(result.data.startsAt, timeZone, language),
+          time: formatTimeInZone(result.data.startsAt, timeZone, language),
         }),
       );
       onOpenChange(false);
@@ -171,10 +182,11 @@ export function RescheduleDialog({
     }
   }
 
-  const description = `${appointment.services.map((line) => line.name).join(", ")} · ${formatDateInZone(
+  const description = `${appointment.services.map((line) => catalogueLabel(line.name)).join(", ")} · ${formatDateInZone(
     appointment.startsAt,
     timeZone,
-  )} · ${formatTimeInZone(appointment.startsAt, timeZone)}`;
+    language,
+  )} · ${formatTimeInZone(appointment.startsAt, timeZone, language)}`;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -242,7 +254,7 @@ export function RescheduleDialog({
               ) : (
                 <ul className="flex max-h-60 flex-wrap gap-2 overflow-y-auto">
                   {slots.map((slot) => {
-                    const time = formatTimeInZone(slot, timeZone);
+                    const time = formatTimeInZone(slot, timeZone, language);
 
                     return (
                       <li key={slot}>

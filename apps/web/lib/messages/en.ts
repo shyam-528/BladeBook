@@ -3,8 +3,7 @@ import { shop } from "@/lib/shop";
 /**
  * English message catalogue.
  *
- * Every user-facing string lives here so a Tamil catalogue can be added
- * later (see ./index.ts). Keys are nested by area; `t()` resolves dotted
+ * The customer-facing keys also define the Tamil catalogue shape. Keys are nested by area; `t()` resolves dotted
  * paths such as "home.hero.title".
  *
  * Placeholders in braces, e.g. "{reference}", are filled by `t(key, values)`.
@@ -12,6 +11,21 @@ import { shop } from "@/lib/shop";
  * imported from "@/lib/shop" so there is one source of truth.
  */
 export const en = {
+  selection: {
+    checking: "Checking openings…",
+    failed: "Couldn’t load times.",
+    next: "Next opening · {date} at {time}",
+    noBarber: "No barber offers all these services together. Change your selection.",
+    noTimes: "No openings in the next 30 days.",
+    changed: "A service or barber has changed. Review your selection and choose a new time.",
+    missing: "Some previous services are unavailable. Choose your services again.",
+    other:
+      "Your previous barber is unavailable for this selection. Choose another barber or leave it open.",
+    repeat: "We’ve selected your previous services. Check the current price and choose a new time.",
+    limit: "Choose up to {count} services per visit.",
+    any: "Check all barbers",
+    none: "No services available for online booking.",
+  },
   meta: {
     title: `${shop.name} | Barber shop in ${shop.addressParts.locality}, ${shop.addressParts.region}`,
     description: `${shop.name} barber shop in ${shop.addressParts.locality}, ${shop.addressParts.region}. Book a chair or walk in. Open ${shop.hours}, closed ${shop.closedDay}.`,
@@ -38,6 +52,35 @@ export const en = {
       pm: "PM",
     },
   },
+  display: {
+    brand: "Barber shop",
+    previous: "Previous slide",
+    next: "Next slide",
+    slide: "Show slide {number}",
+    beard: "A sharper line for your beard.",
+    finish: "A fresh cut, your way.",
+    welcome: "Welcome to",
+    location: "HoneyGlow in Walajapet",
+    about:
+      "Tell us how you like your hair or beard. Choose a time that works for you, or join the walk-in queue before you leave home.",
+    visit: "Plan your visit",
+    menu: "The barber’s menu",
+    chair: "Make an appointment",
+    pick: "Choose a service and barber. See the duration and available times on the booking page.",
+    choose: "Choose a time",
+    service: "Service",
+    barber: "Barber",
+    prices: "Service prices",
+    team: "Meet the team",
+    cta: "Ready for your next cut?",
+    manage: "Manage a booking",
+    top: "Back to top",
+    credit: "Illustrative photography from Pexels",
+    reserve: "Appointments",
+    hours: "Opening hours",
+    find: "Visit HoneyGlow",
+    tools: "Cuts & grooming",
+  },
   home: {
     meta: {
       title: "Haircuts and beard trims",
@@ -50,7 +93,6 @@ export const en = {
       bookCta: "Book a slot",
       queueCta: "Join walk-in queue",
       hours: `Open ${shop.hours} · closed ${shop.closedDay}`,
-      photoPlaceholder: "[DEV PLACEHOLDER: real shop hero photo]",
     },
     services: {
       heading: "Popular services",
@@ -75,20 +117,16 @@ export const en = {
     },
     gallery: {
       heading: "Gallery",
-      placeholderTile: "[DEV PLACEHOLDER: work photo {number}]",
-      placeholderNote:
-        "[DEV PLACEHOLDER: consented work photos appear here once the owner supplies them]",
+      placeholderNote: "Explore sample styles and grooming details from Pexels.",
     },
     reviews: {
       heading: "Reviews",
       emptyTitle: "No reviews yet",
       emptyDescription: "Reviews from customers will appear here once they are shared.",
-      placeholder:
-        "[DEV PLACEHOLDER: no reviews yet - stars are never shown without a real review]",
+      placeholder: "Customer reviews will appear here when they’re shared.",
     },
     findUs: {
       heading: "Find us",
-      mapPlaceholder: "[DEV PLACEHOLDER: map - the owner has not verified a pin yet]",
       directions: "Directions",
       hoursHeading: "Hours",
       hoursOpen: `Open ${shop.hours}`,
@@ -99,13 +137,26 @@ export const en = {
     },
   },
   services: {
+    menuNames: {
+      "smooth-shave": "Smooth Shave",
+      "face-mask": "Face Masking",
+      "head-massage": "Head Massage",
+      "hair-colour": "Hair Colouring",
+      "hair-straightening": "Hair Straightening",
+      "bright-facial": "Bright Facial",
+      "hair-spa": "Hair Spa",
+      "de-tan": "De-tan",
+      threading: "Threading",
+      "hair-wash": "Hair Wash",
+    },
+    names: { haircut: "Haircut", beard: "Beard trim", barber: "Barber" },
     meta: {
       title: "Services and prices",
-      description: `Prices and durations for every service at ${shop.name}, ${shop.address}. Open ${shop.hours}, closed ${shop.closedDay}.`,
+      description: `Browse services and prices at ${shop.name}, ${shop.address}.`,
     },
     page: {
-      title: "Services",
-      intro: "Prices and durations for every service.",
+      title: "Barbershop Services",
+      intro: "Services and prices.",
     },
     list: {
       heading: "All services",
@@ -138,7 +189,6 @@ export const en = {
     },
     loading: "Loading barbers",
     photoAlt: "Photo of {name}",
-    photoPlaceholder: "[DEV PLACEHOLDER: staff photo]",
     skills: {
       label: "Services",
       placeholder: "[DEV PLACEHOLDER: services could not load]",
@@ -157,8 +207,6 @@ export const en = {
     },
     nextFree: {
       label: "Next free slot",
-      comingSoon: "Book online",
-      description: `Live times appear in the booking flow, or call ${shop.phoneDisplay}.`,
     },
     bookWith: "Book with {name}",
     emptyTitle: "No barbers are listed yet",
@@ -167,13 +215,33 @@ export const en = {
     errorDescription: `Try again, or call the shop on ${shop.phoneDisplay}.`,
   },
   gallery: {
+    samples: {
+      title: "Style inspiration",
+      next: "Next photo",
+      prev: "Previous photo",
+      open: "Enlarge {name}",
+      show: "Show {name}",
+      note: "Sample photos from Pexels. HoneyGlow client photos appear separately.",
+      visit: "Explore the gallery",
+      position: "{current} of {total}",
+      chair: { name: "Beard shaping", alt: "A barber shapes a beard with a comb and trimmer." },
+      detail: { name: "Scissor work", alt: "Scissors trimming the top of a combed haircut." },
+      beard: { name: "A clean edge", alt: "Scissors outlining a full beard." },
+      profile: {
+        name: "Classic side part",
+        alt: "Side profile of a man with swept-back hair and a shaped beard.",
+      },
+      cut: { name: "Blow dry", alt: "Hair being styled with a round brush and a dryer." },
+      brush: { name: "Shaving tools", alt: "A shaving brush, razor and bowl on a worktop." },
+      finish: { name: "Finishing touch", alt: "A stylist sprays a freshly cut hairstyle." },
+    },
     meta: {
       title: "Gallery",
       description: `Work photos from ${shop.name}, ${shop.address}. Published only with customer consent.`,
     },
     page: {
       title: "Gallery",
-      intro: "A look at the work we do.",
+      intro: "Browse sample styles and barbering details.",
       consentNote: "Photos are published only with customer consent.",
     },
     list: {
@@ -187,12 +255,10 @@ export const en = {
       untagged: "More work",
     },
     loading: "Loading gallery",
-    emptyTitle: "No photos published yet",
+    emptyTitle: "No client photos published yet",
     emptyDescription:
       "Work photos are coming soon. They appear here once the owner publishes them.",
     emptyAction: "See services",
-    devTile: "[DEV PLACEHOLDER: work photo {number}]",
-    devNote: "[DEV PLACEHOLDER: no consented work photos supplied yet]",
     devMissingPhoto: "[DEV PLACEHOLDER: photo not supplied for this item]",
     errorTitle: "Photos could not load",
     errorDescription: `Try again, or call the shop on ${shop.phoneDisplay}.`,
@@ -212,7 +278,6 @@ export const en = {
       whatsapp: "WhatsApp",
       directions: "Directions",
     },
-    mapPlaceholder: "[DEV PLACEHOLDER: map - the owner has not verified a pin yet]",
     hours: {
       heading: "Hours",
       weekdays: shop.openWeekdays,
@@ -244,9 +309,6 @@ export const en = {
       callShop: "Call the shop",
       directions: "Directions",
       whatsapp: "WhatsApp",
-    },
-    header: {
-      logoPlaceholder: "[DEV PLACEHOLDER: logo]",
     },
     footer: {
       exploreLabel: "Explore",
@@ -460,8 +522,10 @@ export const en = {
     },
     service: {
       heading: "Choose service",
-      intro: "Pick the service you want.",
+      intro: "Choose one or more services for the same visit.",
       groupLabel: "Services",
+      more: "See more ({count})",
+      less: "Show less",
       selectLabel: "{service}, {price}, {minutes} minutes",
       loading: "Loading services",
       emptyTitle: "Booking is unavailable right now",

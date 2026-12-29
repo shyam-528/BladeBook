@@ -11,6 +11,7 @@ export type ServiceErrorCode =
   | "SERVICE_NOT_FOUND"
   | "STAFF_NOT_FOUND"
   | "SLOT_TAKEN"
+  | "SELECTION_CHANGED"
   | "HOLD_NOT_FOUND"
   | "HOLD_NOT_RELEASABLE"
   | "HOLD_EXPIRED"

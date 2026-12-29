@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Keep the fixed Book action reachable in the local mobile demo.
+  devIndicators: false,
   async headers() {
     return [
       {

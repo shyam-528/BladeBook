@@ -5,13 +5,16 @@ import { SiteHeader } from "./site-header";
 
 describe("Site header", () => {
   it("links the shop name back home", () => {
-    render(<SiteHeader nodeEnv="test" />);
+    render(<SiteHeader />);
 
-    expect(screen.getByRole("link", { name: "HoneyGlow" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "HoneyGlow Barber shop" })).toHaveAttribute(
+      "href",
+      "/",
+    );
   });
 
   it("lists the main navigation routes in order", () => {
-    render(<SiteHeader nodeEnv="test" />);
+    render(<SiteHeader />);
 
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
@@ -19,32 +22,28 @@ describe("Site header", () => {
     expect(links.map((link) => link.textContent)).toEqual([
       "Home",
       "Services",
-      "Barbers",
       "Gallery",
       "Contact",
+      "My bookings",
     ]);
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
       "/",
       "/services",
-      "/barbers",
       "/gallery",
       "/contact",
+      "/my-bookings",
     ]);
   });
 
   it("offers Book now to the booking route", () => {
-    render(<SiteHeader nodeEnv="test" />);
+    render(<SiteHeader />);
 
     expect(screen.getByRole("link", { name: "Book now" })).toHaveAttribute("href", "/book");
   });
 
-  it("shows the logo placeholder outside production only", () => {
-    const { rerender } = render(<SiteHeader nodeEnv="development" />);
-
-    expect(screen.getByText("[DEV PLACEHOLDER: logo]")).toBeInTheDocument();
-
-    rerender(<SiteHeader nodeEnv="production" />);
-
-    expect(screen.queryByText("[DEV PLACEHOLDER: logo]")).not.toBeInTheDocument();
+  it("offers Tamil and a collapsed mobile menu", () => {
+    render(<SiteHeader />);
+    expect(screen.getByRole("button", { name: "தமிழ்" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Main" })).toHaveAttribute("aria-expanded", "false");
   });
 });

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AvailabilityResponse } from "@/lib/server/availability";
@@ -115,6 +115,17 @@ interface Deferred {
 function mockFetch(options: Deferred = {}) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const routes: Routes = {
+    "/api/v1/availability/next": (url) =>
+      json({
+        data: {
+          service: url.includes("extra=")
+            ? { ...availability.service, pricePaise: 32000, durationMinutes: 50 }
+            : availability.service,
+          next: availability.anyBarber[0],
+          timeZone,
+          eligibleStaffIds: [barberA.id],
+        },
+      }),
     "/api/v1/availability": () =>
       options.availabilityError
         ? json({ error: { code: "BOOKING_UNAVAILABLE", message: "Unavailable." } }, 503)
@@ -194,7 +205,8 @@ function renderFlow(props: Partial<Parameters<typeof BookingFlow>[0]> = {}) {
 }
 
 async function goToTimeStep() {
-  fireEvent.click(screen.getByRole("radio", { name: /^Haircut,/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /^Haircut,/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("heading", { level: 2, name: "Barber and time" });
 }
@@ -218,15 +230,102 @@ afterEach(() => {
 });
 
 describe("Booking flow", () => {
-  it("preselects a valid ?service= slug and ignores an unknown one", () => {
-    const { unmount } = renderFlow({ preselectedSlug: "haircut" });
+  it("omits the expander for a short menu", () => {
+    renderFlow();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /See more/ })).not.toBeInTheDocument();
+  });
 
-    expect(screen.getByRole("radio", { name: /^Haircut,/ })).toBeChecked();
+  it("keeps linked and newly selected services visible when the list collapses", async () => {
+    mockFetch();
+    const services = Array.from({ length: 12 }, (_, i) => ({
+      ...haircut,
+      id: "service-" + i,
+      slug: "style-" + i,
+      name: "Style " + i,
+    }));
+    renderFlow({ services, preselectedServices: ["style-11"] });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4);
+    expect(screen.getByRole("checkbox", { name: /^Style 11,/ })).toBeChecked();
+    const toggle = screen.getByRole("button", { name: "See more (8)" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(12);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Style 7,/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4);
+    expect(screen.getByRole("checkbox", { name: /^Style 11,/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^Style 7,/ })).toBeChecked();
+    await screen.findByText(/Next opening/);
+  });
+
+  it("refreshes the homepage appointment on its selected day without holding a slot", async () => {
+    const { calls } = mockFetch();
+    renderFlow({
+      preselectedServices: [haircut.id],
+      preferredStaffId: barberA.id,
+      preferredDate: "2026-12-17",
+    });
+    await screen.findByRole("button", { name: "10:00 AM, available" });
+    const request = calls.find((call) => call.url.includes("/availability?"));
+    expect(request?.url).toContain("date=2026-12-17");
+    expect(request?.url).toContain("staff=" + barberA.id);
+    expect(calls.some((call) => call.url.includes("/holds"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("checkbox", { name: /^Haircut,/ })).toBeChecked();
+  });
+  it("falls back to reviewing a selection if a shortcut is stale", () => {
+    mockFetch();
+    renderFlow({ preselectedServices: [haircut.id], preferredDate: "2020-04-02" });
+    expect(screen.getByRole("heading", { name: "Choose service" })).toBeInTheDocument();
+  });
+  it("asks the server for the full selection and sends both IDs to the hold", async () => {
+    const { calls } = mockFetch();
+    renderFlow({
+      preselectedServices: [haircut.id, beardTrim.id],
+      preferredStaffId: barberA.id,
+      repeat: true,
+    });
+    await screen.findByText("₹320 · 50 min");
+    expect(screen.getByText("Haircut + Beard trim")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "10:00 AM, available" }));
+    await screen.findByRole("timer");
+    expect(calls.find((c) => c.url.includes("/availability?"))?.url).toContain(
+      "extra=" + beardTrim.id,
+    );
+    const hold = calls.find((c) => c.url === "/api/v1/holds");
+    expect(JSON.parse(String(hold?.init?.body))).toEqual({
+      serviceId: haircut.id,
+      additionalServices: [beardTrim.id],
+      startsAt: slotStartsAt,
+      staffId: barberA.id,
+    });
+  });
+  it("never silently drops a retired service on a repeat visit", () => {
+    renderFlow({ preselectedServices: [haircut.id, "retired"], repeat: true });
+    expect(screen.getByText(/Some previous services/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /^Haircut,/ })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  });
+  it("offers any barber when the previous barber is no longer eligible", async () => {
+    const { calls } = mockFetch();
+    renderFlow({ preselectedServices: [haircut.id], preferredStaffId: "former", repeat: true });
+    expect(screen.getByText(/Your previous barber/)).toBeInTheDocument();
+    await screen.findByText(/Next opening/);
+    expect(calls[0]?.url).not.toContain("staff=");
+  });
+
+  it("preselects a valid ?service= slug and ignores an unknown one", () => {
+    const { unmount } = renderFlow({ preselectedServices: ["haircut"] });
+
+    expect(screen.getByRole("checkbox", { name: /^Haircut,/ })).toBeChecked();
 
     unmount();
-    renderFlow({ preselectedSlug: "not-a-service" });
+    renderFlow({ preselectedServices: ["not-a-service"] });
 
-    expect(screen.getByRole("radio", { name: /^Haircut,/ })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^Haircut,/ })).not.toBeChecked();
   });
 
   it("moves to the time step and focuses its heading", async () => {
@@ -237,7 +336,7 @@ describe("Booking flow", () => {
 
     expect(screen.getByRole("heading", { level: 2, name: "Barber and time" })).toHaveFocus();
 
-    const availabilityCall = calls.find((call) => call.url.startsWith("/api/v1/availability"));
+    const availabilityCall = calls.find((call) => call.url.startsWith("/api/v1/availability?"));
 
     expect(availabilityCall?.url).toContain(`service=${haircut.id}`);
     expect(availabilityCall?.url).toContain("date=2026-12-16");
@@ -393,7 +492,8 @@ describe("Booking flow", () => {
     expect(screen.queryByText(/Code NOPE applied/)).not.toBeInTheDocument();
   });
 
-  it("shows a specific confirm error when the upcoming limit is reached", async () => {    mockFetch({
+  it("shows a specific confirm error when the upcoming limit is reached", async () => {
+    mockFetch({
       bookingError: {
         status: 409,
         code: "MAX_UPCOMING_BOOKINGS",
@@ -423,7 +523,16 @@ describe("Booking flow", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
 
-      if (url.startsWith("/api/v1/availability")) {
+      if (url.startsWith("/api/v1/availability/next?"))
+        return json({
+          data: {
+            service: availability.service,
+            next: availability.anyBarber[0],
+            timeZone,
+            eligibleStaffIds: [barberA.id],
+          },
+        });
+      if (url.startsWith("/api/v1/availability?")) {
         return failing
           ? json({ error: { code: "BOOKING_UNAVAILABLE", message: "Unavailable." } }, 503)
           : json({ data: availability });

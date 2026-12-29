@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 
 import { PolicyPage, PolicySection } from "@/components/site/policy-page";
@@ -25,11 +26,11 @@ export default function RefundPolicyPage() {
       currentHref="/policies/refund"
     >
       <PolicySection headingKey="site.policies.refund.rule.heading">
-        <p>{t("site.policies.refund.rule.body")}</p>
+        <p>{<Message id="site.policies.refund.rule.body" />}</p>
       </PolicySection>
 
       <PolicySection headingKey="site.policies.refund.how.heading">
-        <p>{t("site.policies.refund.how.body")}</p>
+        <p>{<Message id="site.policies.refund.how.body" />}</p>
         <OwnerInput messageKey="site.policies.refund.how.timing" nodeEnv={nodeEnv} />
       </PolicySection>
 
@@ -38,7 +39,7 @@ export default function RefundPolicyPage() {
       </PolicySection>
 
       <PolicySection headingKey="site.policies.refund.payment.heading">
-        <p>{t("site.policies.refund.payment.body")}</p>
+        <p>{<Message id="site.policies.refund.payment.body" />}</p>
       </PolicySection>
     </PolicyPage>
   );

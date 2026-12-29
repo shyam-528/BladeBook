@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 
 import { apiGet } from "@/lib/api-client";
 import { formatTimeInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useT } from "@/lib/messages/customer";
 import type { QueueDisplayResponse } from "@/lib/server/queue";
 
 /**
@@ -14,6 +14,8 @@ import type { QueueDisplayResponse } from "@/lib/server/queue";
  * old positions instead of showing them as current.
  */
 export function QueueDisplay() {
+  const language = useLanguage();
+  const t = useT();
   const [data, setData] = useState<QueueDisplayResponse | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -111,7 +113,7 @@ export function QueueDisplay() {
             </p>
             <p>
               {t("queue.display.updated", {
-                time: formatTimeInZone(data.updatedAt, "Asia/Kolkata"),
+                time: formatTimeInZone(data.updatedAt, "Asia/Kolkata", language),
               })}
             </p>
           </footer>

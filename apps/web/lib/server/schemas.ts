@@ -1,3 +1,4 @@
+import { MAX_SERVICES } from "@/lib/booking-options";
 import { z } from "zod";
 import { MAX_FEEDBACK_COMMENT_LENGTH } from "@/lib/automation/retention";
 import { OTP_PURPOSES } from "@/lib/server/otp-purpose";
@@ -54,7 +55,10 @@ function queryText(value: unknown): string {
 }
 
 /** `GET /api/v1/availability?service=...&date=...|from=...&to=...&staff=...` */
+const additionalServices = z.array(z.string().trim().min(1).max(200)).max(MAX_SERVICES - 1);
+
 export interface AvailabilityQuery {
+  additionalServices?: string[];
   service: string;
   from: string;
   to: string;
@@ -67,6 +71,12 @@ export const availabilityQuerySchema = z
       queryText,
       z.string().min(1, "service is required").max(200, "service must be at most 200 characters"),
     ),
+    extra: z
+      .string()
+      .max(201 * MAX_SERVICES)
+      .transform((value) => value.split(","))
+      .pipe(additionalServices)
+      .optional(),
     date: z.string().optional(),
     from: z.string().optional(),
     to: z.string().optional(),
@@ -164,6 +174,7 @@ export const availabilityQuerySchema = z
     }
 
     const result: AvailabilityQuery = { service: query.service, from, to };
+    if (query.extra) result.additionalServices = query.extra;
     const staff = query.staff?.trim() ?? "";
 
     if (staff.length > 0) {
@@ -195,6 +206,7 @@ function optionalUuid(message: string) {
 }
 
 export interface CreateHoldBody {
+  additionalServices?: string[];
   serviceId: string;
   startsAt: string;
   staffId?: string;
@@ -204,12 +216,13 @@ export interface CreateHoldBody {
 /**
  * `POST /api/v1/holds`.
  *
- * Only these four fields are read; anything else in the body (price,
+ * Only these selection fields are read; anything else in the body (price,
  * duration, status, customer, ...) is ignored by construction. No barber means
  * "any available", which is the server's assignment rule.
  */
 export const createHoldSchema = z
   .object({
+    additionalServices: additionalServices.optional(),
     serviceId: requiredText("serviceId is required", {
       max: 200,
       message: "serviceId must be at most 200 characters",
@@ -246,6 +259,7 @@ export const createHoldSchema = z
   })
   .transform((body): CreateHoldBody => {
     const result: CreateHoldBody = { serviceId: body.serviceId, startsAt: body.startsAt };
+    if (body.additionalServices) result.additionalServices = body.additionalServices;
 
     if (body.staffId !== undefined) {
       result.staffId = body.staffId;

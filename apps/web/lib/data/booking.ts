@@ -670,7 +670,7 @@ export interface AppointmentServiceInput {
 
 /** Snapshot of the booked service, so later catalogue edits never change it. */
 export async function insertAppointmentService(
-  input: AppointmentServiceInput,
+  input: AppointmentServiceInput | AppointmentServiceInput[],
 ): Promise<DataResult<true>> {
   const admin = getSupabaseAdminClient();
 
@@ -680,14 +680,16 @@ export async function insertAppointmentService(
 
   for (let attempt = 0; attempt < DB_ATTEMPTS; attempt += 1) {
     try {
-      const { error } = await admin.from("appointment_services").insert({
-        appointment_id: input.appointmentId,
-        service_id: input.serviceId,
-        service_name: input.serviceName,
-        price_paise: input.pricePaise,
-        duration_minutes: input.durationMinutes,
+      // PostgREST inserts all lines in a single statement. A retry cannot leave a partial selection.
+      const rows = (Array.isArray(input) ? input : [input]).map((line) => ({
+        appointment_id: line.appointmentId,
+        service_id: line.serviceId,
+        service_name: line.serviceName,
+        price_paise: line.pricePaise,
+        duration_minutes: line.durationMinutes,
         quantity: 1,
-      });
+      }));
+      const { error } = await admin.from("appointment_services").insert(rows);
 
       if (!error) {
         return ok(true);

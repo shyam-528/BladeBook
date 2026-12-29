@@ -220,9 +220,10 @@ beforeEach(() => {
       token: { sub: CUSTOMER_ID },
     },
   });
+  const service = { id: SERVICE_ID, pricePaise: 20000, durationMinutes: 30 };
   context.loadBookingContext.mockResolvedValue({
     status: "ok",
-    data: { settings: FULL_SETTINGS },
+    data: { settings: FULL_SETTINGS, service, services: [service] },
   });
   deposit.depositForCustomer.mockResolvedValue({
     depositRequired: false,
@@ -244,7 +245,7 @@ beforeEach(() => {
       to: "2026-12-14",
       timeZone: "Asia/Kolkata",
       barbers: [],
-      anyBarber: [],
+      anyBarber: [{ staffId: BARBER_ID, startsAt: appointment().startsAt }],
     },
   });
   availability.alternativesFor.mockReturnValue([ALTERNATIVE]);
@@ -271,6 +272,32 @@ function withSlot(staffId = BARBER_ID, slots: string[] = [TARGET]) {
 }
 
 describe("confirmBooking", () => {
+  it("rejects a changed quote before consent, payment or confirmation", async () => {
+    const service = { id: SERVICE_ID, pricePaise: 21000, durationMinutes: 30 };
+    context.loadBookingContext.mockResolvedValueOnce({
+      status: "ok",
+      data: { service, services: [service], settings: FULL_SETTINGS },
+    });
+    expect(await confirmBooking(VALID, NOW)).toMatchObject({
+      error: { code: "SELECTION_CHANGED", status: 409 },
+    });
+    expect(data.upsertConsent).not.toHaveBeenCalled();
+    expect(payments.startPaymentForHeldAppointment).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
+  });
+  it("rechecks the barber's schedule without treating this hold as busy", async () => {
+    withSlot(BARBER_ID, []);
+    expect(await confirmBooking(VALID, NOW)).toMatchObject({
+      error: { code: "SELECTION_CHANGED" },
+    });
+    expect(context.loadBookingContext).toHaveBeenCalledWith(
+      SERVICE_ID,
+      expect.any(Date),
+      expect.any(Date),
+      expect.objectContaining({ excludeAppointmentId: HOLD_ID }),
+    );
+    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
+  });
   it("confirms a live hold, records consents and consumes the OTP", async () => {
     data.findAppointmentById
       .mockResolvedValueOnce({ status: "ok", data: appointment() })
@@ -703,7 +730,7 @@ describe("rescheduleBooking", () => {
       SERVICE_ID,
       expect.any(Date),
       expect.any(Date),
-      { excludeAppointmentId: HOLD_ID },
+      { excludeAppointmentId: HOLD_ID, additionalServices: [] },
     );
   });
 

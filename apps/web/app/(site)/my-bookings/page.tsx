@@ -1,3 +1,4 @@
+import { Message } from "@/lib/messages/customer";
 import type { Metadata } from "next";
 
 import { MyBookings } from "@/components/account/my-bookings";
@@ -25,9 +26,9 @@ export default function MyBookingsPage() {
     >
       <header className="flex flex-col gap-2">
         <h1 className="font-heading text-h1 text-foreground sm:text-display">
-          {t("myBookings.title")}
+          {<Message id="myBookings.title" />}
         </h1>
-        <p className="text-body text-muted-foreground">{t("myBookings.intro")}</p>
+        <p className="text-body text-muted-foreground">{<Message id="myBookings.intro" />}</p>
       </header>
 
       <MyBookings />

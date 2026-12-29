@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { DM_Sans, DM_Serif_Display, Noto_Sans_Tamil } from "next/font/google";
 
-import { SkipLink } from "@/components/skip-link";
 import { t } from "@/lib/messages";
 import { siteUrl, TITLE_TEMPLATE } from "@/lib/seo";
 import { shop } from "@/lib/shop";
@@ -20,8 +19,7 @@ const dmSerifDisplay = DM_Serif_Display({
   display: "swap",
 });
 
-// Tamil fallback for the shop's two languages. Not preloaded until Tamil
-// copy exists; the browser fetches it only when a Tamil glyph is rendered.
+// Load the Tamil typeface on demand for visitors who select Tamil.
 const notoSansTamil = Noto_Sans_Tamil({
   subsets: ["tamil"],
   variable: "--font-noto-tamil",
@@ -59,7 +57,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${dmSans.variable} ${dmSerifDisplay.variable} ${notoSansTamil.variable} h-full`}
     >
       <body className="flex min-h-full flex-col bg-background text-foreground antialiased">
-        <SkipLink />
         {children}
       </body>
     </html>

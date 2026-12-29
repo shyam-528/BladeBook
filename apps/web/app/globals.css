@@ -247,6 +247,51 @@
   }
 }
 
+/* Customer language sizing. Staff screens retain the default type scale. */
+:lang(ta) .storefront :is(h1, h2, h3, h4, button, p, a, span, dt, dd, label, legend):lang(ta) {
+  letter-spacing: normal;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+:lang(ta) .storefront :is(h1, h2, h3, h4):lang(ta) {
+  font-family: var(--font-noto-tamil), sans-serif;
+  font-weight: 650;
+}
+:lang(ta) .storefront h1:lang(ta) {
+  font-size: clamp(1.65rem, 4vw, 2.5rem);
+}
+:lang(ta) .storefront h2:lang(ta) {
+  font-size: 1.25rem;
+}
+:lang(ta) .storefront footer h2:lang(ta) {
+  font-size: 1rem;
+}
+:lang(ta) .storefront .salon-title:lang(ta) {
+  font-size: clamp(1.65rem, 3.5vw, 3.1rem);
+  max-width: 100%;
+  text-wrap: balance;
+}
+:lang(ta) .storefront [data-slot="button"] {
+  white-space: normal;
+  text-align: center;
+  font-size: 0.875rem;
+  max-width: 100%;
+}
+:lang(ta) .storefront nav.fixed [data-slot="button"] {
+  font-size: 0.75rem;
+}
+:lang(ta) .storefront .salon-card h3 {
+  font-size: 1.05rem;
+}
+@media (width < 26rem) {
+  :lang(ta) .storefront .salon-card [data-slot="button"] {
+    flex-grow: 1;
+  }
+  :lang(ta) .storefront .salon-card .size-11 {
+    display: none;
+  }
+}
+
 /* Motion is progressive enhancement only. */
 @media (prefers-reduced-motion: reduce) {
   *,

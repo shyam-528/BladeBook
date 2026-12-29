@@ -1,32 +1,25 @@
+"use client";
+
 import Link from "next/link";
 
 import { SectionActionLink, SectionHeading } from "@/components/home/section-heading";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { ServiceItem } from "@/components/services/service-item";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getPublishedServices, type DataResult, type ServiceSummary } from "@/lib/data/catalogue";
-import { t } from "@/lib/messages";
-import { formatPaise } from "@/lib/money";
+import type { DataResult, ServiceSummary } from "@/lib/data/catalogue";
+import { useT } from "@/lib/messages/customer";
+
 import { shop } from "@/lib/shop";
 
-/** How many services the home page previews before "See all services". */
-const POPULAR_SERVICES_LIMIT = 3;
-
 function CallShopAction() {
+  const t = useT();
   return (
     <Button asChild variant="outline" size="sm">
       <a href={shop.phoneHref}>{t("site.actions.callShop")}</a>
     </Button>
   );
-}
-
-/** Server wrapper: reads the catalogue, then hands the result to the view. */
-export async function PopularServicesSection() {
-  const result = await getPublishedServices({ limit: POPULAR_SERVICES_LIMIT });
-
-  return <PopularServicesView result={result} />;
 }
 
 /**
@@ -35,6 +28,7 @@ export async function PopularServicesSection() {
  * never filled with fake rows (docs/UX-JOURNEYS.md §1.6).
  */
 export function PopularServicesView({ result }: { result: DataResult<ServiceSummary[]> }) {
+  const t = useT();
   return (
     <section aria-labelledby="popular-services-heading" className="flex flex-col gap-4">
       <SectionHeading
@@ -64,31 +58,9 @@ export function PopularServicesView({ result }: { result: DataResult<ServiceSumm
           action={<CallShopAction />}
         />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2">
+        <ul className="service-grid">
           {result.data.map((service) => (
-            <li key={service.id}>
-              <Card className="h-full gap-3 py-4">
-                <CardHeader>
-                  <h3 className="font-sans text-h3 font-bold text-foreground">{service.name}</h3>
-                </CardHeader>
-                <CardContent className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-small text-muted-foreground">
-                    {t("home.services.priceDuration", {
-                      price: formatPaise(service.pricePaise),
-                      minutes: service.durationMinutes,
-                    })}
-                  </p>
-                  <Button asChild size="sm" variant="outline">
-                    <Link
-                      href="/book"
-                      aria-label={t("home.services.bookService", { service: service.name })}
-                    >
-                      {t("home.services.book")}
-                    </Link>
-                  </Button>
-                </CardContent>
-              </Card>
-            </li>
+            <ServiceItem key={service.slug} service={service} />
           ))}
         </ul>
       )}
@@ -98,6 +70,7 @@ export function PopularServicesView({ result }: { result: DataResult<ServiceSumm
 
 /** Loading fallback: same layout as the cards, with an announced status. */
 export function PopularServicesSkeleton() {
+  const t = useT();
   return (
     <section
       aria-labelledby="popular-services-loading-heading"

@@ -13,7 +13,6 @@ export type SiteLink = {
 export const siteNavLinks = [
   { href: "/", labelKey: "site.nav.home" },
   { href: "/services", labelKey: "site.nav.services" },
-  { href: "/barbers", labelKey: "site.nav.barbers" },
   { href: "/gallery", labelKey: "site.nav.gallery" },
   { href: "/contact", labelKey: "site.nav.contact" },
 ] as const satisfies readonly SiteLink[];

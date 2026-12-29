@@ -1,4 +1,5 @@
 "use client";
+import type { MessageKey } from "@/lib/messages";
 
 import { useCallback, useEffect, useState } from "react";
 
@@ -9,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { apiGet, apiPost, bearer, isUnauthorized } from "@/lib/api-client";
 import { formatTimeInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import type { CatalogueService, StaffMember } from "@/lib/server/catalogue";
 import type { JoinQueueResponse, QueueEntryStatus, QueuePublicStatus } from "@/lib/server/queue";
 
@@ -88,6 +89,9 @@ function digitsOnly(value: string, maxLength: number): string {
  * every 30 s or on demand - it is never computed in the browser.
  */
 export function QueueJoin() {
+  const language = useLanguage();
+  const t = useT();
+  const catalogueLabel = useCatalogueLabel();
   const [services, setServices] = useState<CatalogueService[]>([]);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [timeZone, setTimeZone] = useState("Asia/Kolkata");
@@ -102,9 +106,9 @@ export function QueueJoin() {
   const [status, setStatus] = useState<QueuePublicStatus | null>(null);
   const [statusError, setStatusError] = useState(false);
   const [joining, setJoining] = useState(false);
-  const [joinError, setJoinError] = useState<string | null>(null);
-  const [mobileError, setMobileError] = useState<string | null>(null);
-  const [serviceError, setServiceError] = useState<string | null>(null);
+  const [joinError, setJoinError] = useState<MessageKey | null>(null);
+  const [mobileError, setMobileError] = useState<MessageKey | null>(null);
+  const [serviceError, setServiceError] = useState<MessageKey | null>(null);
   const [queueEntry, setQueueEntry] = useState<StoredQueueEntry | null>(null);
   const [entryStatus, setEntryStatus] = useState<QueueEntryStatus | null>(null);
   const [entryLost, setEntryLost] = useState(false);
@@ -210,12 +214,12 @@ export function QueueJoin() {
     let valid = true;
 
     if (serviceSlug === "") {
-      setServiceError(t("queue.form.errorService"));
+      setServiceError("queue.form.errorService");
       valid = false;
     }
 
     if (!/^\d{10}$/.test(mobile)) {
-      setMobileError(t("queue.form.errorMobile"));
+      setMobileError("queue.form.errorMobile");
       valid = false;
     }
 
@@ -265,19 +269,19 @@ export function QueueJoin() {
 
     switch (result.code) {
       case "QUEUE_CLOSED":
-        setJoinError(t("queue.form.errorClosed"));
+        setJoinError("queue.form.errorClosed");
         break;
       case "QUEUE_ALREADY_JOINED":
-        setJoinError(t("queue.form.errorAlreadyJoined"));
+        setJoinError("queue.form.errorAlreadyJoined");
         break;
       case "VALIDATION_ERROR":
-        setJoinError(t("queue.form.errorMobile"));
+        setJoinError("queue.form.errorMobile");
         break;
       case "QUEUE_UNAVAILABLE":
-        setJoinError(t("queue.status.error"));
+        setJoinError("queue.status.error");
         break;
       default:
-        setJoinError(t("queue.form.errorGeneric"));
+        setJoinError("queue.form.errorGeneric");
     }
   }
 
@@ -326,7 +330,7 @@ export function QueueJoin() {
             <p className="text-small font-medium">{t("queue.joined.youAreNext")}</p>
           ) : null}
           <p className="text-caption opacity-80">
-            {t("queue.joined.service", { service: queueEntry.serviceName })}
+            {t("queue.joined.service", { service: catalogueLabel(queueEntry.serviceName) })}
           </p>
         </div>
 
@@ -349,7 +353,7 @@ export function QueueJoin() {
           {lastUpdated !== null ? (
             <p role="status" className="text-small text-muted-foreground">
               {t("queue.joined.updated", {
-                time: formatTimeInZone(lastUpdated, timeZone),
+                time: formatTimeInZone(lastUpdated, timeZone, language),
               })}
             </p>
           ) : null}
@@ -414,7 +418,7 @@ export function QueueJoin() {
 
         {joinError !== null ? (
           <Alert variant="destructive">
-            <AlertTitle>{joinError}</AlertTitle>
+            <AlertTitle>{t(joinError)}</AlertTitle>
           </Alert>
         ) : null}
 
@@ -437,13 +441,13 @@ export function QueueJoin() {
             <option value="">{t("queue.form.servicePlaceholder")}</option>
             {services.map((service) => (
               <option key={service.id} value={service.slug}>
-                {service.name}
+                {catalogueLabel(service.name)}
               </option>
             ))}
           </select>
           {serviceError !== null ? (
             <p id="queue-service-error" className="text-small text-destructive">
-              {serviceError}
+              {t(serviceError)}
             </p>
           ) : null}
         </div>
@@ -493,7 +497,7 @@ export function QueueJoin() {
           </div>
           {mobileError !== null ? (
             <p id="queue-mobile-error" className="text-small text-destructive">
-              {mobileError}
+              {t(mobileError)}
             </p>
           ) : null}
         </div>

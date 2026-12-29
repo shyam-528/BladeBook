@@ -9,7 +9,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { apiGet, apiPost, bearer, isUnauthorized, type ApiFailure } from "@/lib/api-client";
 import { formatDateInZone } from "@/lib/datetime";
-import { t } from "@/lib/messages";
+import { useLanguage, useT } from "@/lib/messages/customer";
+import { t as english } from "@/lib/messages";
 import type { LoyaltyEntry } from "@/lib/domain/loyalty";
 import type { MyLoyalty } from "@/lib/server/loyalty";
 
@@ -18,7 +19,7 @@ export interface LoyaltySectionProps {
   onSessionInvalid: () => void;
 }
 
-function referralError(failure: ApiFailure): string {
+function referralError(failure: ApiFailure, t: typeof english = english): string {
   switch (failure.code) {
     case "SELF_REFERRAL":
       return t("myBookings.loyalty.referral.errorSelf");
@@ -31,7 +32,7 @@ function referralError(failure: ApiFailure): string {
   }
 }
 
-function entryLabel(entry: LoyaltyEntry): string {
+function entryLabel(entry: LoyaltyEntry, t: typeof english = english): string {
   switch (entry.kind) {
     case "earn":
       return t("myBookings.loyalty.entryEarn");
@@ -51,6 +52,8 @@ function entryLabel(entry: LoyaltyEntry): string {
  * /api/v1/me/loyalty on every load.
  */
 export function LoyaltySection({ token, onSessionInvalid }: LoyaltySectionProps) {
+  const language = useLanguage();
+  const t = useT();
   const [card, setCard] = useState<MyLoyalty | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -118,7 +121,7 @@ export function LoyaltySection({ token, onSessionInvalid }: LoyaltySectionProps)
       return;
     }
 
-    setFormError(referralError(result));
+    setFormError(referralError(result, t));
   }
 
   return (
@@ -172,10 +175,10 @@ export function LoyaltySection({ token, onSessionInvalid }: LoyaltySectionProps)
               <ul className="flex flex-col gap-1 text-small">
                 {card.recent.map((entry) => (
                   <li key={entry.id} className="flex justify-between gap-4">
-                    <span className="text-muted-foreground">{entryLabel(entry)}</span>
+                    <span className="text-muted-foreground">{entryLabel(entry, t)}</span>
                     <span className="tabular-nums">
                       {entry.points > 0 ? `+${entry.points}` : entry.points} ·{" "}
-                      {formatDateInZone(entry.createdAt, card.timeZone)}
+                      {formatDateInZone(entry.createdAt, card.timeZone, language)}
                     </span>
                   </li>
                 ))}

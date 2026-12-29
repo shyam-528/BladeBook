@@ -35,6 +35,7 @@ export async function alternativesForAppointment(
     serviceId,
     new Date(startsAt.getTime() - 2 * DAY_MS),
     new Date(startsAt.getTime() + 2 * DAY_MS),
+    { additionalServices: services.data.slice(1).map((line) => line.serviceId) },
   );
 
   if (context.status === "error") {

@@ -320,3 +320,77 @@ describe("releaseHold", () => {
     expect(data.findHoldAppointment).not.toHaveBeenCalled();
   });
 });
+
+describe("One hold for a combined service", () => {
+  const trim = {
+    ...SERVICE,
+    id: "d0000000-0000-4000-8000-000000000022",
+    slug: "beard-trim",
+    name: "Beard trim",
+    pricePaise: 12000,
+    durationMinutes: 20,
+  };
+  const request = { serviceId: SERVICE.id, additionalServices: [trim.id], startsAt: STARTS_AT };
+  beforeEach(() => {
+    twoBarbers();
+    data.findPublishedService.mockImplementation(async (id: string) => ({
+      status: "ok",
+      data: id === trim.id ? trim : SERVICE,
+    }));
+    data.listStaffServices.mockResolvedValue({
+      status: "ok",
+      data: [
+        { staffId: BARBER_A.id, serviceId: SERVICE.id },
+        { staffId: BARBER_B.id, serviceId: SERVICE.id },
+        { staffId: BARBER_B.id, serviceId: trim.id },
+      ],
+    });
+  });
+  it("assigns one qualified barber, charges both prices and buffers once", async () => {
+    expect(ok(await createHold(request, NOW))).toMatchObject({
+      pricePaise: 32000,
+      durationMinutes: 50,
+      staffId: BARBER_B.id,
+      blockedUntil: "2026-12-14T05:25:00.000Z",
+    });
+    expect(data.insertHold).toHaveBeenCalledTimes(1);
+    expect(data.insertAppointmentService).toHaveBeenCalledWith([
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        serviceId: SERVICE.id,
+        pricePaise: 20000,
+        durationMinutes: 30,
+      }),
+      expect.objectContaining({
+        appointmentId: HOLD_ID,
+        serviceId: trim.id,
+        pricePaise: 12000,
+        durationMinutes: 20,
+      }),
+    ]);
+  });
+  it("rejects an unqualified barber and aliases of the same service", async () => {
+    expect(await createHold({ ...request, staffId: BARBER_A.id }, NOW)).toMatchObject({
+      error: { code: "STAFF_NOT_FOUND" },
+    });
+    expect(await createHold({ ...request, additionalServices: [SERVICE.slug] }, NOW)).toMatchObject(
+      { error: { code: "VALIDATION_ERROR" } },
+    );
+    expect(data.insertHold).not.toHaveBeenCalled();
+  });
+  it("rejects a busy interval that overlaps only the combined cleanup buffer", async () => {
+    data.listBusyAppointments.mockResolvedValue({
+      status: "ok",
+      data: [busy(BARBER_B.id, "2026-12-14T05:20:00Z", "2026-12-14T05:45:00Z")],
+    });
+    expect(await createHold(request, NOW)).toMatchObject({ error: { code: "SLOT_TAKEN" } });
+    expect(data.insertHold).not.toHaveBeenCalled();
+  });
+  it("never holds the remaining service when a second is unpublished", async () => {
+    data.findPublishedService
+      .mockResolvedValueOnce({ status: "ok", data: SERVICE })
+      .mockResolvedValueOnce({ status: "ok", data: null });
+    expect(await createHold(request, NOW)).toMatchObject({ error: { code: "SERVICE_NOT_FOUND" } });
+    expect(data.insertHold).not.toHaveBeenCalled();
+  });
+});

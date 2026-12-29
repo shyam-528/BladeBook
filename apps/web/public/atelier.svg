@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 440" fill="none">
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2=".15">
+      <stop stop-color="#8f693e"/><stop offset=".18" stop-color="#f5dfad"/><stop offset=".42" stop-color="#ad8050"/><stop offset=".57" stop-color="#664728"/><stop offset=".78" stop-color="#e6c388"/><stop offset="1" stop-color="#9e7240"/>
+    </linearGradient>
+    <linearGradient id="leather" x1=".12" y1="0" x2=".92" y2="1">
+      <stop stop-color="#635044"/><stop offset=".26" stop-color="#3a302b"/><stop offset=".75" stop-color="#231f1c"/><stop offset="1" stop-color="#151412"/>
+    </linearGradient>
+    <radialGradient id="light" cy=".38" r=".65">
+      <stop stop-color="#b68b56" stop-opacity=".36"/><stop offset="1" stop-color="#b68b56" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="quilt" width="30" height="39" patternUnits="userSpaceOnUse">
+      <path d="M0 0 30 39M30 0 0 39" stroke="#ad875c" stroke-width="1" opacity=".68"/>
+      <circle cx="15" cy="19.5" r="2" fill="#c19a64" stroke="#2f241a"/>
+    </pattern>
+    <pattern id="ribs" width="6" height="6" patternUnits="userSpaceOnUse">
+      <path d="M1 0v6" stroke="#d4af79" opacity=".55"/>
+    </pattern>
+    <path id="star" d="M0-13Q1-1 10 0Q1 1 0 13Q-1 1-10 0Q-1-1 0-13" fill="#e7c891"/>
+    <path id="pad" d="M182 122Q184 107 202 106L300 96Q312 96 314 114L320 212 197 232Z"/>
+  </defs>
+  <path d="M66 386V198a184 184 0 0 1 368 0v188" fill="url(#light)" stroke="#bc925d" opacity=".66"/>
+  <path d="M75 386V198a175 175 0 0 1 350 0v188M37 386h426M23 396h134m186 0h134" stroke="#bd955e" opacity=".45"/>
+  <g stroke="#b88d54" opacity=".35">
+    <circle cx="250" cy="198" r="160" stroke-dasharray="1 6" stroke-width="13"/>
+    <path d="M86 244h328M86 248h328M102 244v138m13-138v138m267-138v138m13-138v138"/>
+    <path d="M113 154l52-61m-42 65 20-23m204-34 43 50m-39-29 22 26M85 228h34m242 0h56"/>
+  </g>
+  <use href="#star" x="111" y="194"/><use href="#star" x="361" y="79"/><use href="#star" transform="translate(381 99) scale(.5)"/>
+  <use href="#star" transform="translate(140 176) scale(.6)"/>
+  <ellipse cx="244" cy="397" rx="183" ry="13" fill="#100e0c" opacity=".7"/>
+  <g stroke="#cfa670" stroke-linejoin="round" stroke-width="1.6">
+    <path d="M177 388q80-30 163 0v11q-81 20-163 0Z" fill="#30271e"/>
+    <ellipse cx="258.5" cy="388" rx="81.5" ry="12" fill="url(#metal)"/>
+    <path d="M219 381q20-5 20-27v-48h39v48q0 22 20 27v6q-40 9-79 0Z" fill="url(#metal)"/>
+    <path d="M231 325h55v39q-26 5-55 0Z" fill="#28231d"/>
+    <path d="M231 325h55v39q-26 5-55 0Z" fill="url(#ribs)"/>
+    <path d="M228 320h61v8h-61zm0 42h61v6h-61z" fill="url(#metal)"/>
+    <path d="M206 281v16q3 19 49 19t48-19v-16Z" fill="url(#leather)"/>
+    <path d="M269 292v10l57 11v-6zM319 302l26 5-1 10-25-5Z" fill="url(#metal)"/>
+    <path d="M232 77h18v42h-18z" fill="url(#metal)"/>
+    <path d="M198 63q0-9 9-10l67-6q11-2 12 10l2 15q1 10-10 11l-67 6q-10 0-11-9Z" fill="url(#leather)"/>
+    <path d="M204 64q1-5 8-6l60-6q9-1 9 9" stroke="#f0d19e" opacity=".64"/>
+    <path d="M194 115q-3-15 10-16l99-10q21-1 24 21l10 115-30 18Z" fill="#171513"/>
+    <use href="#pad" fill="url(#leather)"/><use href="#pad" fill="url(#quilt)"/>
+    <path d="M323 134l7 61m-13-90 7 117M187 126l9 76" stroke-width="3"/>
+    <path d="M154 186h15l14 70h-14zm68-7h11l6 54h-12Z" fill="url(#metal)"/>
+    <path d="M144 180q1-8 13-9l69-7q12 0 16 12v6l-98 10Z" fill="url(#leather)"/>
+    <path d="M150 237 269 220l71 9v42q0 9-16 12l-119 18-55-21Z" fill="url(#metal)"/>
+    <path d="M159 259l52 20 120-16v13l-120 18-52-18Z" fill="#29231f"/>
+    <path d="M154 226q34-8 89-13l60-1 32 11q13 7 10 24-2 8-13 10l-114 16q-10 2-21-2l-45-15q-11-5-10-16 0-9 12-14Z" fill="url(#leather)"/>
+    <path d="M148 233l55 18q10 3 19 1l119-17M157 228l48 16 121-14" stroke-width="1.2"/>
+    <path d="M235 206h14l3 46-13 2zm84-11h14l1 45-14 4Z" fill="url(#metal)"/>
+    <path d="M222 197q0-12 16-14l86-11q16-2 18 13v8l-120 17Z" fill="url(#leather)"/>
+    <path d="M222 208l120-17v6l-120 17Z" fill="url(#metal)"/>
+    <path d="M229 195q0-5 13-7l79-11" opacity=".8"/>
+    <circle cx="315" cy="265" r="11" fill="url(#metal)"/><circle cx="315" cy="265" r="5" fill="#17140f"/>
+    <path d="M147 261l55 17-41 77-61-20Z" fill="#17140f"/>
+    <path d="M148 269l44 14-33 62-49-15Z" fill="url(#leather)"/>
+    <path d="M148 269l44 14-33 62-49-15Z" fill="url(#ribs)"/>
+    <path d="M98 331l66 21-9 12-65-21Z" fill="url(#metal)"/>
+    <path d="M92 344l66 20-39 10-72-21Z" fill="#332b24"/>
+    <path d="M47 353v7l72 22 39-11v-7l-39 10Z" fill="url(#metal)"/>
+    <path d="M69 352l52 15m-41-18 52 15m-40-18 51 15"/>
+  </g>
+</svg>

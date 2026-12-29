@@ -1,14 +1,32 @@
 # BladeBook handoff
 
-**Paused at the developer's request on 2026-12-24 after Phase 8A.** Two of the ten [HoneyGlow improvements](PHASES.md#honeyglow-local-improvement-sequence) are implemented. Phase 8B has not started. Wait for approval before beginning the storefront redesign and English/Tamil language switch.
+[Start here for the latest Phase 8C handoff](HANDOFF-8C.md) · 29 December 2026
+
+**Phase 8C is ready for local review.** Seven of the ten [HoneyGlow improvements](PHASES.md#honeyglow-local-improvement-sequence) are implemented. The developer approved 8B. Stop here for approval before 8D. The developer owns commits and pushes.
 
 ### Changes since Phase 7
 
 - **Phase 8** added security headers, webhook size and encoding checks, redacted error events, a readiness endpoint, CI database tests and a restore drill. Development still displays fake OTPs on screen. Production OTP and readiness return 503 until a delivery provider is approved and implemented.
 - **Phase 8A** fixed the walk-in link and added staff rescheduling and cancellation. The new database function checks the actor, original time and chair before committing a change, notifications and staff audit together. The original local demo has 35 migrations and its existing data.
-- **Verified locally** with 2,555 unit tests, 17 database integration tests, 18 SQL suites, 56 Chromium tests, lint, typecheck, production build and a synthetic restore. The 50-request race left one confirmed appointment. The production pilot and hosted CI results remain unverified.
+- **Phase 8B** brings the mobile storefront, a keyboard-accessible menu, service preselection and English/Tamil customer screens. The latest storefront revision replaces the chair illustration with decorative barbering photography. The dashboard and messages sent outside the site stay unchanged. No database migration.
+- **Phase 8C** shows the next opening for a service or barber, supports multiple services in one visit and preselects previous choices from booking history. The server checks eligibility, total price and time before confirmation. The existing appointment tables support this without a migration.
+- **8A verification** with 2,555 unit tests, 17 database integration tests, 18 SQL suites, 56 Chromium tests, lint, typecheck, production build and a synthetic restore. The 50-request race left one confirmed appointment. The [8A GitHub run](https://github.com/shyam-528/BladeBook/actions/runs/51532058643) passed migrations and Chromium but failed lint. Check the [latest CI run](https://github.com/shyam-528/BladeBook/actions) for 8B and 8C. The production pilot remains on hold.
+- **8B verification** passed Windows lint, typecheck, 2,558 unit and component tests, 17 separately run database integration tests, 18 SQL suites and the production build. All 58 Chromium cases passed on the disposable project before the final language provider placement change. After that change 40 read-only Chromium tests passed on the existing demo, including staff sign-in and keyboard navigation. [Progress](PROGRESS.md) records mobile performance and review notes.
+- **8C verification** passed local lint, typecheck, 2,570 unit and component tests, 17 separate database integration tests, 18 SQL suites all 59 Chromium cases and the production build. Production services remain disabled. Check [progress](PROGRESS.md) before addressing hosted CI.
 
 See [progress](PROGRESS.md), [launch risks](LAUNCH.md), [runbook](RUNBOOK.md), [staff guide](STAFF-GUIDE.md) and [full handoff](PROJECT-HANDOFF.md). Keep the project local and preserve the seeded demo.
+
+**Booking review** — [Choose a service](http://127.0.0.1:3000/book) initially shows four choices. Expand with **See more (8)**, select another service and use **Show less**. Selected services stay visible. The Services page still lists all 12.
+
+**Services review** — [Open Services](http://127.0.0.1:3000/services). Old `/barbers` links now lead here. The public directory and homepage staff profiles are retired. Check the photo header, published service cards and appointment banner. Select a published card to preselect its service. Development adds ten display-only prices. The service grid has no timings. Barber selection is still part of booking.
+
+**Gallery review** — [Open Gallery](http://127.0.0.1:3000/gallery). Swipe, use the arrows or click a tilted sample. Select the center card to enlarge it. The samples are licensed Pexels illustrations, separate from work photos. The custom component works locally without a registry key.
+
+**Storefront review** follows the developer’s screen recording. At [Home](http://127.0.0.1:3000/), use the photo arrows or swipe, try the language switch, then scroll to **Make an appointment**. Choose the service and barber to see the price. **Choose a time** opens the calendar without placing a hold. Use **Back** there to add another service. The stock imagery is illustrative. The gallery and staff portraits still require owner-approved photos. See [the image sources and design notes](PROJECT-HANDOFF.md#storefront-reference-update).
+
+To try 8C, open [Haircut + Beard trim](http://127.0.0.1:3000/book?service=haircut&service=beard-trim). The demo menu should show ₹320 and 50 minutes. Continue to the date of the next opening. The slot is only held after you choose a time. Choose a barber on the booking calendar and check the openings for that selection. In [My bookings](http://127.0.0.1:3000/my-bookings), **Book again** starts a fresh visit from a past booking. Check the new price, barber and time before confirming.
+
+To try 8B, choose **தமிழ்** in the header. Pick a service from the homepage, reload the booking page and confirm the language and service selection. Continue to time selection, switch to **English** and check that the booking step stays open. The choice is local to this browser.
 
 To try 8A, use **Join walk-in queue** on the homepage. In **Admin → Today**, sign in as an owner or receptionist, choose a future schedule date and select **View day**. Create a demo phone booking if the day is empty. Use **Reschedule** to choose a new slot with the original barber, or **Cancel booking** and review the warning. The barber role retains its own chair and progress controls only.
 
@@ -73,4 +91,4 @@ Configure the local Supabase values in `apps/web/.env.local` and keep that file 
 
 ## 6. First prompt for a new session
 
-> Read AGENTS.md, docs/PROGRESS.md and docs/PHASES.md. Review Phase 8A and wait for developer approval before 8B. Preserve the existing demo database and use a disposable project for tests. Keep live messaging, payments, hosting and the pilot on hold.
+> Read AGENTS.md, docs/PROGRESS.md and docs/PHASES.md. Review Phase 8C and wait for developer approval before 8D cash and UPI collection records. Preserve the existing demo database and use a disposable project for tests. Keep live messaging, payments, hosting and the pilot on hold.

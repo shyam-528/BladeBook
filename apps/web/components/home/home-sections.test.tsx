@@ -7,12 +7,15 @@ import { GalleryTeaser } from "./gallery-teaser";
 import { ReviewsSection } from "./reviews";
 
 describe("Gallery teaser", () => {
-  it("shows three labelled placeholder tiles outside production", () => {
+  it("links labelled samples separately from client work", () => {
     render(<GalleryTeaser nodeEnv="development" />);
 
     expect(screen.getByRole("heading", { name: t("home.gallery.heading") })).toBeInTheDocument();
-    expect(screen.getByText(t("home.gallery.placeholderTile", { number: 1 }))).toBeInTheDocument();
-    expect(screen.getByText(t("home.gallery.placeholderTile", { number: 3 }))).toBeInTheDocument();
+    expect(screen.getByText(t("home.gallery.placeholderNote"))).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Explore the gallery/ })).toHaveAttribute(
+      "href",
+      "/gallery",
+    );
   });
 
   it("renders nothing in production", () => {
@@ -42,7 +45,7 @@ describe("Reviews", () => {
 
 describe("Find us", () => {
   it("shows the verified address, directions, hours and contact links", () => {
-    render(<FindUsSection nodeEnv="development" />);
+    render(<FindUsSection />);
 
     expect(screen.getByText("CNR School opposite, Walajapet, Ranipet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: t("home.findUs.directions") })).toHaveAttribute(
@@ -61,13 +64,12 @@ describe("Find us", () => {
     );
   });
 
-  it("shows the map placeholder outside production only", () => {
-    const { rerender } = render(<FindUsSection nodeEnv="development" />);
-
-    expect(screen.getByText(t("home.findUs.mapPlaceholder"))).toBeInTheDocument();
-
-    rerender(<FindUsSection nodeEnv="production" />);
-
-    expect(screen.queryByText(t("home.findUs.mapPlaceholder"))).not.toBeInTheDocument();
+  it("uses address directions without displaying an unverified map", () => {
+    const { container } = render(<FindUsSection />);
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(screen.getByRole("link", { name: t("home.findUs.directions") })).toHaveAttribute(
+      "href",
+      expect.stringContaining("Walajapet"),
+    );
   });
 });

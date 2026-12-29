@@ -234,6 +234,7 @@ describe("getMyAppointments", () => {
       data: [
         {
           appointmentId: "a1",
+          serviceId: "service-a",
           serviceName: "Skin fade",
           pricePaise: 20000,
           durationMinutes: 30,
@@ -241,6 +242,7 @@ describe("getMyAppointments", () => {
         },
         {
           appointmentId: "a1",
+          serviceId: "service-b",
           serviceName: "Beard trim",
           pricePaise: 8000,
           durationMinutes: 15,
@@ -258,8 +260,20 @@ describe("getMyAppointments", () => {
 
     expect(first?.staffName).toBe("Bilal");
     expect(first?.services).toEqual([
-      { name: "Skin fade", pricePaise: 20000, durationMinutes: 30, quantity: 1 },
-      { name: "Beard trim", pricePaise: 8000, durationMinutes: 15, quantity: 1 },
+      {
+        serviceId: "service-a",
+        name: "Skin fade",
+        pricePaise: 20000,
+        durationMinutes: 30,
+        quantity: 1,
+      },
+      {
+        serviceId: "service-b",
+        name: "Beard trim",
+        pricePaise: 8000,
+        durationMinutes: 15,
+        quantity: 1,
+      },
     ]);
     // An unknown staff id is null, never invented.
     expect(result.upcoming[1]?.staffName).toBeNull();

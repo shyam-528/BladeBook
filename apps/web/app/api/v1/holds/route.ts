@@ -6,7 +6,7 @@ import { createHoldSchema, zodFieldErrors } from "@/lib/server/schemas";
 /**
  * POST /api/v1/holds
  *
- * Body: { serviceId, startsAt, staffId? | anyBarber? }.
+ * Body: { serviceId, additionalServices?, startsAt, staffId? | anyBarber? }.
  * Price, duration and the assigned barber come from the server. Returns the
  * hold with its expiry and a manage token (shown once, stored hashed).
  * A taken slot answers 409 with alternative starts.
