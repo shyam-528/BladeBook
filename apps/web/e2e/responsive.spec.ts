@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
  * Every public route is measured at three reference widths for:
  * - reflow without horizontal scrolling,
  * - exactly one visible h1 and a visible main landmark,
- * - the fixed bottom bar being visible/fixed only below the lg breakpoint,
+ * - the fixed bottom bar being visible/fixed only below the desktop navigation width,
  * - 44 x 44 CSS px touch targets (inline links in prose are exempt).
  */
 
@@ -39,8 +39,7 @@ const VIEWPORTS = [
   { name: "desktop 1280x800", width: 1280, height: 800 },
 ] as const;
 
-/** Tailwind's lg breakpoint: the mobile bottom bar is `lg:hidden`. */
-const LG_BREAKPOINT = 1024;
+const DESKTOP_NAV_WIDTH = 800;
 
 /**
  * Waits until streamed server sections have resolved and webfonts are ready,
@@ -145,6 +144,43 @@ function readSmallTargets(page: Page) {
   });
 }
 
+test("narrow laptop windows show the full header in both languages", async ({ page }) => {
+  await page.setViewportSize({ width: 905, height: 701 });
+  await page.goto("/");
+  await settle(page);
+  const header = page.getByRole("banner");
+  const nav = header.locator("nav");
+  const book = header.locator('a[href="/book"]');
+  const menu = header.locator("button[aria-controls]");
+  const bar = page.locator(".shop-quick-actions");
+
+  for (const language of ["en", "ta"]) {
+    if (language === "ta") {
+      await header.getByRole("button", { name: "தமிழ்" }).click();
+      await expect(header.getByRole("button", { name: "English" })).toBeVisible();
+      await settle(page);
+    }
+    for (const width of [905, DESKTOP_NAV_WIDTH, 1023, 1092]) {
+      await page.setViewportSize({ width, height: 701 });
+      await expect(nav).toBeVisible();
+      await expect(nav.locator("li a:visible")).toHaveCount(4);
+      await expect(book).toBeInViewport({ ratio: 1 });
+      await expect(menu).toBeHidden();
+      await expect(bar).toBeHidden();
+      expect((await readLayout(page)).overflowPx).toBeLessThanOrEqual(1);
+      expect(await readSmallTargets(page)).toEqual([]);
+    }
+    await page.setViewportSize({ width: DESKTOP_NAV_WIDTH - 1, height: 701 });
+    await expect(bar).toBeVisible();
+    await expect(book).toBeHidden();
+    await expect(nav).toBeHidden();
+    await menu.click();
+    await expect(nav).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(nav).toBeHidden();
+  }
+});
+
 for (const viewport of VIEWPORTS) {
   test.describe(`at ${viewport.name}`, () => {
     test.use({ viewport: { width: viewport.width, height: viewport.height } });
@@ -164,14 +200,14 @@ for (const viewport of VIEWPORTS) {
           expect.soft(layout.mainCount, `${route}: main landmark count`).toBe(1);
           expect.soft(layout.mainVisible, `${route}: main landmark visible`).toBe(true);
 
-          if (viewport.width < LG_BREAKPOINT) {
+          if (viewport.width < DESKTOP_NAV_WIDTH) {
             if (BOTTOM_BAR_HIDDEN_ROUTES.has(route)) {
               expect
                 .soft(layout.bottomBar?.visible, `${route}: no bottom bar during the booking flow`)
                 .toBeFalsy();
             } else {
               expect
-                .soft(layout.bottomBar?.visible, `${route}: bottom bar visible below lg`)
+                .soft(layout.bottomBar?.visible, `${route}: bottom bar visible with mobile menu`)
                 .toBe(true);
               expect
                 .soft(layout.bottomBar?.position, `${route}: bottom bar is fixed`)
@@ -185,7 +221,10 @@ for (const viewport of VIEWPORTS) {
             }
           } else {
             expect
-              .soft(layout.bottomBar?.visible, `${route}: bottom bar hidden from lg up`)
+              .soft(
+                layout.bottomBar?.visible,
+                `${route}: bottom bar hidden with desktop navigation`,
+              )
               .toBeFalsy();
           }
         });

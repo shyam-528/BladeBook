@@ -7,7 +7,6 @@ import Link from "next/link";
 import { ShopMark } from "@/components/site/shop-mark";
 import { chooseLanguage, useLanguage, useT } from "@/lib/messages/customer";
 import { siteNavLinks } from "@/lib/site-links";
-import { cn } from "@/lib/utils";
 
 export function SiteHeader() {
   const t = useT();
@@ -30,7 +29,7 @@ export function SiteHeader() {
         <Link href="/" onClick={() => setOpen(false)} className="shop-wordmark">
           <ShopMark />
         </Link>
-        <div className="ml-auto flex items-center gap-1 lg:order-3 lg:ml-0 lg:gap-5">
+        <div className="header-actions flex items-center">
           <button
             type="button"
             lang={tamil ? "en" : "ta"}
@@ -59,7 +58,7 @@ export function SiteHeader() {
             aria-controls="storefront-links"
             aria-label={open ? t("common.close") : t("site.nav.mainLabel")}
             aria-expanded={open}
-            className="grid size-touch place-items-center rounded-md lg:hidden"
+            className="header-menu grid size-touch place-items-center rounded-md"
             onClick={() => setOpen(!open)}
           >
             {open ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
@@ -68,7 +67,7 @@ export function SiteHeader() {
         <nav
           id="storefront-links"
           aria-label={t("site.nav.mainLabel")}
-          className={cn("w-full pb-3 lg:order-2 lg:block lg:w-auto lg:pb-0", !open && "hidden")}
+          className={open ? undefined : "hidden"}
         >
           <ul className="main-links">
             {siteNavLinks.map((link) => (

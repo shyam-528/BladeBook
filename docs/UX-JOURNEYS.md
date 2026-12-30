@@ -134,11 +134,12 @@ never rely on Brass-on-Cream. Text must survive 30 % expansion for Tamil transla
 
 ### 1.5 Global chrome
 
-**Mobile header (56 px):** `HoneyGlow` wordmark left, menu button right (44 px). The Book action
-lives in the fixed bottom bar, so the header stays uncluttered at 360 px.
+**Below 800 CSS pixels**, the 70 px header has the HoneyGlow wordmark, language switch,
+account icon and menu button. The fixed bottom bar carries Book, Call and Directions.
 
-**Desktop header (72 px):** wordmark, links (Services, Gallery, Contact), and a Brass
-**Book now** button.
+**At 800 CSS pixels and wider**, the full header shows Home, Services, Gallery, Contact,
+the language switch, account and **Book now**. The bottom bar is hidden. The browser's
+available width controls this layout, including in a split window or a laptop preview.
 
 **Fixed bottom bar (mobile only):**
 

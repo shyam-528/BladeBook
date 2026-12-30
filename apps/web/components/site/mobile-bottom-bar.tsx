@@ -29,7 +29,7 @@ export function MobileBottomBar() {
   return (
     <nav
       aria-label={t("site.bottomBar.label")}
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-white shadow-[0_-3px_16px_#17140f0a] pb-[env(safe-area-inset-bottom)] lg:hidden"
+      className="shop-quick-actions fixed inset-x-0 bottom-0 z-40 border-t border-border bg-white shadow-[0_-3px_16px_#17140f0a] pb-[env(safe-area-inset-bottom)]"
     >
       <div className="mx-auto grid h-bottom-bar w-full max-w-content grid-cols-3 items-center gap-2 px-gutter">
         <Button asChild size="sm" className="w-full flex-col gap-0.5 px-1">

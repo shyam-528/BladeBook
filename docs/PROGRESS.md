@@ -2,6 +2,10 @@
 
 [Phase 8D](HANDOFF-8D.md) is approved. Eight of ten improvements are complete. Phase 8E, customer haircut history and preferences, is next and has not started. No production release or soft launch.
 
+## Storefront layout after Phase 8D
+
+The full navigation and Book now button appear from 800 CSS pixels, including the 905 px laptop preview. Narrower windows keep the menu and mobile quick actions. The home page scales the hero for narrow laptops. This layout change needs no database update.
+
 ## Phase 8D · Cash and UPI receipts
 
 The Today board supports manual payment confirmation on assigned visits. Money shows daily balances and all payments, including the staff member who recorded a counter receipt. Migration `20261230120000_desk_receipts.sql` is applied on the office database. Apply it on other local checkouts before testing. No live gateway or outbound messaging is enabled.

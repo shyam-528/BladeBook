@@ -151,9 +151,26 @@
 .shop-header .account-link {
   display: none;
 }
-@media (min-width: 1280px) {
+/* A narrow laptop window still has space for all four links. Keep the
+   header, booking button and quick actions on the same breakpoint. */
+@media (width >= 800px) {
   .shop-header nav {
     display: flex;
+  }
+  .header-row {
+    white-space: nowrap;
+  }
+  .header-actions {
+    order: 1;
+    gap: 1.25rem;
+  }
+  .header-menu,
+  .shop-quick-actions {
+    display: none;
+  }
+}
+@media (min-width: 1280px) {
+  .shop-header nav {
     gap: 1.8vw;
   }
   .shop-header .account-link {
@@ -351,7 +368,7 @@
 .hero-pages button:last-child::after {
   transform: translateX(-21px);
 }
-@media (min-width: 1024px) and (max-width: 1230px) {
+@media (800px <= width < 1231px) {
   .shop-header .shop-wrap {
     width: 94%;
   }
@@ -368,7 +385,33 @@
     padding-inline: 1.15rem;
   }
 }
-@media (max-width: 1023px) {
+@media (800px <= width < 1024px) {
+  .header-row,
+  .main-links,
+  .header-actions {
+    column-gap: clamp(0.5rem, 5vw - 2rem, 1rem);
+  }
+  .shop-wordmark svg {
+    width: 44px;
+  }
+  .header-cta {
+    padding-inline: 0.875rem;
+  }
+  .shop-hero {
+    min-height: 51.75vw;
+  }
+  .hero-body {
+    padding-block: 4rem;
+  }
+}
+@media (width < 800px) {
+  .storefront:has(.shop-quick-actions) {
+    padding-bottom: calc(var(--spacing-bottom-bar) + 1px + env(safe-area-inset-bottom));
+  }
+  .header-actions {
+    margin-left: auto;
+    gap: 0.25rem;
+  }
   .storefront {
     --header-height: 70px;
   }
@@ -401,6 +444,8 @@
     color: #d4b595;
   }
   .shop-header nav {
+    width: 100%;
+    padding-bottom: 0.75rem;
     overflow: auto;
     max-height: calc(100dvh - var(--header-height) - var(--spacing-bottom-bar));
   }
@@ -409,6 +454,8 @@
     border-top: 1px solid #ffffff1a;
     width: 100%;
   }
+}
+@media (width < 1024px) {
   .hero-copy {
     max-width: 63%;
   }
@@ -422,7 +469,7 @@
     right: 0;
   }
   .salon-title {
-    font-size: clamp(3rem, 6.3vw, 4rem);
+    font-size: clamp(3rem, 5.625vw, 3.6rem);
   }
 }
 @media (max-width: 700px) {
@@ -514,6 +561,11 @@
   align-items: center;
   gap: 6%;
   padding-block: clamp(4.8rem, 6vw, 7rem);
+}
+@media (800px <= width < 1024px) {
+  .introduction {
+    padding-block: 6vw;
+  }
 }
 .intro-copy {
   text-align: center;
@@ -1176,12 +1228,17 @@
     display: inline-flex;
   }
 }
+@media (800px <= width < 900px) {
+  :lang(ta) .shop-wordmark small {
+    font-size: 0.56rem;
+  }
+}
 @media (max-width: 370px) {
   :lang(ta) .shop-wordmark small {
     font-size: 0.52rem;
   }
 }
-@media (max-width: 1023px) {
+@media (width < 800px) {
   :lang(ta) .shop-header .account-link {
     display: flex;
   }

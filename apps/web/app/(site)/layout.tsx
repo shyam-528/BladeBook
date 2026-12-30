@@ -23,12 +23,7 @@ const display = localFont({
 export default function SiteLayout({ children }: LayoutProps<"/">) {
   return (
     <CustomerPage>
-      <div
-        className={
-          display.variable +
-          " storefront flex flex-1 flex-col pb-[calc(var(--spacing-bottom-bar)+1px+env(safe-area-inset-bottom))] lg:pb-0"
-        }
-      >
+      <div className={display.variable + " storefront flex flex-1 flex-col"}>
         <SiteHeader />
         {children}
         <SiteFooter />
