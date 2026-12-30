@@ -14,7 +14,7 @@ import { confirmBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  * Confirms a live hold: the token hash, hold status and expiry
  * are all re-checked on the server. A coupon code is validated and priced on
  * the server before it is stored. A retry returns the same booking.
- * Rate limited: 10 attempts per IP per hour (shared with hold creation).
+ * Rate limited: 10 attempts per IP per hour by default (shared with hold creation).
  */
 export async function POST(request: Request) {
   let body: unknown;

@@ -4,6 +4,8 @@ Phase 8C is ready for local review. The developer approved 8B. Stop for approval
 
 ## Phase 8C booking screens
 
+[Local development](HANDOFF-8C.md#local-booking-limits) allows 1,000 booking attempts per rolling hour on loopback. The booking flow shows a server-timed retry countdown at time selection and confirmation. The shared database setting and production limits are unchanged.
+
 The [booking and confirmation update](HANDOFF-8C.md#booking-and-confirmation) adds a responsive shop card, service icons, date navigation and an itemized confirmation with calendar download. The default suite passed 2,529 tests with 18 skipped. Nine read-only Chromium checks passed. [Confirmation checks](HANDOFF-8C.md#verification) used simulated writes.
 
 ## Phase 8C account update · 30 December 2026

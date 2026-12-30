@@ -66,5 +66,12 @@ export function jsonError(
   const body: ApiErrorBody =
     details === undefined ? { error: { code, message } } : { error: { code, message, details } };
 
-  return Response.json(body, { status });
+  const response = Response.json(body, { status });
+  if (status === 429 && typeof details === "object" && details && "retryAfterSeconds" in details) {
+    const seconds = details.retryAfterSeconds;
+    if (typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds > 0) {
+      response.headers.set("Retry-After", String(seconds));
+    }
+  }
+  return response;
 }

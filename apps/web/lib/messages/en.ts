@@ -568,6 +568,8 @@ export const en = {
       holdExpiredDescription: "Pick a time again to continue. Nothing you typed is lost.",
       pickAgain: "Pick another time",
       slotTaken: "That time was just taken. Here are the latest times.",
+      retryWait: "Booking limit reached. Try again in",
+      retryLabel: "Time until you can try again",
       rateLimited: "Too many hold attempts. Please wait a moment or call the shop.",
       unavailable: `Booking is unavailable right now. Call ${shop.phoneDisplay}.`,
       errorGeneric: "That time could not be held. Please try again.",

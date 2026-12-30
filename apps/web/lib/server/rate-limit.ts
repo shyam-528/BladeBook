@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import {
+  bookingRetryEvent,
   countRecentRateLimitEvents,
   getSecuritySettings,
   recordRateLimitEvent,
@@ -106,11 +107,17 @@ export async function checkBookingAttemptLimit(
   ip: string | null,
   now: Date = new Date(),
 ): Promise<ServiceResult<true>> {
+  // Only loopback traffic on the development server gets the local test budget.
+  // The database setting also controls login and other unrelated actions.
+  const localTest =
+    process.env.NODE_ENV === "development" &&
+    (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1");
   return checkHourlyAttemptLimit(
     BOOKING_ATTEMPT_ACTION,
     ip,
     "Too many booking attempts. Please try again later.",
     now,
+    localTest ? 1000 : undefined,
   );
 }
 
@@ -371,10 +378,23 @@ async function checkHourlyAttemptLimit(
     return unavailable();
   }
 
-  if (recent.data >= (limit ?? settings.data.bookingRateLimitPerHour)) {
+  const maximum = Math.ceil(limit ?? settings.data.bookingRateLimitPerHour);
+  if (recent.data >= maximum) {
+    let details: { retryAfterSeconds: number } | undefined;
+    if (action === BOOKING_ATTEMPT_ACTION) {
+      // If the limit was lowered, more than one event may need to leave the window.
+      const event = await bookingRetryEvent(action, ip, sinceIso, recent.data - maximum);
+      if (event) {
+        // The count includes the boundary instant. Round past it, even on an exact second.
+        const remaining = Date.parse(event) + HOUR_MS - now.getTime();
+        if (Number.isFinite(remaining)) {
+          details = { retryAfterSeconds: Math.max(1, Math.floor(remaining / 1000) + 1) };
+        }
+      }
+    }
     return {
       status: "error",
-      error: serviceError("RATE_LIMITED", message, 429),
+      error: serviceError("RATE_LIMITED", message, 429, details),
     };
   }
 

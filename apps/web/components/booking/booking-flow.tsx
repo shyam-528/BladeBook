@@ -114,6 +114,31 @@ export function BookingFlow({
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [availabilityState, setAvailabilityState] = useState<"loading" | "ok" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);
+  // Creating a hold and confirming a visit share the same server limit.
+  const [retryAt, setRetryAt] = useState<number | null>(null);
+
+  function startRetryTimer(details: unknown): boolean {
+    if (!details || typeof details !== "object" || !("retryAfterSeconds" in details)) return false;
+    const seconds = details.retryAfterSeconds;
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > 3601)
+      return false;
+    setRetryAt(Date.now() + seconds * 1000);
+    return true;
+  }
+
+  useEffect(() => {
+    if (retryAt === null) return;
+    const timer = window.setTimeout(
+      () => {
+        setRetryAt(null);
+        // Refresh openings, but never reserve or confirm a slot automatically.
+        setRefreshKey((key) => key + 1);
+      },
+      Math.max(0, retryAt - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
+
   const [hold, setHold] = useState<HoldResponse | null>(null);
   const [holdExpired, setHoldExpired] = useState(false);
   const [pendingSlot, setPendingSlot] = useState<string | null>(null);
@@ -290,7 +315,7 @@ export function BookingFlow({
         setRefreshKey((key) => key + 1);
         break;
       case "RATE_LIMITED":
-        setSlotError("booking.time.rateLimited");
+        if (!startRetryTimer(result.details)) setSlotError("booking.time.rateLimited");
         break;
       case "BOOKING_UNAVAILABLE":
         setSlotError("booking.time.unavailable");
@@ -521,6 +546,7 @@ export function BookingFlow({
 
       {step === 2 && selectedService !== null ? (
         <TimeStep
+          retryAt={retryAt}
           service={selectedService}
           staff={eligible}
           timeZone={timeZone}
@@ -551,6 +577,8 @@ export function BookingFlow({
 
       {step === 3 && selectedService !== null && hold !== null ? (
         <ConfirmStep
+          retryAt={retryAt}
+          onRateLimited={startRetryTimer}
           hold={hold}
           service={selectedService}
           staffName={staffName}

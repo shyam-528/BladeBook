@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AvailabilityResponse } from "@/lib/server/availability";
@@ -214,10 +214,65 @@ async function goToConfirmStep() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("Booking flow", () => {
+  const limited = {
+    code: "RATE_LIMITED",
+    message: "Wait",
+    status: 429,
+    details: { retryAfterSeconds: 62 },
+  };
+
+  it("counts down a rejected hold and refreshes openings without reserving again", async () => {
+    const { fetchMock } = mockFetch();
+    renderFlow();
+    await goToTimeStep();
+    const button = await screen.findByRole("button", { name: "10:00 AM, available" });
+    fetchMock.mockResolvedValueOnce(json({ error: limited }, 429));
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(screen.getByRole("timer")).toHaveTextContent("01:02");
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByRole("timer")).toHaveTextContent("01:00");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(screen.queryByRole("timer")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "10:00 AM, available" })).toBeEnabled();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/holds"))).toHaveLength(1);
+  });
+
+  it("keeps the hold timer separate and re-enables confirmation without resubmitting", async () => {
+    const { calls } = mockFetch({ bookingError: limited });
+    renderFlow();
+    await goToConfirmStep();
+    const confirm = screen.getByRole("button", { name: "Confirm booking" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(screen.getByRole("timer", { name: "Time until you can try again" })).toHaveTextContent(
+      "01:02",
+    );
+    expect(screen.getAllByRole("timer")).toHaveLength(2);
+    expect(confirm).toBeDisabled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(62000);
+    });
+    expect(confirm).toBeEnabled();
+    expect(calls.filter(({ url }) => url.endsWith("/bookings"))).toHaveLength(1);
+  });
+
   it("omits the expander for a short menu", () => {
     renderFlow();
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);

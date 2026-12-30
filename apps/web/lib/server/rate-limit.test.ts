@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const data = vi.hoisted(() => ({
+  bookingRetryEvent: vi.fn(),
   countRecentRateLimitEvents: vi.fn(),
   recordRateLimitEvent: vi.fn(),
   getSecuritySettings: vi.fn(),
@@ -12,6 +13,8 @@ import {
   ADMIN_LOGIN_EMAIL_ACTION,
   ADMIN_LOGIN_IP_ACTION,
   checkAdminLoginLimit,
+  checkBookingAttemptLimit,
+  checkSessionAttemptLimit,
   clientIp,
   emailBucketKey,
 } from "./rate-limit";
@@ -29,6 +32,75 @@ beforeEach(() => {
   vi.clearAllMocks();
   data.countRecentRateLimitEvents.mockResolvedValue(ok(0));
   data.recordRateLimitEvent.mockResolvedValue(ok(true));
+});
+
+describe("booking attempts", () => {
+  beforeEach(() => {
+    data.getSecuritySettings.mockResolvedValue(ok({ bookingRateLimitPerHour: 10 }));
+    data.bookingRetryEvent.mockResolvedValue("2026-12-23T09:02:03.123Z");
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["127.0.0.1", "::1", "::ffff:127.0.0.1"])(
+    "allows 1000 local development attempts for %s",
+    async (ip) => {
+      vi.stubEnv("NODE_ENV", "development");
+      data.countRecentRateLimitEvents
+        .mockResolvedValueOnce(ok(999))
+        .mockResolvedValueOnce(ok(1000));
+      expect(await checkBookingAttemptLimit(ip, NOW)).toEqual(ok(true));
+      expect(await checkBookingAttemptLimit(ip, NOW)).toMatchObject({
+        status: "error",
+        error: { status: 429, code: "RATE_LIMITED", details: { retryAfterSeconds: 124 } },
+      });
+      expect(data.recordRateLimitEvent).toHaveBeenCalledTimes(1);
+      expect(data.bookingRetryEvent).toHaveBeenCalledWith(
+        "booking_attempt",
+        ip,
+        "2026-12-23T09:00:00.000Z",
+        0,
+      );
+    },
+  );
+
+  it("keeps the configured limit for production, remote clients and sign-in", async () => {
+    data.countRecentRateLimitEvents.mockResolvedValue(ok(10));
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await checkBookingAttemptLimit("127.0.0.1", NOW)).toMatchObject({
+      error: { status: 429 },
+    });
+    vi.stubEnv("NODE_ENV", "development");
+    expect(await checkBookingAttemptLimit(IP, NOW)).toMatchObject({ error: { status: 429 } });
+    expect(await checkSessionAttemptLimit("127.0.0.1", NOW)).toMatchObject({
+      error: { status: 429 },
+    });
+    expect(data.recordRateLimitEvent).not.toHaveBeenCalled();
+  });
+
+  it("waits past the inclusive boundary when several events must expire", async () => {
+    data.countRecentRateLimitEvents.mockResolvedValue(ok(12));
+    data.bookingRetryEvent.mockResolvedValue("2026-12-23T09:00:00.000Z");
+    expect(await checkBookingAttemptLimit(IP, NOW)).toMatchObject({
+      error: { details: { retryAfterSeconds: 1 } },
+    });
+    expect(data.bookingRetryEvent).toHaveBeenCalledWith(
+      "booking_attempt",
+      IP,
+      "2026-12-23T09:00:00.000Z",
+      2,
+    );
+  });
+
+  it("still rejects an attempt when the retry timestamp is unavailable", async () => {
+    data.countRecentRateLimitEvents.mockResolvedValue(ok(10));
+    data.bookingRetryEvent.mockResolvedValue(null);
+    const result = await checkBookingAttemptLimit(IP, NOW);
+    expect(result).toMatchObject({ error: { status: 429 } });
+    expect(result).not.toHaveProperty("error.details");
+    expect(data.recordRateLimitEvent).not.toHaveBeenCalled();
+  });
 });
 
 describe("checkAdminLoginLimit", () => {

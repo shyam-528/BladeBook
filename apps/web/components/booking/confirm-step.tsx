@@ -6,6 +6,7 @@ import { ArrowLeft } from "lucide-react";
 import { CustomerAccess, useCustomerAccount } from "@/components/account/customer-access";
 import { accountHeaders } from "@/lib/customer-account";
 import { HoldCountdown } from "@/components/booking/hold-countdown";
+import { RetryCountdown } from "./retry-countdown";
 import { StickyBar } from "@/components/booking/sticky-bar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,8 @@ export interface ConfirmStepProps {
   service: CatalogueService;
   staffName: string | null;
   timeZone: string;
+  retryAt: number | null;
+  onRateLimited: (details: unknown) => boolean;
   holdExpired: boolean;
   onHoldExpire: () => void;
   onBackToTime: () => void;
@@ -111,6 +114,8 @@ export function ConfirmStep({
   service,
   staffName,
   timeZone,
+  retryAt,
+  onRateLimited,
   holdExpired,
   onHoldExpire,
   onBackToTime,
@@ -137,7 +142,12 @@ export function ConfirmStep({
 
   const mobileValid = !!account || /^[6-9]\d{9}$/.test(mobile);
   const canConfirm =
-    account !== undefined && mobileValid && !couponChecking && !confirming && !holdExpired;
+    account !== undefined &&
+    mobileValid &&
+    !couponChecking &&
+    !confirming &&
+    !holdExpired &&
+    retryAt === null;
   const payablePaise = Math.max(0, hold.pricePaise - (couponQuote?.discountPaise ?? 0));
 
   async function applyCoupon() {
@@ -197,6 +207,7 @@ export function ConfirmStep({
       setError({ message: "myBookings.sessionExpired" });
       return;
     }
+    if (result.code === "RATE_LIMITED" && onRateLimited(result.details)) return;
     const mapped = failureToConfirmError(result);
     setError(mapped);
 
@@ -451,6 +462,7 @@ export function ConfirmStep({
       </section>
 
       <StickyBar>
+        {retryAt !== null && <RetryCountdown retryAt={retryAt} />}
         {!mobileValid && !holdExpired ? (
           <p className="text-small text-muted-foreground">{t("booking.confirm.confirmHint")}</p>
         ) : null}

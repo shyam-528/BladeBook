@@ -4,6 +4,7 @@ import { useRef, type RefObject } from "react";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight } from "lucide-react";
 
 import { HoldCountdown } from "@/components/booking/hold-countdown";
+import { RetryCountdown } from "./retry-countdown";
 import { StickyBar } from "@/components/booking/sticky-bar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ export interface TimeStepProps {
   availabilityState: "loading" | "ok" | "error";
   onRetry: () => void;
   hold: HoldResponse | null;
+  retryAt: number | null;
   holdExpired: boolean;
   onHoldExpire: () => void;
   pendingSlot: string | null;
@@ -102,6 +104,7 @@ export function TimeStep({
   availabilityState,
   onRetry,
   hold,
+  retryAt,
   holdExpired,
   onHoldExpire,
   pendingSlot,
@@ -328,7 +331,7 @@ export function TimeStep({
                               ? t("booking.time.slotSelected", { time })
                               : t("booking.time.slotAvailable", { time })
                         }
-                        disabled={pendingSlot !== null}
+                        disabled={pendingSlot !== null || retryAt !== null}
                         onClick={() => onSelectSlot(slot)}
                         className={cn(
                           "flex min-h-touch min-w-18 items-center justify-center gap-1 rounded-lg border px-3 text-label tabular-nums",
@@ -336,6 +339,7 @@ export function TimeStep({
                             ? "border-ink bg-primary text-primary-foreground"
                             : "border-ink bg-background text-foreground hover:bg-muted",
                           pending && "opacity-70",
+                          retryAt !== null && "cursor-not-allowed opacity-60",
                         )}
                       >
                         {pending ? <Spinner label="" /> : null}
@@ -375,6 +379,7 @@ export function TimeStep({
       ) : null}
 
       <StickyBar>
+        {retryAt !== null && <RetryCountdown retryAt={retryAt} />}
         {hold !== null && !holdExpired ? (
           <HoldCountdown
             key={hold.expiresAt}
@@ -382,13 +387,13 @@ export function TimeStep({
             timeZone={timeZone}
             onExpire={onHoldExpire}
           />
-        ) : (
+        ) : retryAt === null ? (
           <p className="text-small text-muted-foreground">{t("booking.time.continueHint")}</p>
-        )}
+        ) : null}
         <Button
           className="mt-2 w-full"
           onClick={onContinue}
-          disabled={hold === null || holdExpired}
+          disabled={hold === null || holdExpired || retryAt !== null}
         >
           {t("common.continue")}
         </Button>

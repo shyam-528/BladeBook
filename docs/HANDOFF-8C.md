@@ -14,6 +14,12 @@ Open [/book](http://127.0.0.1:3000/book) or [My bookings](http://127.0.0.1:3000/
 
 Confirmation replaces the step tracker with the visit details, itemized total and actions to manage the booking, copy its reference or download a calendar event. The calendar file includes the service duration and shop address. It excludes the cleanup buffer and private guest link. No migration or new configuration is needed for this UI update.
 
+### Local booking limits
+
+Run `pnpm dev` and open [Book](http://127.0.0.1:3000/book) on the same computer for 1,000 booking attempts per rolling hour per loopback IP. Reserving a time and confirming each count as an attempt. Production builds and other devices use the configured limit, which defaults to 10. Keep the database setting unchanged because other actions also rely on it.
+
+If the limit is reached, the server returns HTTP 429 with the wait in seconds. Booking shows a countdown in English or Tamil. At zero the customer can retry manually. The wait does not extend a five-minute hold. Choose another time if the hold expired. If the server cannot read the retry time, the page shows a wait message without an estimate.
+
 ### Local demo cleanup
 
 On the office PC, the three seeded customers and their three appointments were removed along with the sample queue entry, waitlist entry and coupon. The three staff logins, 12 services, registered customer account, guest contact and both later confirmed bookings were preserved. The original 36 migrations remain applied.

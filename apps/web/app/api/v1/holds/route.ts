@@ -11,7 +11,7 @@ import { createHoldSchema, zodFieldErrors } from "@/lib/server/schemas";
  * hold with its expiry and a manage token (shown once, stored hashed).
  * A taken slot answers 409 with alternative starts.
  *
- * Rate limited: 10 attempts per IP per hour (shared with confirm).
+ * Rate limited: 10 attempts per IP per hour by default (shared with confirm).
  */
 export async function POST(request: Request) {
   let body: unknown;

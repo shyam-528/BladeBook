@@ -83,6 +83,34 @@ export async function countRecentRateLimitEvents(
   }
 }
 
+/** Read just the event that must expire before another booking attempt is allowed. */
+export async function bookingRetryEvent(
+  action: string,
+  bucketKey: string,
+  sinceIso: string,
+  offset: number,
+): Promise<string | null> {
+  const admin = getSupabaseAdminClient();
+  if (!admin) return null;
+
+  try {
+    const { data, error } = await admin
+      .from("rate_limit_events")
+      .select("created_at")
+      .eq("action", action)
+      .eq("bucket_key", bucketKey)
+      .gte("created_at", sinceIso)
+      .order("created_at", { ascending: true })
+      .range(offset, offset)
+      .maybeSingle();
+
+    return error ? null : (data?.created_at ?? null);
+  } catch {
+    // Missing timing information must never turn a rejected request into a success.
+    return null;
+  }
+}
+
 export async function recordRateLimitEvent(
   action: string,
   bucketKey: string,

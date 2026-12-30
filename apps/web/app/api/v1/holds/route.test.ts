@@ -114,12 +114,19 @@ describe("POST /api/v1/holds", () => {
   it("answers 429 when the IP used its hourly booking attempts", async () => {
     rateLimit.checkBookingAttemptLimit.mockResolvedValue({
       status: "error",
-      error: { code: "RATE_LIMITED", message: "Too many booking attempts.", status: 429 },
+      error: {
+        code: "RATE_LIMITED",
+        message: "Too many booking attempts.",
+        status: 429,
+        details: { retryAfterSeconds: 45 },
+      },
     });
 
     const response = await POST(post({ serviceId: "haircut", startsAt: STARTS_AT }));
 
     expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("45");
+    expect((await response.json()).error.details).toEqual({ retryAfterSeconds: 45 });
     expect(holds.createHold).not.toHaveBeenCalled();
   });
 
