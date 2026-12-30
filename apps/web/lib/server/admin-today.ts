@@ -23,6 +23,9 @@ import { queueTicket, type WalkinStatus } from "@/lib/domain/queue";
 import {
   findQueueEntryForAdmin,
   loadTodayRows,
+  recordDeskReceipt,
+  type ReceiptOutcome,
+  type DayPaymentRow,
   markAppointmentSource,
   updateAppointmentProgress,
   updateQueueEntryStatus,
@@ -84,11 +87,8 @@ export interface TodayAppointment {
   /** Masked on the server; the raw mobile never reaches the page. */
   customerMobile: string;
   services: string[];
-  /**
-   * "hidden" when the role cannot read payments (a barber: payments has no
-   * barber RLS policy, so no rows is not the same as unpaid).
-   */
-  paymentState: "unpaid" | "pending" | "paid" | "refunded" | "failed" | "hidden";
+  paymentState: DayPaymentRow["status"] | "hidden";
+  balancePaise?: number;
   needsAttention: boolean;
 }
 
@@ -148,28 +148,6 @@ export interface TodayBoard {
   catalogueAvailable: boolean;
 }
 
-function paymentState(rows: readonly { status: string }[]): TodayAppointment["paymentState"] {
-  if (rows.length === 0) {
-    return "unpaid";
-  }
-
-  const statuses = new Set(rows.map((row) => row.status));
-
-  if (statuses.has("captured") || statuses.has("authorized")) {
-    return "paid";
-  }
-
-  if (statuses.has("pending") || statuses.has("created")) {
-    return "pending";
-  }
-
-  if (statuses.has("refunded") || statuses.has("partially_refunded")) {
-    return "refunded";
-  }
-
-  return "failed";
-}
-
 /** One shop-local day, grouped per barber. A barber only gets their own data. */
 export async function loadTodayBoard(
   actor: TodayActor,
@@ -206,7 +184,7 @@ export async function loadTodayBoard(
   const staffById = new Map(rows.data.staff.map((row) => [row.id, row]));
   const customerById = new Map(rows.data.customers.map((row) => [row.id, row]));
   const servicesByAppointment = new Map<string, string[]>();
-  const paymentsByAppointment = new Map<string, { status: string }[]>();
+  const balances = new Map(rows.data.payments.map((row) => [row.appointmentId, row]));
 
   for (const line of rows.data.serviceLines) {
     const list = servicesByAppointment.get(line.appointmentId) ?? [];
@@ -216,24 +194,9 @@ export async function loadTodayBoard(
     servicesByAppointment.set(line.appointmentId, list);
   }
 
-  for (const payment of rows.data.payments) {
-    if (payment.appointmentId === null) {
-      continue;
-    }
-
-    const list = paymentsByAppointment.get(payment.appointmentId) ?? [];
-    list.push({ status: payment.status });
-    paymentsByAppointment.set(payment.appointmentId, list);
-  }
-
   const visible = rows.data.appointments.filter(
     (row) => canViewAllBarbers(actor.role) || row.staffId === actor.staffId,
   );
-
-  // payments has no barber RLS policy, so a barber reading zero rows is not
-  // evidence of "unpaid". Only a role that can open Money gets a state; the
-  // others get the neutral "hidden" label instead of a false "Pay at shop".
-  const canSeePayments = can(actor.role, "money.view");
 
   const columns = new Map<string, TodayAppointment[]>();
 
@@ -243,6 +206,7 @@ export async function loadTodayBoard(
 
   for (const row of visible) {
     const customer = customerById.get(row.customerId);
+    const balance = can(actor.role, "today.collect_payment") ? balances.get(row.id) : undefined;
     const appointment: TodayAppointment = {
       id: row.id,
       status: row.status as AppointmentStatus,
@@ -256,9 +220,8 @@ export async function loadTodayBoard(
       customerName: customer?.fullName ?? null,
       customerMobile: maskMobile(customer?.mobile ?? ""),
       services: servicesByAppointment.get(row.id) ?? [],
-      paymentState: canSeePayments
-        ? paymentState(paymentsByAppointment.get(row.id) ?? [])
-        : "hidden",
+      paymentState: balance?.status ?? "hidden",
+      balancePaise: balance?.balancePaise,
       needsAttention: needsAttention({
         status: row.status as AppointmentStatus,
         startsAt: row.startsAt,
@@ -1103,4 +1066,21 @@ function queueInvalidTransition(current: WalkinStatus | null): ServiceResult<nev
       current === null ? undefined : { current },
     ),
   };
+}
+
+export async function collectPayment(
+  actor: TodayActor,
+  input: { appointmentId: string; method: string; expectedPaise: number },
+): Promise<ReceiptOutcome> {
+  if (!can(actor.role, "today.collect_payment")) return "forbidden";
+  const { appointmentId, method, expectedPaise } = input;
+  if (
+    !isUuid(appointmentId) ||
+    (method !== "cash" && method !== "upi") ||
+    !Number.isSafeInteger(expectedPaise) ||
+    expectedPaise < 1 ||
+    expectedPaise > 2147483647
+  )
+    return "invalid";
+  return recordDeskReceipt(appointmentId, method, expectedPaise);
 }

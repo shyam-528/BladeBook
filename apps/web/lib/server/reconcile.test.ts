@@ -119,7 +119,15 @@ describe("runPaymentReconciliation", () => {
     providerSelection.selectPaymentProvider.mockReturnValue(fake);
     paymentData.listPaymentsForReconciliation.mockResolvedValue({
       status: "ok",
-      data: [localPayment({ providerPaymentId: paymentId, providerLinkId: linkId })],
+      data: [
+        localPayment({ providerPaymentId: paymentId, providerLinkId: linkId }),
+        localPayment({
+          id: "desk-receipt",
+          provider: "desk",
+          providerPaymentId: null,
+          providerLinkId: null,
+        }),
+      ],
     });
 
     const result = await runPaymentReconciliation({ now: NOW });

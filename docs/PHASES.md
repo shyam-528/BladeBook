@@ -80,7 +80,7 @@ Follow the master prompt. Deliver:
 
 ### HoneyGlow local improvement sequence
 
-The developer selected all ten improvements. 8B is approved. 8C is implemented locally. Stop for review before 8D. Keep the existing demo usable, use disposable test projects, and pause for approval after each group. The local work does not authorize hosting or sending live messages. Production and pilot gates above remain open.
+The developer selected all ten improvements and approved [Phase 8D](HANDOFF-8D.md). Phase 8E is next. Keep the existing demo usable, use disposable test projects, and pause for approval after each group. The local work does not authorize hosting or sending live messages. Production and pilot gates above remain open.
 
 | Group | Agreed improvements | Acceptance |
 |---|---|---|

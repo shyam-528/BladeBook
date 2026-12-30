@@ -5,6 +5,7 @@ const data = vi.hoisted(() => ({
   listExpenseRows: vi.fn(),
   loadCommissionRows: vi.fn(),
   loadMoneyRows: vi.fn(),
+  listPaymentHistory: vi.fn(),
 }));
 const audit = vi.hoisted(() => ({ insertAuditLog: vi.fn() }));
 
@@ -16,6 +17,7 @@ import {
   exportMoneyCsv,
   loadCommission,
   loadMoneyDay,
+  loadPaymentHistory,
   type MoneyActor,
 } from "./admin-money";
 
@@ -334,5 +336,77 @@ describe("loadCommission", () => {
     expect(result.status).toBe("ok");
     expect(result.status === "ok" ? result.data.totalCommissionPaise : -1).toBe(2_000);
     expect(result.status === "ok" ? result.data.rows[0]?.staffName : "").toBe("Barber A");
+  });
+});
+
+describe("Desk receipts", () => {
+  it("allows the desk to read payment history with masked phones but denies barbers", async () => {
+    const result = await loadPaymentHistory({ ...OWNER, role: "barber" }, 1);
+    expect(result).toMatchObject({ status: "error", error: { code: "FORBIDDEN" } });
+    expect(data.listPaymentHistory).not.toHaveBeenCalled();
+    data.listPaymentHistory.mockResolvedValue({
+      status: "ok",
+      data: {
+        hasMore: false,
+        rows: [
+          {
+            payment: { ...PAYMENT, provider: "desk", collectedBy: "Cashier" },
+            customerName: "Test",
+            mobile: "+919876543210",
+            barberName: "Test staff",
+          },
+        ],
+      },
+    });
+    const page = await loadPaymentHistory(RECEPTIONIST, 1);
+    expect(page).toMatchObject({
+      status: "ok",
+      data: { payments: [{ collectedBy: "Cashier", amountPaise: 20000 }] },
+    });
+    expect(JSON.stringify(page)).not.toContain("9876543210");
+  });
+  it("counts a UPI receipt once and removes the settled appointment from outstanding balances", async () => {
+    data.loadMoneyRows.mockResolvedValue({
+      status: "ok",
+      data: {
+        payments: [
+          { ...PAYMENT, method: "upi", amountPaise: 50000, provider: "desk", collectedBy: "Staff" },
+        ],
+        refunds: [],
+        appointments: [APPOINTMENT],
+        staff: STAFF,
+        customers: CUSTOMER,
+      },
+    });
+    const result = await loadMoneyDay(OWNER, "2026-12-22");
+    expect(result).toMatchObject({
+      status: "ok",
+      data: { payments: [{ collectedBy: "Staff" }], cashUp: { capturedPaise: 50000, unpaid: [] } },
+    });
+    if (result.status === "ok")
+      expect(result.data.cashUp.byMethod.find((row) => row.method === "upi")?.capturedPaise).toBe(
+        50000,
+      );
+  });
+});
+
+it("attributes a later desk payment to the original barber without duplicating the appointment", async () => {
+  data.loadMoneyRows.mockResolvedValue({
+    status: "ok",
+    data: {
+      payments: [{ ...PAYMENT, provider: "desk", appointmentStaffId: "s1" }],
+      refunds: [],
+      appointments: [],
+      staff: STAFF,
+      customers: CUSTOMER,
+    },
+  });
+  const result = await loadMoneyDay(OWNER, "2026-12-22");
+  expect(result).toMatchObject({
+    status: "ok",
+    data: {
+      payments: [{ barberName: "Barber A" }],
+      cashUp: { byStaff: [{ staffId: "s1", capturedPaise: 20000 }], unpaid: [] },
+    },
   });
 });

@@ -1027,6 +1027,8 @@ Delivery log: [status] [time] [channel] [reason]
 
 ### 6.5 Money
 
+Phase 8D adds **Collect** to Today for appointments with a balance. The assigned barber, receptionist or owner chooses Cash or UPI and confirms receipt. Owners and receptionists can also collect from the selected day’s outstanding list and open **All payments** for history. The amount comes from the server. The receipt does not change appointment progress.
+
 **Purpose:** payments, refunds, the daily cash-up, expenses, commission and CSV export.
 
 ```

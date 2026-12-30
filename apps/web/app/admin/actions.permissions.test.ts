@@ -28,6 +28,7 @@ class RedirectError extends Error {
 const auth = vi.hoisted(() => ({ requireAdminArea: vi.fn() }));
 const cache = vi.hoisted(() => ({ revalidatePath: vi.fn(), refresh: vi.fn() }));
 const todayService = vi.hoisted(() => ({
+  collectPayment: vi.fn(),
   changeAppointmentStatus: vi.fn(),
   createPhoneBooking: vi.fn(),
   manageWalkin: vi.fn(),
@@ -71,6 +72,7 @@ vi.mock("@/lib/server/admin-automations", () => automationsService);
 vi.mock("@/lib/server/admin-money", () => moneyService);
 
 import {
+  collectPaymentAction,
   appointmentStatusAction,
   phoneBookingAction,
   walkinAction,
@@ -130,6 +132,17 @@ interface ActionCase {
 }
 
 const CASES: ActionCase[] = [
+  {
+    id: "today.collect_payment",
+    permission: "today.collect_payment",
+    area: "today",
+    service: todayService.collectPayment,
+    call: () =>
+      collectPaymentAction(
+        null,
+        form({ appointmentId: ID, method: "cash", expectedPaise: "20000" }),
+      ),
+  },
   {
     id: "today.appointment_status",
     permission: "today.appointment_status",
@@ -421,6 +434,7 @@ beforeEach(() => {
 
     return ACTOR[currentRole];
   });
+  todayService.collectPayment.mockResolvedValue("recorded");
   todayService.changeAppointmentStatus.mockResolvedValue({
     status: "ok",
     data: { appointmentId: ID, outcome: "updated", status: "checked_in" },
@@ -484,6 +498,7 @@ describe("action permission matrix", () => {
     expect([...covered].sort()).toEqual(
       [
         "today.appointment_status",
+        "today.collect_payment",
         "today.phone_booking",
         "today.walkin_manage",
         "manage.service.create",

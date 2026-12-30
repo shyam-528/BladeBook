@@ -6,6 +6,7 @@ vi.mock("@/lib/supabase/auth-server", () => auth);
 
 import {
   listExpenseRows,
+  listPaymentHistory,
   loadCommissionRows,
   loadMoneyRows,
 } from "./admin-money";
@@ -135,7 +136,8 @@ describe("loadMoneyRows", () => {
       payments: () => pagedTable(paymentPages),
       refunds: () => pagedTable({}),
       appointments: () => pagedTable(pagesOfFullThen((index) => appointmentRow(`a${index}`), 1)),
-      staff: () => pagedTable({ 0: { data: [{ id: "s1", display_name: "Barber A" }], error: null } }),
+      staff: () =>
+        pagedTable({ 0: { data: [{ id: "s1", display_name: "Barber A" }], error: null } }),
       customers: () =>
         pagedTable({ 0: { data: [{ id: "c1", full_name: "Kumar", mobile: "+919876543210" }] } }),
     };
@@ -163,7 +165,9 @@ describe("loadMoneyRows", () => {
       clientWith(
         tables({
           0: {
-            data: Array.from({ length: POSTGREST_PAGE_SIZE }, (_, index) => paymentRow(`p${index}`)),
+            data: Array.from({ length: POSTGREST_PAGE_SIZE }, (_, index) =>
+              paymentRow(`p${index}`),
+            ),
             error: null,
           },
           [POSTGREST_PAGE_SIZE]: { data: null, error: { message: "boom" } },
@@ -178,7 +182,9 @@ describe("loadMoneyRows", () => {
 describe("listExpenseRows", () => {
   it("reads past one page (and past the old 200-row cap)", async () => {
     auth.createSupabaseAuthServerClient.mockResolvedValue(
-      clientWith({ expenses: () => pagedTable(pagesOfFullThen((index) => expenseRow(`e${index}`), 5)) }),
+      clientWith({
+        expenses: () => pagedTable(pagesOfFullThen((index) => expenseRow(`e${index}`), 5)),
+      }),
     );
 
     const result = await listExpenseRows(FROM_ISO, TO_ISO);
@@ -193,7 +199,9 @@ describe("listExpenseRows", () => {
         expenses: () =>
           pagedTable({
             0: {
-              data: Array.from({ length: POSTGREST_PAGE_SIZE }, (_, index) => expenseRow(`e${index}`)),
+              data: Array.from({ length: POSTGREST_PAGE_SIZE }, (_, index) =>
+                expenseRow(`e${index}`),
+              ),
               error: null,
             },
             [POSTGREST_PAGE_SIZE]: { data: null, error: { message: "boom" } },
@@ -210,7 +218,8 @@ describe("loadCommissionRows", () => {
     auth.createSupabaseAuthServerClient.mockResolvedValue(
       clientWith({
         commission_rules: () => pagedTable({}),
-        appointments: () => pagedTable(pagesOfFullThen((index) => commissionVisitRow(`a${index}`), 1)),
+        appointments: () =>
+          pagedTable(pagesOfFullThen((index) => commissionVisitRow(`a${index}`), 1)),
         staff: () =>
           pagedTable({ 0: { data: [{ id: "s1", display_name: "Barber A" }], error: null } }),
       }),
@@ -219,8 +228,29 @@ describe("loadCommissionRows", () => {
     const result = await loadCommissionRows(FROM_ISO, TO_ISO);
 
     expect(result.status).toBe("ok");
-    expect(result.status === "ok" ? result.data.lines : []).toHaveLength(
-      POSTGREST_PAGE_SIZE + 1,
-    );
+    expect(result.status === "ok" ? result.data.lines : []).toHaveLength(POSTGREST_PAGE_SIZE + 1);
+  });
+});
+
+it("pages through receipts with the cashier, customer and assigned barber", async () => {
+  const rows = Array.from({ length: 26 }, (_, i) => ({
+    ...paymentRow(String(i)),
+    provider: "desk",
+    collector: { display_name: "Desk" },
+    customer: { full_name: "Guest", mobile: "0000000000" },
+    visit: { barber: { display_name: "Barber" } },
+  }));
+  const query = pagedTable({ 25: { data: rows, error: null } });
+  auth.createSupabaseAuthServerClient.mockResolvedValue(clientWith({ payments: () => query }));
+  const result = await listPaymentHistory(2);
+  expect(query.range).toHaveBeenCalledWith(25, 50);
+  expect(result.status).toBe("ok");
+  if (result.status !== "ok") return;
+  expect(result.data.hasMore).toBe(true);
+  expect(result.data.rows).toHaveLength(25);
+  expect(result.data.rows[0]).toMatchObject({
+    customerName: "Guest",
+    barberName: "Barber",
+    payment: { collectedBy: "Desk" },
   });
 });

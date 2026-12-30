@@ -4,10 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const adminAuth = vi.hoisted(() => ({ requireAdminArea: vi.fn() }));
 const moneyService = vi.hoisted(() => ({
   loadMoneyDay: vi.fn(),
+  loadPaymentHistory: vi.fn(),
   loadExpenses: vi.fn(),
   loadCommission: vi.fn(),
 }));
 
+vi.mock("@/app/admin/today-actions", () => ({ collectPaymentAction: vi.fn() }));
 vi.mock("@/lib/admin/auth", () => adminAuth);
 vi.mock("@/lib/server/admin-money", () => moneyService);
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -203,4 +205,40 @@ describe("Money page", () => {
 
     expect(screen.getByText(t("admin.money.range.order"))).toBeInTheDocument();
   });
+});
+
+it("shows the full ledger with links to both neighbouring pages", async () => {
+  moneyService.loadPaymentHistory.mockResolvedValue({
+    status: "ok",
+    data: {
+      hasMore: true,
+      payments: [
+        {
+          id: "test",
+          customerName: "Guest",
+          method: "upi",
+          occurredAt: "2026-12-22T04:00:00Z",
+          amountPaise: 20000,
+          appointmentId: null,
+          mobileMasked: null,
+          barberName: "Stylist",
+          status: "captured",
+          purpose: "full",
+          collectedBy: "Cashier",
+          providerStatus: null,
+        },
+      ],
+    },
+  });
+  await renderPage({ tab: "payments", history: "all", page: "2" });
+  expect(moneyService.loadPaymentHistory).toHaveBeenCalledWith(OWNER, 2);
+  expect(screen.getByRole("link", { name: "Older" })).toHaveAttribute(
+    "href",
+    "/admin/money?tab=payments&history=all&page=3",
+  );
+  expect(screen.getByRole("link", { name: "Newer" })).toHaveAttribute(
+    "href",
+    "/admin/money?tab=payments&history=all&page=1",
+  );
+  expect(screen.getAllByText("Cashier").length).toBeGreaterThan(0);
 });

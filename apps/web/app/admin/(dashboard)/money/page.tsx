@@ -1,3 +1,4 @@
+import { CollectionOverview } from "@/components/admin/money/collection-overview";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -17,7 +18,12 @@ import { SHOP_TIME_ZONE } from "@/lib/admin/today";
 import { formatDateKeyLong, todayKey } from "@/lib/datetime";
 import { t } from "@/lib/messages";
 import type { ServiceError } from "@/lib/server/errors";
-import { loadCommission, loadExpenses, loadMoneyDay } from "@/lib/server/admin-money";
+import {
+  loadPaymentHistory,
+  loadCommission,
+  loadExpenses,
+  loadMoneyDay,
+} from "@/lib/server/admin-money";
 
 export const metadata: Metadata = {
   title: t("admin.money.title"),
@@ -71,16 +77,49 @@ export default async function AdminMoneyPage({ searchParams }: PageProps<"/admin
       ? `/admin/money?tab=${tab}&from=${range.from}&to=${range.to}`
       : `/admin/money?tab=${tab}&date=${day}`;
 
+  const history = tab === "payments" && params.history === "all";
+  const page =
+    typeof params.page === "string" && /^[1-9]\d{0,5}$/.test(params.page) ? Number(params.page) : 1;
+  const historyHref = (n: number) => `/admin/money?tab=payments&history=all&page=${n}`;
   let content: React.ReactNode;
 
-  if (tab === "payments" || tab === "refunds" || tab === "cashup") {
+  if (history) {
+    const result = await loadPaymentHistory(actor, page);
+    content =
+      result.status === "error" ? (
+        moneyError(result.error, historyHref(page))
+      ) : (
+        <>
+          <PaymentsTable payments={result.data.payments} dayLabel={dayLabel} history />
+          <div className="flex flex-wrap gap-3">
+            {page > 1 && (
+              <Button asChild variant="outline">
+                <Link href={historyHref(page - 1)}>{t("admin.money.ledger.newer")}</Link>
+              </Button>
+            )}
+            {result.data.hasMore && (
+              <Button asChild variant="outline">
+                <Link href={historyHref(page + 1)}>{t("admin.money.ledger.older")}</Link>
+              </Button>
+            )}
+          </div>
+        </>
+      );
+  } else if (tab === "payments" || tab === "refunds" || tab === "cashup") {
     const result = await loadMoneyDay(actor, day);
 
     content =
       result.status === "error" ? (
         moneyError(result.error, retryHref)
       ) : tab === "payments" ? (
-        <PaymentsTable payments={result.data.payments} dayLabel={dayLabel} />
+        <>
+          <CollectionOverview
+            day={day}
+            summary={result.data.cashUp}
+            allowCollection={day <= today}
+          />
+          <PaymentsTable payments={result.data.payments} dayLabel={dayLabel} />
+        </>
       ) : tab === "refunds" ? (
         <RefundsTable refunds={result.data.refunds} dayLabel={dayLabel} />
       ) : (
@@ -125,7 +164,24 @@ export default async function AdminMoneyPage({ searchParams }: PageProps<"/admin
 
       <MoneyTabs role={actor.role} tab={tab} day={day} from={range.from} to={range.to} />
 
-      {showsDayPicker ? (
+      {tab === "payments" && (
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm" variant={history ? "outline" : "primary"}>
+            <Link
+              href={`/admin/money?tab=payments&date=${day}`}
+              aria-current={history ? undefined : "page"}
+            >
+              {t("admin.money.ledger.day")}
+            </Link>
+          </Button>
+          <Button asChild size="sm" variant={history ? "primary" : "outline"}>
+            <Link href={historyHref(1)} aria-current={history ? "page" : undefined}>
+              {t("admin.money.ledger.all")}
+            </Link>
+          </Button>
+        </div>
+      )}
+      {showsDayPicker && !history ? (
         <div className="flex flex-col gap-3">
           <MoneyDateForm tab={tab} day={day} />
           {invalidDay ? (

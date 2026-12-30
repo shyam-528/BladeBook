@@ -1,3 +1,4 @@
+import { CollectPayment } from "@/components/admin/money/collect-payment";
 import { refreshTodayAction } from "@/app/admin/today-actions";
 import { AppointmentActions } from "@/components/admin/today/appointment-actions";
 import { DeskButtons, DeskChanges } from "@/components/admin/today/desk-changes";
@@ -24,6 +25,7 @@ const SOURCE_LABEL_KEYS: Record<string, MessageKey> = {
 };
 
 const PAYMENT_LABEL_KEYS: Record<TodayAppointment["paymentState"], MessageKey> = {
+  review: "admin.today.payment.review",
   unpaid: "admin.today.payment.unpaid",
   pending: "admin.today.payment.pending",
   paid: "admin.today.payment.paid",
@@ -227,10 +229,31 @@ function AppointmentCard({
         {t("admin.today.sourceLabel", {
           source: t(SOURCE_LABEL_KEYS[appointment.source] ?? "admin.today.source.other"),
         })}{" "}
-        · {t(PAYMENT_LABEL_KEYS[appointment.paymentState])}
+        ·{" "}
+        <span
+          className={
+            appointment.paymentState === "paid"
+              ? "rounded-full bg-emerald-50 px-2 py-1 font-medium text-emerald-900"
+              : "font-medium"
+          }
+        >
+          {t(PAYMENT_LABEL_KEYS[appointment.paymentState])}
+        </span>
       </p>
 
       {!future && <AppointmentActions appointmentId={appointment.id} status={appointment.status} />}
+      {!future &&
+        appointment.balancePaise !== undefined &&
+        appointment.balancePaise > 0 &&
+        (appointment.paymentState === "unpaid" || appointment.paymentState === "failed") &&
+        ["confirmed", "checked_in", "in_service", "completed"].includes(appointment.status) && (
+          <CollectPayment
+            key={appointment.balancePaise}
+            appointmentId={appointment.id}
+            customer={appointment.customerName ?? t("admin.today.unknownCustomer")}
+            balancePaise={appointment.balancePaise}
+          />
+        )}
       {editable && <DeskButtons appointment={appointment} />}
     </article>
   );

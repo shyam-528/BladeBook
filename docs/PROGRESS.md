@@ -1,6 +1,10 @@
 # Progress
 
-Phase 8C is ready for local review. The developer approved 8B. Stop for approval before 8D. No production release or soft launch.
+[Phase 8D](HANDOFF-8D.md) is approved. Eight of ten improvements are complete. Phase 8E, customer haircut history and preferences, is next and has not started. No production release or soft launch.
+
+## Phase 8D · Cash and UPI receipts
+
+The Today board supports manual payment confirmation on assigned visits. Money shows daily balances and all payments, including the staff member who recorded a counter receipt. Migration `20261230120000_desk_receipts.sql` is applied on the office database. Apply it on other local checkouts before testing. No live gateway or outbound messaging is enabled.
 
 ## Phase 8C booking screens
 

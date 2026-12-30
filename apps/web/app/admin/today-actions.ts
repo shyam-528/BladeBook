@@ -7,6 +7,7 @@ import { isAppointmentAction, isWalkinAction, SHOP_TIME_ZONE } from "@/lib/admin
 import { formatTimeInZone } from "@/lib/datetime";
 import {
   changeAppointmentStatus,
+  collectPayment,
   createPhoneBooking,
   manageWalkin,
 } from "@/lib/server/admin-today";
@@ -167,4 +168,18 @@ export async function walkinAction(
   revalidatePath("/admin");
 
   return successState(result.data.outcome === "already" ? "walkin_already" : "walkin_updated");
+}
+
+export async function collectPaymentAction(_: unknown, formData: FormData) {
+  const actor = await requireAdminArea("today");
+  const outcome = await collectPayment(actor, {
+    appointmentId: text(formData, "appointmentId"),
+    method: text(formData, "method"),
+    expectedPaise: Number(text(formData, "expectedPaise")),
+  });
+  if (outcome === "recorded" || outcome === "already" || outcome === "review") {
+    revalidatePath("/admin");
+    revalidatePath("/admin/money");
+  }
+  return outcome;
 }

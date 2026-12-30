@@ -69,6 +69,8 @@ export const OUTSTANDING_APPOINTMENT_STATUSES = [
 ] as const;
 
 export interface CashUpPayment {
+  /** Needed when a payment is received on a different day from its visit. */
+  appointmentStaffId?: string | null;
   id: string;
   appointmentId: string | null;
   amountPaise: number;
@@ -244,7 +246,7 @@ export function summariseCashUp(input: CashUpInput): CashUpSummary {
     const staffId =
       payment.appointmentId === null
         ? null
-        : (staffByAppointment.get(payment.appointmentId) ?? null);
+        : (staffByAppointment.get(payment.appointmentId) ?? payment.appointmentStaffId ?? null);
 
     addCaptured(totalsIn(methodTotals, method), amount);
     addCaptured(totalsIn(staffTotals, staffId), amount);
@@ -266,7 +268,7 @@ export function summariseCashUp(input: CashUpInput): CashUpSummary {
     const staffId =
       parent?.appointmentId === undefined || parent.appointmentId === null
         ? null
-        : (staffByAppointment.get(parent.appointmentId) ?? null);
+        : (staffByAppointment.get(parent.appointmentId) ?? parent.appointmentStaffId ?? null);
 
     addRefunded(totalsIn(methodTotals, method), amount);
     addRefunded(totalsIn(staffTotals, staffId), amount);

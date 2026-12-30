@@ -3,6 +3,7 @@ import { moveOptionsAction } from "@/app/admin/desk-actions";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/admin/today-actions", () => ({
+  collectPaymentAction: vi.fn(),
   appointmentStatusAction: vi.fn(),
   phoneBookingAction: vi.fn(),
   walkinAction: vi.fn(),
@@ -47,6 +48,7 @@ function board(overrides: Partial<TodayBoardData> = {}): TodayBoardData {
             customerMobile: "+91 ••••• 9732",
             services: ["Haircut"],
             paymentState: "unpaid",
+            balancePaise: 20000,
             needsAttention: false,
           },
           {
@@ -235,4 +237,14 @@ describe("TodayBoard", () => {
     expect(screen.getByText("2 late arrivals waiting")).toBeInTheDocument();
     expect(screen.getByText("Late")).toBeInTheDocument();
   });
+});
+
+it("offers collection on the unpaid visit only, with no default tender", () => {
+  render(<TodayBoard board={board()} />);
+  const collect = screen.getByRole("button", { name: /Collect ₹200/ });
+  fireEvent.click(collect);
+  expect(screen.getByRole("button", { name: "Confirm payment" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "UPI" }));
+  expect(screen.getByText(/Check the credit/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Confirm payment" })).toBeEnabled();
 });

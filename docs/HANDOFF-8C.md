@@ -1,12 +1,12 @@
 # HoneyGlow handoff · Phase 8C
 
-**30 December 2026 · Ready for local review.** The developer approved 8B. Review 8C before starting 8D. Keep hosting, payment collection and outbound customer messaging disabled.
+**Phase 8C approved.** See the [approved Phase 8D handoff](HANDOFF-8D.md) for the latest migration and next steps. Keep hosting, live payment collection and outbound customer messaging disabled.
 
 ## Current checkpoint
 
 This checkpoint brings together shared sign-in, customer signup and the redesigned booking flow. Start at [Sign in](http://127.0.0.1:3000/login). Active staff use their email and go to the dashboard. Customers use their user ID and return to the storefront. Guests can book without an account or OTP. The [admin portal](http://127.0.0.1:3000/admin/login) is also available to staff.
 
-If your laptop already has migration `20261230090000`, this update needs no further database changes. Otherwise follow the [local migration steps](#resume-on-another-computer).
+Phase 8C requires migration `20261230090000`. For current checkouts, apply the [8D migration](HANDOFF-8D.md) as well. Otherwise follow the [local migration steps](#resume-on-another-computer).
 
 ### Booking and confirmation
 
@@ -63,7 +63,7 @@ For a new checkout, follow [fresh clone setup](HANDOFF.md#4-commands-from-a-fres
 
 | Local database | What to do before running `pnpm dev` |
 |---|---|
-| Existing 12-service demo | Verify migration `20261230090000` appears as applied. Keep existing data. |
+| Existing 12-service demo | Verify migrations through `20261230120000` are applied. Keep existing data. |
 | Older seeded demo with only Haircut and Beard trim | Run `pnpm db:seed:services` once. This adds missing services for demo Barber A while preserving appointments and existing prices. |
 | Empty local development database | Run `pnpm db:seed` once to load the full demo, including all 12 services. |
 
@@ -94,4 +94,4 @@ See [progress](PROGRESS.md) for the local test runs and [GitHub Actions](https:/
 
 ## Next session
 
-Read [project instructions](../AGENTS.md), [progress](PROGRESS.md), the [phase plan](PHASES.md#honeyglow-local-improvement-sequence) and [backlog](BACKLOG.md). Seven of the ten planned improvements are implemented. Wait for approval before 8D, which covers audited cash and UPI settlement. Keep online payments dependent on verified webhooks. Customer haircut history and installable mobile support follow in 8E and 8F.
+Continue from the [Phase 8D handoff](HANDOFF-8D.md#next-session). Phase 8D is approved. Customer haircut history and installable mobile support follow in 8E and 8F.

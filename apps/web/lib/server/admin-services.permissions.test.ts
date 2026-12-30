@@ -116,6 +116,7 @@ import type { AdminStaffIdentity } from "@/lib/admin/access";
 
 import {
   changeAppointmentStatus,
+  collectPayment,
   createPhoneBooking,
   loadTodayBoard,
   manageWalkin,
@@ -181,6 +182,11 @@ interface ServiceCase {
 
 const CASES: ServiceCase[] = [
   // Today
+  {
+    permission: "today.collect_payment",
+    call: (role) =>
+      collectPayment(ACTORS[role], { appointmentId: UUID, method: "cash", expectedPaise: 20000 }),
+  },
   { permission: "today.view", call: (role) => loadTodayBoard(ACTORS[role]) },
   {
     permission: "today.appointment_change",
@@ -346,6 +352,7 @@ describe("service permission matrix", () => {
       [
         "today.view",
         "today.appointment_status",
+        "today.collect_payment",
         "today.appointment_change",
         "today.phone_booking",
         "today.walkin_manage",

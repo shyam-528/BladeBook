@@ -18,6 +18,7 @@ import {
   listExpenseRows,
   loadCommissionRows,
   loadMoneyRows,
+  listPaymentHistory,
   type MoneyCommissionRuleRow,
   type MoneyExpenseRow,
   type MoneyPaymentRow,
@@ -104,6 +105,7 @@ export interface MoneyPaymentView {
   purpose: string;
   amountPaise: number;
   providerRef: string | null;
+  collectedBy?: string | null;
   providerStatus: string | null;
 }
 
@@ -131,6 +133,7 @@ export interface CashUpStaffView {
 }
 
 export interface CashUpUnpaidView extends CashUpUnpaid {
+  canCollect?: boolean;
   barberName: string | null;
   customerName: string | null;
   mobileMasked: string | null;
@@ -160,6 +163,7 @@ function occurredAtOf(payment: { capturedAt: string | null; createdAt: string })
 function mapCashUp(
   summary: CashUpSummary,
   names: {
+    canCollect: (id: string) => boolean;
     staffName: (id: string | null) => string | null;
     customerName: (id: string) => string | null;
     customerMobile: (id: string) => string | null;
@@ -179,6 +183,7 @@ function mapCashUp(
     })),
     unpaid: summary.unpaid.map((row) => ({
       ...row,
+      canCollect: names.canCollect(row.appointmentId),
       barberName: names.staffName(row.staffId),
       customerName: names.customerName(row.appointmentId),
       mobileMasked: names.customerMobile(row.appointmentId),
@@ -223,9 +228,12 @@ export async function loadMoneyDay(
   const paymentCustomer = (payment: MoneyPaymentRow) =>
     (payment.customerId === null ? undefined : customerById.get(payment.customerId)) ??
     appointmentCustomer(payment.appointmentId);
-  const staffNameFor = (appointmentId: string | null): string | null => {
+  const staffNameFor = (payment: MoneyPaymentRow): string | null => {
+    const { appointmentId } = payment;
     const staffId =
-      appointmentId === null ? undefined : appointmentById.get(appointmentId)?.staffId;
+      appointmentId === null
+        ? undefined
+        : (appointmentById.get(appointmentId)?.staffId ?? payment.appointmentStaffId ?? undefined);
 
     return staffId === undefined ? null : (staffById.get(staffId) ?? null);
   };
@@ -235,6 +243,7 @@ export async function loadMoneyDay(
     toIso: window.endsAt,
     payments: rows.payments.map((payment) => ({
       id: payment.id,
+      appointmentStaffId: payment.appointmentStaffId,
       appointmentId: payment.appointmentId,
       amountPaise: payment.amountPaise,
       status: payment.status,
@@ -272,12 +281,13 @@ export async function loadMoneyDay(
           appointmentId: payment.appointmentId,
           customerName: customer?.fullName ?? null,
           mobileMasked: customer === undefined ? null : maskMobile(customer.mobile),
-          barberName: staffNameFor(payment.appointmentId),
+          barberName: staffNameFor(payment),
           method: payment.method,
           status: payment.status,
           purpose: payment.purpose,
           amountPaise: payment.amountPaise,
           providerRef: payment.providerPaymentId ?? payment.providerOrderId,
+          collectedBy: payment.collectedBy,
           providerStatus: payment.providerStatus,
         };
       })
@@ -299,7 +309,7 @@ export async function loadMoneyDay(
           paymentId: refund.paymentId,
           appointmentId: parent?.appointmentId ?? null,
           customerName: customer?.fullName ?? null,
-          barberName: parent === undefined ? null : staffNameFor(parent.appointmentId),
+          barberName: parent === undefined ? null : staffNameFor(parent),
           method: parent?.method ?? null,
           status: refund.status,
           amountPaise: refund.amountPaise,
@@ -312,6 +322,16 @@ export async function loadMoneyDay(
           right.occurredAt.localeCompare(left.occurredAt) || left.id.localeCompare(right.id),
       ),
     cashUp: mapCashUp(summary, {
+      canCollect: (id) =>
+        !rows.payments.some(
+          (p) =>
+            p.appointmentId === id &&
+            (p.provider === "desk" ||
+              ["authorized", "pending", "created", "refunded", "partially_refunded"].includes(
+                p.status,
+              ) ||
+              rows.refunds.some((r) => r.paymentId === p.id && r.status !== "failed")),
+        ),
       staffName: (id) => (id === null ? null : (staffById.get(id) ?? null)),
       customerName: (appointmentId) => appointmentCustomer(appointmentId)?.fullName ?? null,
       customerMobile: (appointmentId) => {
@@ -683,5 +703,33 @@ export async function exportMoneyCsv(
     csv: buildMoneyCsv(csvRows),
     filename: moneyCsvFilename(from, to),
     rowCount: csvRows.length,
+  });
+}
+
+export async function loadPaymentHistory(
+  actor: MoneyActor,
+  page: number,
+): Promise<ServiceResult<{ payments: MoneyPaymentView[]; hasMore: boolean }>> {
+  if (!canViewMoney(actor.role)) return forbidden("Your role cannot open the Money area.");
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1000000) return validation("Invalid page.");
+  const result = await listPaymentHistory(page);
+  if (result.status === "error") return unavailable();
+  return ok({
+    hasMore: result.data.hasMore,
+    payments: result.data.rows.map(({ payment, customerName, mobile, barberName }) => ({
+      id: payment.id,
+      appointmentId: payment.appointmentId,
+      occurredAt: occurredAtOf(payment),
+      customerName,
+      mobileMasked: mobile ? maskMobile(mobile) : null,
+      barberName,
+      method: payment.method,
+      status: payment.status,
+      purpose: payment.purpose,
+      amountPaise: payment.amountPaise,
+      collectedBy: payment.collectedBy,
+      providerRef: payment.providerPaymentId ?? payment.providerOrderId,
+      providerStatus: payment.providerStatus,
+    })),
   });
 }

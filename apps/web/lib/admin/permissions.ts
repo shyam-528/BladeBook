@@ -58,6 +58,13 @@ const RULES = {
     scope: "own-staff",
     label: "Check in, start, complete or no-show an appointment",
   },
+  "today.collect_payment": {
+    area: "today",
+    kind: "mutate",
+    roles: ALL,
+    scope: "own-staff",
+    label: "Record cash or UPI for a visit",
+  },
   "today.appointment_change": {
     area: "today",
     kind: "mutate",

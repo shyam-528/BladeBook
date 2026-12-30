@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const todayData = vi.hoisted(() => ({
+  recordDeskReceipt: vi.fn(),
   loadTodayRows: vi.fn(),
   findQueueEntryForAdmin: vi.fn(),
   markAppointmentSource: vi.fn(),
@@ -45,6 +46,7 @@ import { queueTicket } from "@/lib/domain/queue";
 
 import {
   changeAppointmentStatus,
+  collectPayment,
   createPhoneBooking,
   loadTodayBoard,
   manageWalkin,
@@ -154,9 +156,7 @@ const ROWS = {
       estimatedWaitMinutes: 20,
     },
   ],
-  payments: [
-    { appointmentId: APPOINTMENT_ID, status: "captured", amountPaise: 20000, method: "cash" },
-  ],
+  payments: [{ appointmentId: APPOINTMENT_ID, status: "paid", balancePaise: 0 }],
 };
 
 beforeEach(() => {
@@ -296,13 +296,13 @@ describe("loadTodayBoard", () => {
     expect(catalogue.getServiceCatalogue).not.toHaveBeenCalled();
   });
 
-  it("gives a barber a neutral payment state, never a false 'Pay at shop'", async () => {
+  it("shows a barber the receipt state for their own visit", async () => {
     const result = await loadTodayBoard(BARBER, NOW);
 
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
 
-    expect(result.data.columns[0]?.appointments[0]?.paymentState).toBe("hidden");
+    expect(result.data.columns[0]?.appointments[0]?.paymentState).toBe("paid");
   });
 
   it("answers 503 when the day rows cannot be read", async () => {
@@ -852,4 +852,20 @@ describe("manageWalkin", () => {
       error: { code: "QUEUE_INVALID_TRANSITION", status: 409 },
     });
   });
+});
+
+it("validates the method and amount before forwarding the signed-in request", async () => {
+  const valid = { appointmentId: APPOINTMENT_ID, method: "upi", expectedPaise: 20000 };
+  for (const invalid of [
+    { method: "gateway" },
+    { expectedPaise: -1 },
+    { expectedPaise: 1.5 },
+    { appointmentId: "bad" },
+  ]) {
+    expect(await collectPayment(BARBER, { ...valid, ...invalid })).toBe("invalid");
+  }
+  expect(todayData.recordDeskReceipt).not.toHaveBeenCalled();
+  todayData.recordDeskReceipt.mockResolvedValue("recorded");
+  expect(await collectPayment(BARBER, valid)).toBe("recorded");
+  expect(todayData.recordDeskReceipt).toHaveBeenCalledWith(APPOINTMENT_ID, "upi", 20000);
 });

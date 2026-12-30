@@ -91,10 +91,9 @@ export interface DayQueueRow {
 }
 
 export interface DayPaymentRow {
-  appointmentId: string | null;
-  status: string;
-  amountPaise: number;
-  method: string | null;
+  appointmentId: string;
+  status: "paid" | "unpaid" | "failed" | "refunded" | "pending" | "review";
+  balancePaise: number;
 }
 
 export interface TodayRows {
@@ -138,10 +137,9 @@ type QueueDbRow = {
   services: ServiceJoin;
 };
 type PaymentDbRow = {
-  appointment_id: string | null;
-  status: string;
-  amount_paise: number;
-  method: string | null;
+  appointment_id: string;
+  status: DayPaymentRow["status"];
+  balance_paise: number;
 };
 
 function joinName(joined: ServiceJoin): string | null {
@@ -216,10 +214,7 @@ export async function loadTodayRows(
             .order("created_at", { ascending: true }),
       appointmentIds.length === 0
         ? Promise.resolve({ data: [], error: null })
-        : client
-            .from("payments")
-            .select("appointment_id, status, amount_paise, method")
-            .in("appointment_id", appointmentIds),
+        : client.rpc("desk_balances", { p_ids: appointmentIds }),
     ]);
 
     if (customers.error || serviceLines.error || payments.error) {
@@ -271,8 +266,7 @@ export async function loadTodayRows(
       payments: ((payments.data ?? []) as PaymentDbRow[]).map((row) => ({
         appointmentId: row.appointment_id,
         status: row.status,
-        amountPaise: row.amount_paise,
-        method: row.method,
+        balancePaise: row.balance_paise,
       })),
     });
   } catch {
@@ -513,4 +507,37 @@ export async function updateQueueEntryStatus(input: {
   } catch {
     return "error";
   }
+}
+
+export type ReceiptOutcome =
+  "recorded" | "already" | "review" | "invalid" | "forbidden" | "unavailable";
+
+export async function recordDeskReceipt(
+  appointmentId: string,
+  method: "cash" | "upi",
+  expectedPaise: number,
+): Promise<ReceiptOutcome> {
+  try {
+    const client = await staffClient();
+    if (!client) return "unavailable";
+    // The signed-in RPC checks assignment, computes the actual balance and writes
+    // the receipt and audit event inside one transaction.
+    const { data, error } = await client.rpc("record_desk_receipt", {
+      p_appointment_id: appointmentId,
+      p_method: method,
+      p_expected_paise: expectedPaise,
+    });
+    if (
+      !error &&
+      (data === "recorded" ||
+        data === "already" ||
+        data === "invalid" ||
+        data === "forbidden" ||
+        data === "review")
+    )
+      return data;
+  } catch {
+    // A lost response may follow a commit. The unique appointment key protects retries.
+  }
+  return "unavailable";
 }

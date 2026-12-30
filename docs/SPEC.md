@@ -13,7 +13,7 @@ Three systems work together: the **Storefront** (attract and inform), the **Book
 3. **No fabricated content.** No invented reviews, ratings, customer counts, awards or photos. Missing content shows a clearly marked placeholder in development and is hidden in production.
 4. **Consent first.** Booking messages need an opt-in. Marketing needs a separate, unticked opt-in. Every marketing message can be stopped.
 5. **Idempotent automations.** A retry or duplicate webhook must never double-send, double-charge or double-book.
-6. **Payments are confirmed only by a verified webhook** (signature checked), never by the browser redirect. Never store card or UPI credentials.
+6. **Online payments are confirmed only by a verified webhook** (signature checked), never by the browser redirect. For in-person Cash and UPI receipts, authorized staff attest to money received. The database calculates the remaining balance and records a separate audited desk receipt. Never store card or UPI credentials.
 7. **Minimal personal data.** Name and mobile are enough to book. Customers can export or delete their data. Follow India’s Digital Personal Data Protection Act and Rules, checking which duties are in force at launch.
 8. **Secure by default.** No secrets in the frontend or repository, validated inputs, rate-limited booking, role-based access, audit log.
 9. **Owner stays in control.** Every automation has an on/off switch, editable timing, a message preview and a delivery log.
@@ -204,7 +204,7 @@ Screen 1: choose service. Screen 2: barber and time, then hold the slot. Screen 
 | Money | Payments, refunds, cash-up, expenses, commission, export to CSV |
 | Insights | Revenue, chair utilisation, repeat rate, no-show rate, peak hours |
 
-Roles: **owner** (everything), **receptionist** (bookings, queue, payments), **barber** (own schedule and status). Enforce them on the server and with row-level security.
+Roles: **owner** (everything), **receptionist** (bookings, queue, payments), **barber** (own schedule, status and desk receipts for assigned appointments). Enforce them on the server and with row-level security.
 
 ## 11. API
 

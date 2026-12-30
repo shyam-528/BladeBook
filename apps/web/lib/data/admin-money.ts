@@ -67,6 +67,8 @@ export interface MoneyPaymentRow {
   provider: string;
   providerPaymentId: string | null;
   providerOrderId: string | null;
+  appointmentStaffId?: string | null;
+  collectedBy?: string | null;
   providerStatus: string | null;
   capturedAt: string | null;
   createdAt: string;
@@ -124,6 +126,8 @@ type PaymentDbRow = {
   provider: string;
   provider_payment_id: string | null;
   provider_order_id: string | null;
+  assignment: { staff_id: string } | { staff_id: string }[] | null;
+  collector: { display_name: string } | { display_name: string }[] | null;
   provider_status: string | null;
   captured_at: string | null;
   created_at: string;
@@ -153,7 +157,7 @@ type StaffDbRow = { id: string; display_name: string };
 type CustomerDbRow = { id: string; full_name: string; mobile: string };
 
 const PAYMENT_COLUMNS =
-  "id, appointment_id, customer_id, amount_paise, currency, status, method, purpose, provider, provider_payment_id, provider_order_id, provider_status, captured_at, created_at";
+  "id, appointment_id, customer_id, amount_paise, currency, status, method, purpose, provider, provider_payment_id, provider_order_id, provider_status, captured_at, created_at, collector:staff!collected_by_staff_id(display_name), assignment:appointments!appointment_id(staff_id)";
 
 const REFUND_COLUMNS =
   "id, payment_id, amount_paise, reason, status, provider_refund_id, processed_at, created_at";
@@ -173,6 +177,9 @@ function mapPayment(row: PaymentDbRow): MoneyPaymentRow {
     provider: row.provider,
     providerPaymentId: row.provider_payment_id,
     providerOrderId: row.provider_order_id,
+    appointmentStaffId:
+      (Array.isArray(row.assignment) ? row.assignment[0] : row.assignment)?.staff_id ?? null,
+    collectedBy: joinDisplayName(row.collector),
     providerStatus: row.provider_status,
     capturedAt: row.captured_at,
     createdAt: row.created_at,
@@ -236,69 +243,63 @@ export async function loadMoneyRows(
   }
 
   try {
-    const [
-      created,
-      captured,
-      refundsCreated,
-      refundsProcessed,
-      appointments,
-      staff,
-    ] = await Promise.all([
-      readAllPages<PaymentDbRow>((offset, limit) =>
-        client
-          .from("payments")
-          .select(PAYMENT_COLUMNS)
-          .gte("created_at", fromIso)
-          .lt("created_at", toIso)
-          .order("id", { ascending: true })
-          .range(offset, offset + limit - 1),
-      ),
-      readAllPages<PaymentDbRow>((offset, limit) =>
-        client
-          .from("payments")
-          .select(PAYMENT_COLUMNS)
-          .gte("captured_at", fromIso)
-          .lt("captured_at", toIso)
-          .order("id", { ascending: true })
-          .range(offset, offset + limit - 1),
-      ),
-      readAllPages<RefundDbRow>((offset, limit) =>
-        client
-          .from("refunds")
-          .select(REFUND_COLUMNS)
-          .gte("created_at", fromIso)
-          .lt("created_at", toIso)
-          .order("id", { ascending: true })
-          .range(offset, offset + limit - 1),
-      ),
-      readAllPages<RefundDbRow>((offset, limit) =>
-        client
-          .from("refunds")
-          .select(REFUND_COLUMNS)
-          .gte("processed_at", fromIso)
-          .lt("processed_at", toIso)
-          .order("id", { ascending: true })
-          .range(offset, offset + limit - 1),
-      ),
-      readAllPages<AppointmentDbRow>((offset, limit) =>
-        client
-          .from("appointments")
-          .select("id, staff_id, customer_id, status, starts_at, price_paise")
-          .gte("starts_at", fromIso)
-          .lt("starts_at", toIso)
-          .order("id", { ascending: true })
-          .range(offset, offset + limit - 1),
-      ),
-      readAllPages<StaffDbRow>((offset, limit) =>
-        client
-          .from("staff")
-          .select("id, display_name")
-          .eq("is_active", true)
-          .order("sort_order", { ascending: true })
-          .order("id", { ascending: true })
-          .range(offset, offset + limit - 1),
-      ),
-    ]);
+    const [created, captured, refundsCreated, refundsProcessed, appointments, staff] =
+      await Promise.all([
+        readAllPages<PaymentDbRow>((offset, limit) =>
+          client
+            .from("payments")
+            .select(PAYMENT_COLUMNS)
+            .gte("created_at", fromIso)
+            .lt("created_at", toIso)
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        ),
+        readAllPages<PaymentDbRow>((offset, limit) =>
+          client
+            .from("payments")
+            .select(PAYMENT_COLUMNS)
+            .gte("captured_at", fromIso)
+            .lt("captured_at", toIso)
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        ),
+        readAllPages<RefundDbRow>((offset, limit) =>
+          client
+            .from("refunds")
+            .select(REFUND_COLUMNS)
+            .gte("created_at", fromIso)
+            .lt("created_at", toIso)
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        ),
+        readAllPages<RefundDbRow>((offset, limit) =>
+          client
+            .from("refunds")
+            .select(REFUND_COLUMNS)
+            .gte("processed_at", fromIso)
+            .lt("processed_at", toIso)
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        ),
+        readAllPages<AppointmentDbRow>((offset, limit) =>
+          client
+            .from("appointments")
+            .select("id, staff_id, customer_id, status, starts_at, price_paise")
+            .gte("starts_at", fromIso)
+            .lt("starts_at", toIso)
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        ),
+        readAllPages<StaffDbRow>((offset, limit) =>
+          client
+            .from("staff")
+            .select("id, display_name")
+            .eq("is_active", true)
+            .order("sort_order", { ascending: true })
+            .order("id", { ascending: true })
+            .range(offset, offset + limit - 1),
+        ),
+      ]);
 
     if (
       created === null ||
@@ -324,9 +325,9 @@ export async function loadMoneyRows(
       paymentRows.set(row.id, row);
     }
 
-    const parentPaymentIds = uniqueIds([...refundRows.values()].map((row) => row.payment_id)).filter(
-      (id) => !paymentRows.has(id),
-    );
+    const parentPaymentIds = uniqueIds(
+      [...refundRows.values()].map((row) => row.payment_id),
+    ).filter((id) => !paymentRows.has(id));
     const appointmentIds = appointmentRows.map((row) => row.id);
     const wantsHistory = options.includeAppointmentHistory === true;
 
@@ -680,6 +681,43 @@ export async function loadCommissionRows(
       staff: staff.map((row) => ({
         id: row.id,
         displayName: row.display_name,
+      })),
+    });
+  } catch {
+    return FAILED;
+  }
+}
+
+export const HISTORY_PAGE_SIZE = 25;
+
+/** Bounded, newest first, including payments whose appointment was on another day. */
+export async function listPaymentHistory(page: number) {
+  const client = await staffClient();
+  if (!client) return FAILED;
+  type HistoryRow = PaymentDbRow & {
+    customer: CustomerDbRow | null;
+    visit: { barber: StaffDbRow | null } | null;
+  };
+  try {
+    const offset = (page - 1) * HISTORY_PAGE_SIZE;
+    const { data, error } = await client
+      .from("payments")
+      .select(
+        PAYMENT_COLUMNS +
+          ", customer:customers!customer_id(full_name,mobile), visit:appointments!appointment_id(barber:staff!staff_id(display_name))",
+      )
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + HISTORY_PAGE_SIZE);
+    if (error || !data) return FAILED;
+    const rows = data as unknown as HistoryRow[];
+    return ok({
+      hasMore: rows.length > HISTORY_PAGE_SIZE,
+      rows: rows.slice(0, HISTORY_PAGE_SIZE).map((row) => ({
+        payment: mapPayment(row),
+        customerName: row.customer?.full_name ?? null,
+        mobile: row.customer?.mobile ?? null,
+        barberName: row.visit?.barber?.display_name ?? null,
       })),
     });
   } catch {

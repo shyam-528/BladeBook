@@ -1,6 +1,6 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { SHOP_TIME_ZONE } from "@/lib/admin/today";
-import { formatTimeInZone } from "@/lib/datetime";
+import { formatTimeInZone, localDateKey } from "@/lib/datetime";
 import { t } from "@/lib/messages";
 import { formatPaise } from "@/lib/money";
 import type { MoneyPaymentView, MoneyRefundView } from "@/lib/server/admin-money";
@@ -41,24 +41,28 @@ function appointmentRef(id: string | null): string {
 export function PaymentsTable({
   payments,
   dayLabel,
+  history = false,
 }: {
   payments: readonly MoneyPaymentView[];
   dayLabel: string;
+  history?: boolean;
 }) {
   return (
     <section aria-labelledby="money-payments-title" className="flex flex-col gap-3">
       <header className="flex flex-col gap-1">
         <h2 id="money-payments-title" className="font-heading text-h2 text-foreground">
-          {t("admin.money.payments.title")}
+          {history ? t("admin.money.ledger.all") : t("admin.money.payments.title")}
         </h2>
         <p className="text-small text-muted-foreground">
-          {t("admin.money.payments.caption", { date: dayLabel })}
+          {history
+            ? t("admin.money.ledger.records")
+            : t("admin.money.payments.caption", { date: dayLabel })}
         </p>
       </header>
 
       {payments.length === 0 ? (
         <EmptyState
-          title={t("admin.money.payments.emptyTitle")}
+          title={history ? t("admin.money.ledger.empty") : t("admin.money.payments.emptyTitle")}
           description={t("admin.money.payments.emptyDescription")}
         />
       ) : (
@@ -72,7 +76,9 @@ export function PaymentsTable({
           <div className="hidden overflow-x-auto rounded-xl border border-border bg-card md:block">
             <table className="w-full border-collapse">
               <caption className="sr-only">
-                {t("admin.money.payments.caption", { date: dayLabel })}
+                {history
+                  ? t("admin.money.ledger.records")
+                  : t("admin.money.payments.caption", { date: dayLabel })}
               </caption>
               <thead>
                 <tr className="border-b border-border">
@@ -101,7 +107,7 @@ export function PaymentsTable({
                     {t("admin.money.payments.columns.purpose")}
                   </th>
                   <th scope="col" className={head}>
-                    {t("admin.money.payments.columns.provider")}
+                    {t("admin.money.ledger.source")}
                   </th>
                 </tr>
               </thead>
@@ -109,6 +115,11 @@ export function PaymentsTable({
                 {payments.map((payment) => (
                   <tr key={payment.id} className="border-b border-border last:border-0">
                     <th scope="row" className={`${cell} font-normal whitespace-nowrap`}>
+                      {history && (
+                        <span className="block text-caption text-muted-foreground">
+                          {localDateKey(payment.occurredAt, SHOP_TIME_ZONE)}
+                        </span>
+                      )}
                       {formatTimeInZone(payment.occurredAt, SHOP_TIME_ZONE)}
                     </th>
                     <td className={cell}>
@@ -134,7 +145,9 @@ export function PaymentsTable({
                     </td>
                     <td className={cell}>{purposeLabel(payment.purpose)}</td>
                     <td className={`${cell} text-caption text-muted-foreground`}>
-                      {payment.providerRef ?? t("admin.money.payments.noProvider")}
+                      {payment.collectedBy ??
+                        payment.providerRef ??
+                        t("admin.money.payments.noProvider")}
                       {payment.providerStatus === null ? null : (
                         <span className="block">{payment.providerStatus}</span>
                       )}
@@ -153,6 +166,11 @@ export function PaymentsTable({
               >
                 <div className="flex items-start justify-between gap-3">
                   <p className="text-small font-medium text-foreground">
+                    {history && (
+                      <span className="block text-caption text-muted-foreground">
+                        {localDateKey(payment.occurredAt, SHOP_TIME_ZONE)}
+                      </span>
+                    )}
                     {formatTimeInZone(payment.occurredAt, SHOP_TIME_ZONE)}
                   </p>
                   <p className="text-small font-medium tabular-nums text-foreground">
@@ -177,8 +195,10 @@ export function PaymentsTable({
                   <Field term={t("admin.money.payments.columns.purpose")}>
                     {purposeLabel(payment.purpose)}
                   </Field>
-                  <Field term={t("admin.money.payments.columns.provider")}>
-                    {payment.providerRef ?? t("admin.money.payments.noProvider")}
+                  <Field term={t("admin.money.ledger.source")}>
+                    {payment.collectedBy ??
+                      payment.providerRef ??
+                      t("admin.money.payments.noProvider")}
                   </Field>
                 </dl>
               </li>

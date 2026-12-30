@@ -20,6 +20,7 @@ import { ADMIN_AREAS, STAFF_ROLES, canAccessArea, navAreasForRole, type StaffRol
 const EXPECTED: Record<AdminPermission, readonly StaffRole[]> = {
   "today.view": ["owner", "receptionist", "barber"],
   "today.view_all_barbers": ["owner", "receptionist"],
+  "today.collect_payment": ["owner", "receptionist", "barber"],
   "today.appointment_status": ["owner", "receptionist", "barber"],
   "today.appointment_change": ["owner", "receptionist"],
   "today.phone_booking": ["owner", "receptionist"],
@@ -89,10 +90,10 @@ describe("permission matrix", () => {
     });
   }
 
-  it("only gives a barber the own-staff scope, on Today's progress actions", () => {
+  it("only gives a barber the own-staff scope, on Today's progress and receipt actions", () => {
     const scoped = ADMIN_PERMISSIONS.filter(hasOwnStaffScope);
 
-    expect(scoped).toEqual(["today.appointment_status"]);
+    expect(scoped).toEqual(["today.appointment_status", "today.collect_payment"]);
     expect(PERMISSION_RULES["today.appointment_status"].roles).toContain("barber");
   });
 });
@@ -157,6 +158,7 @@ describe("permissionsForRole", () => {
     expect(permissionsForRole("barber")).toEqual([
       "today.view",
       "today.appointment_status",
+      "today.collect_payment",
     ]);
   });
 });

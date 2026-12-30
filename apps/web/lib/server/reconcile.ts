@@ -243,10 +243,12 @@ export async function runPaymentReconciliation(
     return internalError();
   }
 
+  // Counter receipts have no corresponding gateway transaction.
+  const gatewayPayments = payments.data.filter((row) => row.provider !== "desk");
   const refunds = await listRefundsForReconciliation({
     fromIso,
     toIso,
-    paymentIds: payments.data.map((payment) => payment.id),
+    paymentIds: gatewayPayments.map((payment) => payment.id),
     providerRefundIds: providerRefunds.map((refund) => refund.providerRefundId),
   });
 
@@ -261,7 +263,7 @@ export async function runPaymentReconciliation(
     generatedAt: input.now.toISOString(),
     providerPayments,
     providerRefunds,
-    localPayments: payments.data.map((payment) => ({
+    localPayments: gatewayPayments.map((payment) => ({
       id: payment.id,
       providerPaymentId: payment.providerPaymentId,
       providerOrderId: payment.providerOrderId,

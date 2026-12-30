@@ -4,7 +4,7 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 
 ## Phase 8 - Local-only decision
 
-- Track the ten HoneyGlow improvements in [the Phase 8 sequence](PHASES.md#honeyglow-local-improvement-sequence). Work through one group at a time. 8A through 8C are implemented locally. 8D is next after approval.
+- Track the ten HoneyGlow improvements in [the Phase 8 sequence](PHASES.md#honeyglow-local-improvement-sequence). Work through one group at a time. 8D is approved. 8E is next.
 - 8C offers a call link when no openings are available. A public waitlist sign-up covering all services in a single visit still needs a flow and consent review. The current waitlist supports individual services.
 
 - Measure performance on the intended host. Three local production Lighthouse mobile runs scored 86, 100 and 99, so verify consistency before launch.
@@ -78,8 +78,8 @@ Small changes only; deferred work goes here instead of being stuffed into the cu
 
 - Settings is read-only; UX §6.7 expects editing shop facts, booking rules, staff accounts and roles.
 - Manage cannot create staff, assign roles or manage the gallery (no gallery table); gallery needs a table + Storage bucket.
-- Money has no close-day/lock/reopen and no refund or cash-payment recording action, so pay-at-shop balances cannot be cleared; today's admin is read-only for payments.
-- 8A added rescheduling and cancellation for upcoming confirmed bookings. Collect payment remains in 8D. Walk-ins are added from the public queue page.
+- Money supports counter receipts in 8D. Day locking and reopening, receipt corrections, split payments and refund actions remain deferred.
+- 8A added rescheduling and cancellation for upcoming confirmed bookings. Walk-ins are added from the public queue page.
 - Chair utilisation ignores time off, so barbers on leave look under-utilised.
 - No Phase 6 SQL suite for automations/audit/settings/payments RLS (covered by the Phase 1 suite + e2e permission spec).
 - Owner-day e2e opens each area but does not complete a Manage write or Automation toggle against the real stack.
