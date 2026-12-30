@@ -1,6 +1,7 @@
 "use client";
 
-import type { RefObject } from "react";
+import { privatePath } from "@/lib/guest-bookings";
+import { useState, type RefObject } from "react";
 import { CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 
@@ -18,12 +19,6 @@ export interface ConfirmationStepProps {
   headingRef: RefObject<HTMLHeadingElement | null>;
 }
 
-/**
- * Step 4: the booking exists. Every value shown comes from the confirm
- * response (server price, duration, assigned barber), never from the earlier
- * steps. The manage path is My bookings, signed in with the same mobile:
- * there is no manage-token page in this phase.
- */
 export function ConfirmationStep({
   booking,
   timeZone,
@@ -34,6 +29,20 @@ export function ConfirmationStep({
   const language = useLanguage();
   const t = useT();
   const catalogueLabel = useCatalogueLabel();
+  const [copy, setCopy] = useState<"idle" | "copied" | "manual">("idle");
+  const path = booking.manageToken
+    ? privatePath({ id: booking.id, token: booking.manageToken })
+    : null;
+
+  async function copyLink() {
+    if (!path) return;
+    try {
+      await navigator.clipboard.writeText(window.location.origin + path);
+      setCopy("copied");
+    } catch {
+      setCopy("manual");
+    }
+  }
   return (
     <section className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -105,16 +114,34 @@ export function ConfirmationStep({
       </section>
 
       <div className="flex flex-col gap-1 text-small">
-        <p>
-          {consent.bookingMessages ? t("booking.done.updatesOn") : t("booking.done.updatesOff")}
+        {!booking.savedToAccount && (
+          <p>
+            {consent.bookingMessages ? t("booking.done.updatesOn") : t("booking.done.updatesOff")}
+          </p>
+        )}
+        <p className="text-muted-foreground">
+          {t(booking.savedToAccount ? "account.saved" : "booking.done.saveNote")}
         </p>
-        <p className="text-muted-foreground">{t("booking.done.saveNote")}</p>
       </div>
 
       <div className="flex flex-wrap gap-2">
         <Button asChild>
-          <Link href="/my-bookings">{t("booking.done.manage")}</Link>
+          <a href={path ?? "/my-bookings"}>{t("booking.done.manage")}</a>
         </Button>
+        {path ? (
+          <Button variant="outline" onClick={copyLink} aria-live="polite">
+            {t(copy === "copied" ? "booking.done.copied" : "booking.done.copyLink")}
+          </Button>
+        ) : null}
+        {copy === "manual" && path ? (
+          <input
+            className="w-full rounded-md border p-3"
+            aria-label={t("booking.done.copyLink")}
+            value={window.location.origin + path}
+            readOnly
+            onFocus={(event) => event.target.select()}
+          />
+        ) : null}
         <Button variant="outline" onClick={onBookAnother}>
           {t("booking.done.bookAnother")}
         </Button>

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const bookings = vi.hoisted(() => ({ confirmBooking: vi.fn() }));
@@ -17,7 +18,6 @@ const VALID = {
   holdId: HOLD_ID,
   manageToken: "token",
   mobile: "9876543210",
-  otpCode: "123456",
   consent: { bookingMessages: true },
 };
 
@@ -44,22 +44,30 @@ describe("POST /api/v1/bookings", () => {
 
     expect(response.status).toBe(201);
     expect(bookings.confirmBooking).toHaveBeenCalledWith(
-      expect.objectContaining({ holdId: HOLD_ID, mobile: "+919876543210", otpCode: "123456" }),
+      expect.objectContaining({ holdId: HOLD_ID, mobile: "+919876543210" }),
     );
   });
 
+  it("never silently books as a guest when the login cookie is missing", async () => {
+    const request = post(VALID);
+    request.headers.set("x-honeyglow-customer", "customer_a");
+    expect((await POST(request)).status).toBe(401);
+    expect(bookings.confirmBooking).not.toHaveBeenCalled();
+  });
+
   it("drops client-supplied price and status", async () => {
-    await POST(post({ ...VALID, pricePaise: 1, status: "confirmed" }));
+    await POST(post({ ...VALID, pricePaise: 1, status: "confirmed", account: { id: HOLD_ID } }));
 
     const arg = bookings.confirmBooking.mock.calls[0]?.[0] as Record<string, unknown>;
 
     expect(arg).not.toHaveProperty("pricePaise");
     expect(arg).not.toHaveProperty("status");
+    expect(arg).not.toHaveProperty("account");
   });
 
-  it("requires consent and a 6-digit code", async () => {
+  it("requires consent and a valid mobile number", async () => {
     expect((await POST(post({ ...VALID, consent: undefined }))).status).toBe(400);
-    expect((await POST(post({ ...VALID, otpCode: "12ab" }))).status).toBe(400);
+    expect((await POST(post({ ...VALID, mobile: "12ab" }))).status).toBe(400);
     expect(bookings.confirmBooking).not.toHaveBeenCalled();
   });
 

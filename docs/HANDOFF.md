@@ -1,13 +1,15 @@
 # BladeBook handoff
 
-[Start here for the latest Phase 8C handoff](HANDOFF-8C.md) · 29 December 2026
+[Start here for the latest Phase 8C handoff](HANDOFF-8C.md) · 30 December 2026
+
+Customer sign-in now uses a unique ID and password. Guest bookings use private links. See [customer accounts](HANDOFF-8C.md#customer-accounts) and [the office database cleanup](HANDOFF-8C.md#local-demo-cleanup) before resuming on another device.
 
 **Phase 8C is ready for local review.** Seven of the ten [HoneyGlow improvements](PHASES.md#honeyglow-local-improvement-sequence) are implemented. The developer approved 8B. Stop here for approval before 8D. The developer owns commits and pushes.
 
 ### Changes since Phase 7
 
-- **Phase 8** added security headers, webhook size and encoding checks, redacted error events, a readiness endpoint, CI database tests and a restore drill. Development still displays fake OTPs on screen. Production OTP and readiness return 503 until a delivery provider is approved and implemented.
-- **Phase 8A** fixed the walk-in link and added staff rescheduling and cancellation. The new database function checks the actor, original time and chair before committing a change, notifications and staff audit together. The original local demo has 35 migrations and its existing data.
+- **Phase 8** added security headers, webhook size and encoding checks, redacted error events, a readiness endpoint, CI database tests and a restore drill. Readiness now checks settings, published services and eligible staff.
+- **Phase 8A** fixed the walk-in link and added staff rescheduling and cancellation. The new database function checks the actor, original time and chair before committing a change, notifications and staff audit together. The original 8A milestone used 35 migrations.
 - **Phase 8B** brings the mobile storefront, a keyboard-accessible menu, service preselection and English/Tamil customer screens. The latest storefront revision replaces the chair illustration with decorative barbering photography. The dashboard and messages sent outside the site stay unchanged. No database migration.
 - **Phase 8C** shows the next opening for a service or barber, supports multiple services in one visit and preselects previous choices from booking history. The server checks eligibility, total price and time before confirmation. The existing appointment tables support this without a migration.
 - **8A verification** with 2,555 unit tests, 17 database integration tests, 18 SQL suites, 56 Chromium tests, lint, typecheck, production build and a synthetic restore. The 50-request race left one confirmed appointment. The [8A GitHub run](https://github.com/shyam-528/BladeBook/actions/runs/51532058643) passed migrations and Chromium but failed lint. Check the [latest CI run](https://github.com/shyam-528/BladeBook/actions) for 8B and 8C. The production pilot remains on hold.
@@ -32,10 +34,11 @@ To try 8A, use **Join walk-in queue** on the homepage. In **Admin → Today**, s
 
 ## 1. Start the existing local demo
 
-The original development PC has all 35 migrations and the approved demo fixtures. Start Docker Desktop and run these commands from the repository root.
+The original development PC has all 36 migrations. Start Docker Desktop and run these commands from the repository root.
 
 ```powershell
 pnpm db:start
+pnpm exec supabase migration up --local
 pnpm dev
 ```
 
@@ -59,10 +62,10 @@ On this PC, use `pnpm --filter web exec playwright test --workers=1 --timeout=90
 
 - The customer booking pages are Book, My bookings and Queue.
 - Any barber = earliest free slot; ties broken by fewest bookings that day.
-- The local development screen shows the fake OTP. Codes are omitted from logs. Production OTP and readiness return 503 until a real delivery adapter is approved and implemented.
-- Rate limits: 3 OTP/mobile/hour, 10 booking attempts/IP/hour; values in `settings`.
+- Sign in on My bookings or during checkout. People sharing a number can use different accounts. The two-upcoming-booking limit still applies across the shared mobile.
+- The default limit is 10 booking attempts per IP per hour. Account creation and sign-in have a separate throttle.
 - Walk-in QR points at `/queue`; waitlist claim window 15 minutes.
-- OTP stored hashed, expiring, attempt-limited; manage tokens random and stored hashed; the 50-request concurrency test hits the real database; confirm re-checks the hold.
+- Private links authorize a single guest visit. The server stores the management token hash on the appointment and rechecks the hold before confirmation.
 
 ## 4. Commands from a fresh clone
 

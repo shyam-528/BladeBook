@@ -4,7 +4,7 @@ import {
   countRecentRateLimitEvents,
   getSecuritySettings,
   recordRateLimitEvent,
-} from "@/lib/data/otp";
+} from "@/lib/data/rate-limit";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 
 /**
@@ -14,7 +14,7 @@ import { serviceError, type ServiceResult } from "@/lib/server/errors";
  * `booking_rate_limit_per_hour` (10 by default). Attempts are recorded in
  * `rate_limit_events` because there is no other row to count for a hold that
  * was never created. Reschedule and cancel share the manage bucket: both are
- * authenticated by the manage token, not by OTP.
+ * authenticated by the manage token.
  */
 
 export const BOOKING_ATTEMPT_ACTION = "booking_attempt";
@@ -54,7 +54,7 @@ export const OUTBOX_RUNNER_RUNS_PER_HOUR = 120;
 
 /**
  * My bookings pages load a few reads per visit, so the customer bucket is much
- * wider than the OTP-driven ones. It still stops a scripted token or endpoint
+ * wider than the booking limits. It still stops a scripted token or endpoint
  * brute force. Not configurable: there is deliberately no new setting (and no
  * migration) for T6.
  */
@@ -141,8 +141,8 @@ export async function checkQueueAttemptLimit(
 }
 
 /**
- * My bookings sign-in (POST /api/v1/me/session). Sized like the booking
- * bucket: a wrong or expired code is an authentication failure, so it gets a
+ * Customer registration and sign-in. Sized like the booking
+ * bucket: a wrong password is an authentication failure, so it gets a
  * security-sized budget rather than the wide read budget.
  */
 export async function checkSessionAttemptLimit(

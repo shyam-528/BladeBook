@@ -12,24 +12,6 @@
  * notifier, which fails every send visibly.
  */
 
-export interface OtpMessage {
-  mobile: string;
-  code: string;
-}
-
-// Transactional OTP delivery needs its own approved provider and template.
-// A configured reminder or marketing channel cannot deliver login codes.
-export function otpDeliveryAvailable(): boolean {
-  return process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
-}
-
-export async function sendOtpMessage(message: OtpMessage): Promise<void> {
-  if (!otpDeliveryAvailable()) throw new Error("OTP delivery unavailable");
-  if (process.env.NODE_ENV === "development") {
-    console.info(`[fake-notifier] OTP for ${maskMobile(message.mobile)}`);
-  }
-}
-
 /** Keeps the full number out of development logs. */
 export function maskMobile(mobile: string): string {
   return mobile.length <= 4 ? "****" : `${"*".repeat(mobile.length - 4)}${mobile.slice(-4)}`;

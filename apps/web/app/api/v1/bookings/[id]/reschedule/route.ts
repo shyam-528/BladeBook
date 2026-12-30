@@ -7,7 +7,7 @@ import { rescheduleBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  * POST /api/v1/bookings/[id]/reschedule
  *
  * Body: { startsAt, staffId? }. Authenticated by the manage token
- * (`Authorization: Bearer <token>` or `X-Manage-Token`), never by OTP.
+ * (`Authorization: Bearer <token>` or `X-Manage-Token`).
  * Duration, buffer and price come from the server; a taken slot answers 409
  * with alternatives, and after the free window a 409
  * RESCHEDULE_WINDOW_CLOSED.

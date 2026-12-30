@@ -539,7 +539,7 @@ export interface PhoneBookingResult {
 }
 
 /**
- * A booking taken at the desk (phone or in person), without OTP.
+ * A booking taken at the desk (phone or in person).
  *
  * The customer's mobile is the identity: the staff member read it back to the
  * customer. The hold service computes price, duration and availability from

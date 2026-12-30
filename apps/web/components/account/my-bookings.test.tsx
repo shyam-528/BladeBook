@@ -3,10 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AvailabilityResponse } from "@/lib/server/availability";
 import type { CatalogueService } from "@/lib/server/catalogue";
-import type { MyAppointment, MyAppointments, MyPreferences } from "@/lib/server/me";
+import type { MyAppointment } from "@/lib/server/me";
+import { privatePath, rememberBooking, savedBookings } from "@/lib/guest-bookings";
 import { MyBookings } from "./my-bookings";
-
-const SESSION_KEY = "bladebook.customerSession";
 
 const haircut: CatalogueService = {
   id: "d0000000-0000-4000-8000-000000000021",
@@ -45,37 +44,6 @@ const history: MyAppointment = {
   blockedUntil: "2026-11-01T05:35:00.000Z",
 };
 
-function appointments(overrides: Partial<MyAppointments> = {}): MyAppointments {
-  return {
-    customer: { fullName: "Asha", mobile: "9876543210" },
-    timeZone: "Asia/Kolkata",
-    generatedAt: "2026-12-15T05:00:00.000Z",
-    upcoming: [upcoming],
-    history: [history],
-    ...overrides,
-  };
-}
-
-function preferences(granted: {
-  bookingMessages: boolean;
-  marketingMessages: boolean;
-}): MyPreferences {
-  const consent = (value: boolean) => ({
-    granted: value,
-    grantedAt: value ? "2026-12-01T05:00:00.000Z" : null,
-    revokedAt: null,
-    updatedAt: "2026-12-01T05:00:00.000Z",
-  });
-
-  return {
-    customer: { fullName: "Asha", mobile: "9876543210" },
-    consents: {
-      bookingMessages: consent(granted.bookingMessages),
-      marketingMessages: consent(granted.marketingMessages),
-    },
-  };
-}
-
 const availability: AvailabilityResponse = {
   service: {
     id: haircut.id,
@@ -98,30 +66,6 @@ const availability: AvailabilityResponse = {
   anyBarber: [{ startsAt: "2026-12-16T06:00:00.000Z", staffId: barberAId }],
 };
 
-function loyaltyCard(overrides: Record<string, unknown> = {}) {
-  return {
-    customer: { fullName: "Asha", mobile: "9876543210" },
-    timeZone: "Asia/Kolkata",
-    balance: 3,
-    stamps: 3,
-    stampsRequired: 10,
-    lifetimeVisits: 3,
-    rewardsEarned: 0,
-    recent: [
-      {
-        id: "ledger-1",
-        kind: "earn",
-        points: 1,
-        reason: "completed_visit",
-        appointmentId: "b0000000-0000-4000-8000-000000000002",
-        createdAt: "2026-11-01T05:45:00.000Z",
-      },
-    ],
-    referral: { invited: 0, rewarded: 0, joinedByReferral: false },
-    ...overrides,
-  };
-}
-
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -134,44 +78,29 @@ type Routes = Record<string, Route>;
 
 function mockFetch(overrides: Routes = {}) {
   const routes: Routes = {
-    "/api/v1/otp": () =>
-      json({ data: { sent: true, expiresAt: "2026-12-15T05:10:00.000Z", devCode: "654321" } }, 201),
-    "/api/v1/me/session": () =>
-      json(
-        {
-          data: {
-            token: "session-token",
-            expiresAt: "2026-12-15T07:00:00.000Z",
-            customer: { fullName: "Asha" },
-          },
-        },
-        201,
-      ),
-    "/api/v1/me/appointments/": (url) =>
-      url.endsWith("/reschedule")
-        ? json({
-            data: {
-              ...upcoming,
-              startsAt: "2026-12-17T06:00:00.000Z",
-              previousStartsAt: upcoming.startsAt,
-            },
-          })
-        : json({
-            data: {
-              id: upcoming.id,
-              status: "cancelled",
-              startsAt: upcoming.startsAt,
-              late: false,
-              freeCancellationUntil: "2026-12-16T03:00:00.000Z",
-            },
-          }),
-    "/api/v1/me/appointments": () => json({ data: appointments() }),
-    "/api/v1/me/preferences": (_url, init) =>
-      init?.method === "PATCH"
-        ? json({ data: preferences({ bookingMessages: true, marketingMessages: true }) })
-        : json({ data: preferences({ bookingMessages: true, marketingMessages: false }) }),
-    "/api/v1/me/loyalty": () => json({ data: loyaltyCard() }),
-    "/api/v1/me/referrals": () => json({ data: { submitted: true } }, 201),
+    "/api/v1/account": () => json({ data: null }),
+    "/api/v1/bookings/": (url) =>
+      url.endsWith(upcoming.id)
+        ? json({ data: upcoming })
+        : url.endsWith(history.id)
+          ? json({ data: history })
+          : url.endsWith("/reschedule")
+            ? json({
+                data: {
+                  ...upcoming,
+                  startsAt: "2026-12-17T06:00:00.000Z",
+                  previousStartsAt: upcoming.startsAt,
+                },
+              })
+            : json({
+                data: {
+                  id: upcoming.id,
+                  status: "cancelled",
+                  startsAt: upcoming.startsAt,
+                  late: false,
+                  freeCancellationUntil: "2026-12-16T03:00:00.000Z",
+                },
+              }),
     "/api/v1/services": () => json({ data: { services: [haircut], timeZone: "Asia/Kolkata" } }),
     "/api/v1/availability": () => json({ data: availability }),
     ...overrides,
@@ -193,47 +122,21 @@ function mockFetch(overrides: Routes = {}) {
   return fetchMock;
 }
 
-function storeSession() {
-  window.sessionStorage.setItem(
-    SESSION_KEY,
-    JSON.stringify({ token: "session-token", mobile: "9876543210" }),
-  );
-}
-
+const access = { id: upcoming.id, token: "x".repeat(32) };
 beforeEach(() => {
+  vi.setSystemTime(new Date("2026-12-15T03:00:00Z"));
+  window.history.replaceState(null, "", "/my-bookings");
   window.sessionStorage.clear();
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 describe("My bookings", () => {
-  it("signs in with the mobile and the OTP, then lists appointments", async () => {
-    mockFetch();
-    render(<MyBookings />);
-
-    fireEvent.change(screen.getByLabelText("Mobile number"), {
-      target: { value: "9876543210" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
-
-    expect(await screen.findByText("[DEV] Your code")).toBeInTheDocument();
-    expect(screen.getByText(/The code is 654321/)).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("One-time code"), {
-      target: { value: "654321" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-
-    expect(await screen.findByRole("heading", { level: 2, name: "Upcoming" })).toBeInTheDocument();
-    expect(screen.getAllByText("Haircut").length).toBeGreaterThan(0);
-    expect(screen.getByText("Confirmed")).toBeInTheDocument();
-    expect(window.sessionStorage.getItem(SESSION_KEY)).toContain("session-token");
-  });
-
   it("rebooks with public choices only, without the old appointment or customer", async () => {
-    storeSession();
+    rememberBooking({ ...access, id: history.id });
     mockFetch();
     render(<MyBookings />);
     expect(await screen.findByRole("link", { name: "Book again" })).toHaveAttribute(
@@ -241,29 +144,8 @@ describe("My bookings", () => {
       "/book?repeat=1&service=" + haircut.id + "&staff=" + barberAId,
     );
   });
-  it("restores a session from sessionStorage on reload", async () => {
-    storeSession();
-    mockFetch();
-    render(<MyBookings />);
-
-    expect(await screen.findByRole("heading", { level: 2, name: "Upcoming" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { level: 2, name: "Sign in" })).not.toBeInTheDocument();
-  });
-
-  it("shows honest empty states for no upcoming bookings and no history", async () => {
-    storeSession();
-    mockFetch({
-      "/api/v1/me/appointments": () => json({ data: appointments({ upcoming: [], history: [] }) }),
-    });
-    render(<MyBookings />);
-
-    expect(await screen.findByText("No upcoming bookings.")).toBeInTheDocument();
-    expect(screen.getByText("No past visits yet.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Book a slot" })).toHaveAttribute("href", "/book");
-  });
-
   it("moves a booking from the reschedule dialog", async () => {
-    storeSession();
+    rememberBooking(access);
     const fetchMock = mockFetch();
     render(<MyBookings />);
     await screen.findByRole("heading", { level: 2, name: "Upcoming" });
@@ -280,7 +162,7 @@ describe("My bookings", () => {
 
     const post = fetchMock.mock.calls.find(
       (call) =>
-        String(call[0]).endsWith(`/api/v1/me/appointments/${upcoming.id}/reschedule`) &&
+        String(call[0]).endsWith(`/api/v1/bookings/${upcoming.id}/reschedule`) &&
         (call[1] as RequestInit | undefined)?.method === "POST",
     );
 
@@ -291,7 +173,7 @@ describe("My bookings", () => {
   });
 
   it("cancels a booking after confirmation", async () => {
-    storeSession();
+    rememberBooking(access);
     mockFetch();
     render(<MyBookings />);
     await screen.findByRole("heading", { level: 2, name: "Upcoming" });
@@ -305,102 +187,48 @@ describe("My bookings", () => {
 
     expect(await screen.findByText("Booking cancelled.")).toBeInTheDocument();
   });
-
-  it("saves the two message preferences separately", async () => {
-    storeSession();
-    const fetchMock = mockFetch();
+  it("does not load any profile without a private link", async () => {
+    const api = mockFetch();
     render(<MyBookings />);
-    await screen.findByRole("heading", { level: 2, name: "Name and messages" });
-
-    const updates = await screen.findByRole("checkbox", {
-      name: "WhatsApp booking updates",
-    });
-    const marketing = screen.getByRole("checkbox", {
-      name: "Offers and rebooking messages",
-    });
-
-    expect(updates).toBeChecked();
-    expect(marketing).not.toBeChecked();
-
-    fireEvent.click(marketing);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(await screen.findByText("Preferences saved.")).toBeInTheDocument();
-
-    const patch = fetchMock.mock.calls.find(
-      (call) =>
-        String(call[0]) === "/api/v1/me/preferences" &&
-        (call[1] as RequestInit | undefined)?.method === "PATCH",
-    );
-
-    expect(JSON.parse(String((patch?.[1] as RequestInit | undefined)?.body))).toEqual({
-      consents: { bookingMessages: true, marketingMessages: true },
-    });
+    expect(await screen.findByText("No upcoming bookings.")).toBeVisible();
+    expect(api.mock.calls.map((call) => call[0])).toEqual(["/api/v1/account"]);
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
-
-  it("shows the server loyalty card and submits a friend referral", async () => {
-    storeSession();
-    const fetchMock = mockFetch();
+  it("opens just the linked appointment and clears access on request", async () => {
+    window.history.replaceState(null, "", privatePath(access));
+    const api = mockFetch();
     render(<MyBookings />);
-
-    expect(await screen.findByText("3 of 10 stamps")).toBeInTheDocument();
-    expect(screen.getByText("Visit stamp")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Friend's mobile number"), {
-      target: { value: "9123456780" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Send referral" }));
-
+    expect(await screen.findByRole("button", { name: "Reschedule" })).toBeVisible();
+    expect(window.location.hash).toBe("");
+    expect(savedBookings()).toEqual([access]);
     expect(
-      await screen.findByText(
-        "Thanks! We'll credit you both after your friend's first paid visit.",
-        {},
-        { timeout: 3000 },
-      ),
-    ).toBeInTheDocument();
-
-    const post = fetchMock.mock.calls.find(
-      (call) =>
-        String(call[0]) === "/api/v1/me/referrals" &&
-        (call[1] as RequestInit | undefined)?.method === "POST",
-    );
-
-    expect(JSON.parse(String((post?.[1] as RequestInit | undefined)?.body))).toEqual({
-      friendMobile: "9123456780",
-    });
+      new Headers(
+        api.mock.calls.find((call) => String(call[0]).endsWith(upcoming.id))?.[1]?.headers,
+      ).get("Authorization"),
+    ).toBe("Bearer " + access.token);
+    fireEvent.click(screen.getByRole("button", { name: "Clear this tab" }));
+    expect(savedBookings()).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Reschedule" })).toBeNull();
   });
-
-  it("shows an honest empty loyalty state", async () => {
-    storeSession();
-    mockFetch({
-      "/api/v1/me/loyalty": () =>
+  it("uses only the signed-in history even with an unrelated saved guest link", async () => {
+    rememberBooking(access);
+    const api = mockFetch({
+      "/api/v1/account": () =>
         json({
-          data: loyaltyCard({
-            balance: 0,
-            stamps: 0,
-            lifetimeVisits: 0,
-            rewardsEarned: 0,
-            recent: [],
-          }),
+          data: { username: "customer_a", fullName: "Test account", mobile: "+919876543210" },
         }),
+      "/api/v1/me/appointments": () => json({ data: { upcoming: [], history: [history] } }),
     });
     render(<MyBookings />);
-
-    expect(
-      await screen.findByText("No stamps yet. Your first completed visit starts the card."),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Book again" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reschedule" })).toBeNull();
+    expect(api.mock.calls.some(([url]) => String(url).includes("/bookings/"))).toBe(false);
   });
-
-  it("returns to sign-in when the session has expired", async () => {
-    storeSession();
-    mockFetch({
-      "/api/v1/me/appointments": () =>
-        json({ error: { code: "SESSION_INVALID", message: "Sign in again." } }, 401),
-    });
+  it("rejects malformed links without making a request", async () => {
+    window.history.replaceState(null, "", "/my-bookings#id=../users&token=bad");
+    const api = mockFetch();
     render(<MyBookings />);
-
-    expect(await screen.findByRole("heading", { level: 2, name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByText("Please sign in again.")).toBeInTheDocument();
-    expect(window.sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(await screen.findByText("Your bookings could not load")).toBeVisible();
+    expect(api.mock.calls.map((call) => call[0])).toEqual(["/api/v1/account"]);
   });
 });

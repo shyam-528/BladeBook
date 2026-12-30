@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, type RefObject } from "react";
-import { ArrowLeft, Check } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 
-import { DevCodeBox } from "@/components/dev-code-box";
+import { CustomerAccess, useCustomerAccount } from "@/components/account/customer-access";
+import { accountHeaders } from "@/lib/customer-account";
 import { HoldCountdown } from "@/components/booking/hold-countdown";
 import { StickyBar } from "@/components/booking/sticky-bar";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,7 +21,6 @@ import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
 import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import type { MessageKey } from "@/lib/messages";
 import { formatPaise } from "@/lib/money";
-import { useResendCooldown } from "@/lib/use-resend-cooldown";
 
 export interface ConfirmStepProps {
   hold: HoldResponse;
@@ -40,43 +40,13 @@ export interface ConfirmStepProps {
 
 type FormError = { message: MessageKey; values?: { limit: number }; action?: "manage" | "time" };
 
-interface OtpResponse {
-  sent: true;
-  expiresAt: string;
-  /** Development only; the API never includes it in production. */
-  devCode?: string;
-}
-
 /** Digits only: the +91 prefix is fixed, so only the national number is kept. */
 function digitsOnly(value: string, maxLength: number): string {
   return value.replace(/\D/g, "").slice(0, maxLength);
 }
 
-function failureToOtpError(failure: ApiFailure): MessageKey {
-  switch (failure.code) {
-    case "OTP_INVALID":
-      return "booking.confirm.errorOtpInvalid";
-    case "OTP_EXPIRED":
-      return "booking.confirm.errorOtpExpired";
-    case "OTP_ATTEMPTS_EXCEEDED":
-      return "booking.confirm.errorOtpAttempts";
-    case "RATE_LIMITED":
-      return "booking.confirm.errorRateLimited";
-    case "VALIDATION_ERROR":
-      return "booking.confirm.mobileError";
-    default:
-      return "booking.confirm.errorUnavailable";
-  }
-}
-
 function failureToConfirmError(failure: ApiFailure): FormError {
   switch (failure.code) {
-    case "OTP_INVALID":
-      return { message: "booking.confirm.errorOtpInvalid" };
-    case "OTP_EXPIRED":
-      return { message: "booking.confirm.errorOtpExpired" };
-    case "OTP_ATTEMPTS_EXCEEDED":
-      return { message: "booking.confirm.errorOtpAttempts" };
     case "RATE_LIMITED":
       return { message: "booking.confirm.errorRateLimited" };
     case "MAX_UPCOMING_BOOKINGS": {
@@ -136,12 +106,6 @@ function failureToCouponError(failure: ApiFailure): MessageKey {
   }
 }
 
-/**
- * Step 3 (docs/UX-JOURNEYS.md §4.3): OTP, summary, the two separate consents
- * and the pay-at-shop note. The OTP is verified by the confirm request - there
- * is no separate verify endpoint - so the button stays disabled until a
- * 6-digit code is entered and the server's answer is final.
- */
 export function ConfirmStep({
   hold,
   service,
@@ -157,48 +121,24 @@ export function ConfirmStep({
   const language = useLanguage();
   const t = useT();
   const catalogueLabel = useCatalogueLabel();
+  const auth = useCustomerAccount();
+  const { account } = auth;
   const [mobile, setMobile] = useState("");
   const [mobileError, setMobileError] = useState<MessageKey | null>(null);
   const [fullName, setFullName] = useState("");
-  const [otpCode, setOtpCode] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
-  const [devCode, setDevCode] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [bookingMessages, setBookingMessages] = useState(false);
   const [marketingMessages, setMarketingMessages] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
-  const [resendIn, startCooldown] = useResendCooldown();
   const [couponCode, setCouponCode] = useState("");
   const [couponQuote, setCouponQuote] = useState<CouponQuote | null>(null);
   const [couponChecking, setCouponChecking] = useState(false);
   const [couponError, setCouponError] = useState<MessageKey | null>(null);
 
-  const mobileValid = /^\d{10}$/.test(mobile);
-  const canConfirm = otpSent && otpCode.length === 6 && mobileValid && !confirming && !holdExpired;
+  const mobileValid = !!account || /^[6-9]\d{9}$/.test(mobile);
+  const canConfirm =
+    account !== undefined && mobileValid && !couponChecking && !confirming && !holdExpired;
   const payablePaise = Math.max(0, hold.pricePaise - (couponQuote?.discountPaise ?? 0));
-
-  async function sendCode() {
-    if (!mobileValid) {
-      setMobileError("booking.confirm.mobileError");
-      return;
-    }
-
-    setMobileError(null);
-    setError(null);
-    setSending(true);
-    const result = await apiPost<OtpResponse>("/api/v1/otp", { mobile });
-    setSending(false);
-
-    if (result.ok) {
-      setOtpSent(true);
-      setDevCode(result.data.devCode ?? null);
-      setOtpCode("");
-      startCooldown();
-    } else {
-      setError({ message: failureToOtpError(result) });
-    }
-  }
 
   async function applyCoupon() {
     const code = couponCode.trim();
@@ -232,15 +172,18 @@ export function ConfirmStep({
     setError(null);
     setConfirming(true);
 
-    const result = await apiPost<BookingDetails>("/api/v1/bookings", {
-      holdId: hold.id,
-      manageToken: hold.manageToken,
-      mobile,
-      otpCode,
-      ...(fullName.trim().length > 0 ? { fullName: fullName.trim() } : {}),
-      ...(couponQuote === null ? {} : { couponCode: couponQuote.code }),
-      consent: { bookingMessages, marketingMessages },
-    });
+    const result = await apiPost<BookingDetails>(
+      "/api/v1/bookings",
+      {
+        holdId: hold.id,
+        manageToken: hold.manageToken,
+        mobile: account?.mobile ?? mobile,
+        ...(!account && fullName.trim().length > 0 ? { fullName: fullName.trim() } : {}),
+        ...(couponQuote === null ? {} : { couponCode: couponQuote.code }),
+        consent: { bookingMessages, marketingMessages },
+      },
+      account ? { headers: accountHeaders(account.username) } : {},
+    );
 
     setConfirming(false);
 
@@ -249,6 +192,11 @@ export function ConfirmStep({
       return;
     }
 
+    if (account && result.status === 401) {
+      auth.onChange(null);
+      setError({ message: "myBookings.sessionExpired" });
+      return;
+    }
     const mapped = failureToConfirmError(result);
     setError(mapped);
 
@@ -306,105 +254,67 @@ export function ConfirmStep({
         </Alert>
       ) : null}
 
-      <div className="flex flex-col gap-2">
-        <label htmlFor="booking-mobile" className="text-label font-medium text-foreground">
-          {t("booking.confirm.mobileLabel")}
-        </label>
-        <div className="flex items-center gap-2">
-          <span aria-hidden="true" className="text-body text-muted-foreground">
-            +91
-          </span>
-          <Input
-            id="booking-mobile"
-            type="tel"
-            inputMode="numeric"
-            autoComplete="tel-national"
-            maxLength={10}
-            value={mobile}
-            aria-invalid={mobileError !== null}
-            aria-describedby="booking-mobile-hint booking-mobile-error"
-            placeholder={t("booking.confirm.mobilePlaceholder")}
-            onChange={(event) => {
-              setMobile(digitsOnly(event.target.value, 10));
-              setMobileError(null);
-              setOtpSent(false);
-              setDevCode(null);
-            }}
-          />
-        </div>
-        <p id="booking-mobile-hint" className="text-small text-muted-foreground">
-          {t("booking.confirm.mobileHint")}
+      <CustomerAccess {...auth} />
+      {account ? (
+        <p className="text-small">
+          {t("account.saving")} · {account.mobile}
         </p>
-        {mobileError !== null ? (
-          <p id="booking-mobile-error" className="text-small text-destructive">
-            {t(mobileError)}
-          </p>
-        ) : (
-          <p id="booking-mobile-error" hidden />
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={sendCode} disabled={sending || !mobileValid}>
-            {sending ? <Spinner label="" /> : null}
-            {sending ? t("booking.confirm.sendingCode") : t("booking.confirm.sendCode")}
-          </Button>
-          {otpSent ? (
-            <>
-              <span className="flex items-center gap-1 text-small text-muted-foreground">
-                <Check aria-hidden="true" className="size-4 text-foreground" />
-                {t("booking.confirm.otpSent", { mobile: `+91 ${mobile}` })}
+      ) : (
+        <>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="booking-mobile" className="text-label font-medium text-foreground">
+              {t("booking.confirm.mobileLabel")}
+            </label>
+            <div className="flex items-center gap-2">
+              <span aria-hidden="true" className="text-body text-muted-foreground">
+                +91
               </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={sendCode}
-                disabled={sending || resendIn > 0}
-              >
-                {resendIn > 0
-                  ? t("booking.confirm.resendIn", { seconds: resendIn })
-                  : t("booking.confirm.resend")}
-              </Button>
-            </>
-          ) : null}
-        </div>
-        <DevCodeBox code={devCode} />
-      </div>
+              <Input
+                id="booking-mobile"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel-national"
+                maxLength={10}
+                value={mobile}
+                onBlur={() => {
+                  if (mobile && !mobileValid) setMobileError("booking.confirm.mobileError");
+                }}
+                aria-invalid={mobileError !== null}
+                aria-describedby="booking-mobile-hint booking-mobile-error"
+                placeholder={t("booking.confirm.mobilePlaceholder")}
+                onChange={(event) => {
+                  setMobile(digitsOnly(event.target.value, 10));
+                  setMobileError(null);
+                }}
+              />
+            </div>
+            <p id="booking-mobile-hint" className="text-small text-muted-foreground">
+              {t("booking.confirm.mobileHint")}
+            </p>
+            {mobileError !== null ? (
+              <p id="booking-mobile-error" className="text-small text-destructive">
+                {t(mobileError)}
+              </p>
+            ) : (
+              <p id="booking-mobile-error" hidden />
+            )}
+          </div>
 
-      {otpSent ? (
-        <div className="flex flex-col gap-2">
-          <label htmlFor="booking-otp" className="text-label font-medium text-foreground">
-            {t("booking.confirm.otpLabel")}
-          </label>
-          <Input
-            id="booking-otp"
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={otpCode}
-            aria-describedby="booking-otp-hint"
-            onChange={(event) => setOtpCode(digitsOnly(event.target.value, 6))}
-            className="max-w-40 text-center tracking-[0.5em]"
-          />
-          <p id="booking-otp-hint" className="text-small text-muted-foreground">
-            {t("booking.confirm.otpHint")}
-          </p>
-        </div>
-      ) : null}
-
-      <div className="flex flex-col gap-2">
-        <label htmlFor="booking-name" className="text-label font-medium text-foreground">
-          {t("booking.confirm.nameLabel")}
-        </label>
-        <Input
-          id="booking-name"
-          type="text"
-          autoComplete="name"
-          maxLength={120}
-          value={fullName}
-          onChange={(event) => setFullName(event.target.value)}
-        />
-      </div>
-
+          <div className="flex flex-col gap-2">
+            <label htmlFor="booking-name" className="text-label font-medium text-foreground">
+              {t("booking.confirm.nameLabel")}
+            </label>
+            <Input
+              id="booking-name"
+              type="text"
+              autoComplete="name"
+              maxLength={120}
+              value={fullName}
+              onChange={(event) => setFullName(event.target.value)}
+            />
+          </div>
+        </>
+      )}
       <section aria-labelledby="summary-heading" className="flex flex-col gap-2">
         <h3 id="summary-heading" className="font-heading text-h3 text-foreground">
           {t("booking.confirm.summaryHeading")}
@@ -519,7 +429,9 @@ export function ConfirmStep({
           checked={marketingMessages}
           onChange={(event) => setMarketingMessages(event.target.checked)}
         />
-        <p className="text-caption text-muted-foreground">{t("booking.confirm.consentNote")}</p>
+        <p className="text-caption text-muted-foreground">
+          {t(account ? "account.consent" : "booking.confirm.consentNote")}
+        </p>
       </fieldset>
 
       <section aria-labelledby="payment-heading" className="flex flex-col gap-1">
@@ -531,7 +443,7 @@ export function ConfirmStep({
       </section>
 
       <StickyBar>
-        {!canConfirm ? (
+        {!mobileValid && !holdExpired ? (
           <p className="text-small text-muted-foreground">{t("booking.confirm.confirmHint")}</p>
         ) : null}
         <Button

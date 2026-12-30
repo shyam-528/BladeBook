@@ -4,7 +4,6 @@ import {
   createCompositeNotifier,
   createFakeNotifier,
   maskMobile,
-  sendOtpMessage,
   type NotificationRequest,
   type Notifier,
 } from "./notifier";
@@ -20,18 +19,6 @@ function request(overrides: Partial<NotificationRequest> = {}): NotificationRequ
     ...overrides,
   };
 }
-
-it("keeps OTP values and full mobile numbers out of development logs", async () => {
-  vi.stubEnv("NODE_ENV", "development");
-  const log = vi.spyOn(console, "info").mockImplementation(() => {});
-  try {
-    await sendOtpMessage({ mobile: "+919876543210", code: "000000" });
-    expect(log.mock.calls).toEqual([["[fake-notifier] OTP for *********3210"]]);
-  } finally {
-    log.mockRestore();
-    vi.unstubAllEnvs();
-  }
-});
 
 describe("maskMobile", () => {
   it("keeps only the last four digits", () => {

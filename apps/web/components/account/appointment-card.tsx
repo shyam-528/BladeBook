@@ -8,7 +8,7 @@ import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
 import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import { t as english, type MessageKey } from "@/lib/messages";
 import { formatPaise } from "@/lib/money";
-import type { MyAppointment } from "@/lib/server/me";
+import type { GuestAppointment as MyAppointment } from "@/lib/guest-bookings";
 
 const STATUS_KEYS: Record<string, MessageKey> = {
   confirmed: "myBookings.status.confirmed",
@@ -49,7 +49,7 @@ export function AppointmentCard({
   const language = useLanguage();
   const t = useT();
   const catalogueLabel = useCatalogueLabel();
-  // Carry only public choices. A repeat has its own time, quote, consent and OTP.
+  // Carry only public choices. A repeat has its own time, quote and consent.
   const repeat = new URLSearchParams({ repeat: "1" });
   if (
     appointment.services.length &&

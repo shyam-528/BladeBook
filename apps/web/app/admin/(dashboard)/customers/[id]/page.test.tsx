@@ -24,6 +24,7 @@ const CUSTOMER_ID = "11111111-1111-4111-8111-111111111111";
 function detail(overrides: Partial<CustomerDetail> = {}): CustomerDetail {
   return {
     id: CUSTOMER_ID,
+    loginId: "member_one",
     fullName: "Test Customer",
     mobileMasked: "+91 ••••• 3210",
     notes: "Prefers a low fade",

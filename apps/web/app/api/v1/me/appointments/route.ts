@@ -1,3 +1,4 @@
+import { accountSession } from "@/lib/server/customer-account";
 import { jsonError, jsonOk, sessionTokenFrom } from "@/lib/server/http";
 import { getMyAppointments } from "@/lib/server/me";
 import { checkMeRequestLimit, clientIp } from "@/lib/server/rate-limit";
@@ -12,7 +13,7 @@ import { checkMeRequestLimit, clientIp } from "@/lib/server/rate-limit";
  * ever stored hashed.
  */
 export async function GET(request: Request) {
-  const token = sessionTokenFrom(request);
+  const token = accountSession(request) ?? sessionTokenFrom(request);
 
   if (token === null) {
     return jsonError(401, "UNAUTHORIZED", "Sign in to see your bookings.");
@@ -40,5 +41,5 @@ export async function GET(request: Request) {
     );
   }
 
-  return jsonOk(result.data);
+  return jsonOk(result.data, 200, { "Cache-Control": "private, no-store" });
 }

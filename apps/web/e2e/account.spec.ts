@@ -2,16 +2,13 @@ import { expect, test } from "@playwright/test";
 
 /** Customer account and walk-in queue screens (Phase 3 T9b). */
 
-test("my bookings shows the mobile sign-in form", async ({ page }) => {
+test("my bookings starts with a private empty state", async ({ page }) => {
   await page.goto("/my-bookings");
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
 
-  const form = page.getByRole("region", { name: "Sign in" });
-
-  await expect(form).toBeVisible();
-  await expect(form.getByLabel("Mobile number")).toBeVisible();
-  await expect(form.getByRole("button", { name: "Send code" })).toBeDisabled();
+  await expect(page.getByRole("link", { name: "Book a slot", exact: true }).first()).toBeVisible();
+  await expect(page.getByLabel("Mobile number")).toHaveCount(0);
 });
 
 test("queue page shows the shop status and the join form", async ({ page }) => {

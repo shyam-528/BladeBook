@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { accountHeaders } from "@/lib/customer-account";
 import { apiGet, apiPost, bearer, isUnauthorized } from "@/lib/api-client";
 import {
   addDays,
@@ -26,11 +27,12 @@ import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import { shop } from "@/lib/shop";
 import type { AvailabilityResponse } from "@/lib/server/availability";
 import type { CatalogueService } from "@/lib/server/catalogue";
-import type { MyAppointment } from "@/lib/server/me";
+import type { GuestAppointment as MyAppointment } from "@/lib/guest-bookings";
 
 export interface RescheduleDialogProps {
   appointment: MyAppointment;
-  token: string;
+  token: string | null;
+  username?: string;
   timeZone: string;
   /** Public catalogue for checking that all booked services are still available. */
   services: CatalogueService[];
@@ -45,13 +47,14 @@ export interface RescheduleDialogProps {
 /**
  * Reschedule dialog (docs/UX-JOURNEYS.md §5.3): reuses the availability
  * endpoint for the booking's service and barber, then posts the chosen start
- * to /api/v1/me/appointments/[id]/reschedule.
+ * to /api/v1/bookings/[id]/reschedule.
  *
  * Missing services get an explicit fallback. Never offer a partial visit.
  */
 export function RescheduleDialog({
   appointment,
   token,
+  username,
   timeZone,
   services,
   open,
@@ -146,9 +149,9 @@ export function RescheduleDialog({
     setSubmitting(true);
     setError(null);
     const result = await apiPost<{ startsAt: string }>(
-      `/api/v1/me/appointments/${appointment.id}/reschedule`,
+      `/api/v1/${token ? "bookings" : "me/appointments"}/${appointment.id}/reschedule`,
       { startsAt: selected, staffId: appointment.staffId },
-      { headers: bearer(token) },
+      { headers: token ? bearer(token) : accountHeaders(username ?? "") },
     );
     setSubmitting(false);
 

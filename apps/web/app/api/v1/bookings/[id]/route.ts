@@ -27,5 +27,5 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     );
   }
 
-  return jsonOk(result.data);
+  return jsonOk(result.data, 200, { "Cache-Control": "private, no-store" });
 }

@@ -14,7 +14,6 @@ export const metadata: Metadata = pageMetadata({
 
 const collectedItems = [
   "site.policies.privacy.collect.name",
-  "site.policies.privacy.collect.otp",
   "site.policies.privacy.collect.bookings",
   "site.policies.privacy.collect.messages",
 ] as const satisfies readonly MessageKey[];

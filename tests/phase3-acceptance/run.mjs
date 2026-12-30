@@ -12,8 +12,6 @@
  *   2. Edge cases: lunch-break gap, Tuesday weekly off, closed holiday,
  *      clean-up buffer (a slot that overlaps only the buffer is rejected, the
  *      next grid slot is accepted) and closing time.
- *   3. OTP environment rule: in production the response and the server log
- *      never contain the 6-digit code. Only development responses contain it.
  *
  * ---------------------------------------------------------------------------
  * HOW TO RUN (PowerShell, from the repository root)
@@ -34,18 +32,10 @@
  *   pnpm start *> C:\path\to\prod-server.log
  *
  *   $env:BASE_URL = "http://localhost:3100"
- *   $env:SERVER_LOG = "C:\path\to\prod-server.log"   # optional (OTP log checks)
  *   node tests/phase3-acceptance/run.mjs
  *
- *   # Development OTP check (needs a dev server instead; NODE_ENV=development):
- *   $env:PORT = "3001"
- *   pnpm dev *> C:\path\to\dev-server.log
- *   $env:BASE_URL = "http://localhost:3001"
- *   $env:SERVER_LOG = "C:\path\to\dev-server.log"
- *   node tests/phase3-acceptance/run.mjs --otp-dev
- *
- * Flags (default is --all = concurrency + edges + otp-prod):
- *   --all | --concurrency | --edges | --otp-prod | --otp-dev
+ * Flags (default is --all = concurrency + edges):
+ *   --all | --concurrency | --edges
  *
  * Notes:
  *   - Rate limiting is per IP (10 booking attempts per IP per hour). The
@@ -59,12 +49,10 @@
  *   - Exit code 0 only when every check passes.
  */
 
-import { readFile } from "node:fs/promises";
 
 const BASE = (process.env.BASE_URL ?? "http://localhost:3100").replace(/\/+$/, "");
 const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
-const SERVER_LOG = process.env.SERVER_LOG ?? "";
 
 const TIME_ZONE = "Asia/Kolkata";
 const CONCURRENCY = 50;
@@ -76,8 +64,6 @@ const confirmWinner = flags.has("--confirm-winner");
 const runConcurrency = runAll || flags.has("--concurrency") || confirmWinner;
 const runAvailabilityLoad = flags.has("--availability-load");
 const runEdges = runAll || flags.has("--edges");
-const runOtpProd = runAll || flags.has("--otp-prod");
-const runOtpDev = flags.has("--otp-dev");
 
 let failures = 0;
 let passes = 0;
@@ -325,10 +311,6 @@ async function availabilityLoadTest() {
 async function confirmWinningHold(winner, startsAt) {
   const mobile = randomMobile();
   const ip = randomIp();
-  const otp = await api("/api/v1/otp", { method: "POST", ip, body: { mobile } });
-  if (otp.status !== 201 || !/^\d{6}$/.test(otp.json?.data?.devCode ?? "")) {
-    throw new Error("Winner confirmation requires the local development notifier.");
-  }
   const { id, manageToken } = winner.json.data;
   const booking = await api("/api/v1/bookings", {
     method: "POST",
@@ -337,7 +319,6 @@ async function confirmWinningHold(winner, startsAt) {
       holdId: id,
       manageToken,
       mobile,
-      otpCode: otp.json.data.devCode,
       consent: { bookingMessages: false, marketingMessages: false },
     },
   });
@@ -615,88 +596,6 @@ async function edgeTests() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. OTP environment rule
-// ---------------------------------------------------------------------------
-
-/**
- * The server log as text. PowerShell 5.1 redirection (`*> file`) writes
- * UTF-16LE, so decode by BOM instead of assuming UTF-8.
- */
-async function readLog() {
-  const buffer = await readFile(SERVER_LOG);
-
-  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
-    return buffer.subarray(2).toString("utf16le");
-  }
-  return buffer.toString("utf8");
-}
-
-async function waitForLog(pattern, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  let content = "";
-  do {
-    try {
-      content = await readLog();
-    } catch {
-      content = "";
-    }
-    const match = pattern.exec(content);
-    if (match) return { found: true, content, match };
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  } while (Date.now() < deadline);
-  return { found: false, content, match: null };
-}
-
-async function otpProdTest() {
-  section("3a. OTP in production (no code in the response or the log)");
-  const mobile = randomMobile();
-  const response = await api("/api/v1/otp", {
-    method: "POST",
-    ip: randomIp(),
-    body: { mobile },
-  });
-
-  check("unconfigured production OTP fails closed",
-    response.status === 503 && response.json?.error?.code === "BOOKING_UNAVAILABLE",
-    `status=${response.status}`);
-  check("the response has no devCode field", response.json?.data?.devCode === undefined);
-  check(
-    "the response contains no 6-digit code",
-    !/"?\b\d{6}\b"?/.test(response.text),
-  );
-
-  if (SERVER_LOG === "") {
-    note("SERVER_LOG not set; skipped the production log check");
-  } else {
-    const logged = await waitForLog(/\[fake-notifier\].*OTP/i, 3000);
-    check("the production log has no fake-notifier OTP line", !logged.found);
-  }
-}
-
-async function otpDevTest() {
-  section("3b. OTP in development (code returned only to the demo client)");
-  const mobile = randomMobile();
-  const response = await api("/api/v1/otp", {
-    method: "POST",
-    ip: randomIp(),
-    body: { mobile },
-  });
-
-  check("POST /api/v1/otp answers 201", response.status === 201, `status=${response.status}`);
-  const devCode = response.json?.data?.devCode;
-  check("the response includes a 6-digit devCode", /^\d{6}$/.test(devCode ?? ""));
-
-  if (SERVER_LOG === "") {
-    note("SERVER_LOG not set; skipped the development log check");
-    return;
-  }
-  if (!/^\d{6}$/.test(devCode ?? "")) return;
-
-  const logged = await waitForLog(/\[fake-notifier\] OTP for \*+\d{4}\s*$/m);
-  check("the fake notifier logs only a masked number", logged.found);
-}
-
-// ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
@@ -718,8 +617,6 @@ async function main() {
   if (runAvailabilityLoad) await availabilityLoadTest();
   if (runConcurrency) await concurrencyTest();
   if (runEdges) await edgeTests();
-  if (runOtpProd) await otpProdTest();
-  if (runOtpDev) await otpDevTest();
 }
 
 try {

@@ -1,3 +1,4 @@
+import { LOGIN_PATTERN } from "@/lib/customer-account";
 import { can } from "./permissions";
 import type { StaffRole } from "./roles";
 import { firstSearchParam } from "./search-params";
@@ -106,6 +107,9 @@ export function planCustomerSearch(raw: string | null | undefined): CustomerSear
     return { kind: "all", query: "" };
   }
 
+  if (query.startsWith("@") && new RegExp(LOGIN_PATTERN).test(query.slice(1))) {
+    return { kind: "filter", query, filter: "login_id.eq." + query.slice(1).toLowerCase() };
+  }
   const term = toSearchTerm(query);
   const digits = mobileDigits(query);
   const clauses: string[] = [];

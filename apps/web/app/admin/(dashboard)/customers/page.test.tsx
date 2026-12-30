@@ -99,6 +99,7 @@ describe("Customers list page", () => {
         rows: [
           {
             id: CUSTOMER_ID,
+            loginId: "member_one",
             fullName: "Test Customer",
             mobileMasked: "+91 ••••• 3210",
             upcomingCount: 2,
@@ -133,6 +134,7 @@ describe("Customers list page", () => {
         rows: [
           {
             id: CUSTOMER_ID,
+            loginId: "member_one",
             fullName: "Priya",
             mobileMasked: "+91 ••••• 3210",
             upcomingCount: 0,

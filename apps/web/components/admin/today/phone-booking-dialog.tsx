@@ -49,7 +49,7 @@ function newIdempotencyKey(): string {
 }
 
 /**
- * Desk booking for an identified customer (phone or in person), with no OTP:
+ * Desk booking for an identified customer (phone or in person):
  * the staff member read the mobile back to the customer. The server recomputes
  * the price, duration and availability from the database and the exclusion
  * constraint still rejects a double booking.

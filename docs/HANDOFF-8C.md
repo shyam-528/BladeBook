@@ -1,6 +1,32 @@
 # HoneyGlow handoff · Phase 8C
 
-**29 December 2026 · Ready for local review.** The developer approved 8B. Review 8C before starting 8D. Keep hosting, live OTPs, payment collection and outbound customer messaging disabled.
+**30 December 2026 · Ready for local review.** The developer approved 8B. Review 8C before starting 8D. Keep hosting, payment collection and outbound customer messaging disabled.
+
+## Current checkpoint
+
+Customer OTP has been removed. A customer can sign in with a user ID and password or book as a guest. Existing checkouts need the [local migration step](#resume-on-another-computer) before running the updated app. Staff still sign in through the [admin portal](http://127.0.0.1:3000/admin/login).
+
+### Local demo cleanup
+
+On the office PC, the three seeded customers and their three appointments were removed along with the sample queue entry, waitlist entry and coupon. The three staff logins, 12 services, registered customer account, guest contact and both later confirmed bookings were preserved. The original 36 migrations remain applied.
+
+Git carries the application and migration files. The cleanup affected only the office database. Pulling this revision on a laptop leaves its records intact. A fresh full demo seed still creates the original sample records. Avoid resetting or reseeding a database with visits you want to keep.
+
+## Customer accounts
+
+Apply pending migrations to an existing checkout with `pnpm exec supabase migration up --local` after starting Docker and the local database. Migration 20261230090000 preserves existing rows and creates separate login identities. Never reset the demo. No new credentials are needed.
+
+Open [My bookings](http://127.0.0.1:3000/my-bookings) or the final booking step and choose **Create account**. Each person chooses a unique, case-insensitive user ID and a password of at least 10 characters. Use 4–24 English letters, digits or underscores for the ID and start with a letter. Several accounts can share a phone. The existing limit of two upcoming appointments per mobile still applies across those accounts. Search for an exact @user_id in Admin → Customers.
+
+Bookings made while signed in appear on that account across devices. Sign out on a shared device. The customer cookie lasts up to one hour. Guest bookings remain separate and require their original private links. There is no account recovery by phone or email. Save the user ID and password securely. Staff login is unchanged.
+
+## Guest booking update
+
+Confirm with a valid Indian mobile number. The number is unverified and grants no account access. The two optional opt-ins apply only to new contacts. Returning customers keep their settings. Keep live messaging off.
+
+Choose **Copy private link** before closing the tab. Anyone with it can manage that one visit. My bookings keeps up to 20 links in session storage. **Clear this tab** forgets them locally. Saved links remain valid. For a lost link contact the salon. Guests have no access to loyalty, referrals or account settings. Staff login is unchanged.
+
+No OTP provider is required. The former OTP and mobile sign-in routes are retired. Account authentication now uses `/api/v1/account`. Phone numbers alone never grant access to booking history. Private guest links stay separate from account history.
 
 ## Resume on another computer
 
@@ -10,17 +36,19 @@ Use the [BladeBook repository](https://github.com/shyam-528/BladeBook) on `main`
 git pull --ff-only origin main
 pnpm install --frozen-lockfile
 pnpm db:start
+pnpm exec supabase migration up --local
+pnpm exec supabase migration list --local
 ```
 
 For a new checkout, follow [fresh clone setup](HANDOFF.md#4-commands-from-a-fresh-clone). Keep local settings in the ignored `apps/web/.env.local`. Git carries code and seed scripts. Each computer keeps its own appointments, accounts and environment settings.
 
 | Local database | What to do before running `pnpm dev` |
 |---|---|
-| Existing 12-service demo | Start the app directly. |
+| Existing 12-service demo | Verify migration `20261230090000` appears as applied. Keep existing data. |
 | Older seeded demo with only Haircut and Beard trim | Run `pnpm db:seed:services` once. This adds missing services for demo Barber A while preserving appointments and existing prices. |
 | Empty local development database | Run `pnpm db:seed` once to load the full demo, including all 12 services. |
 
-Avoid resetting an existing database. This revision needs no schema migration.
+Run `pnpm dev` from the repository root. Open [the storefront](http://127.0.0.1:3000/) and [check readiness](http://127.0.0.1:3000/api/ready). Use the same hostname throughout sign-in and booking so the browser sends the account cookie.
 
 ## What to review
 
@@ -33,7 +61,9 @@ Avoid resetting an existing database. This revision needs no schema migration.
 
 ## Verification
 
-The final local build, lint, typecheck and 2,573 unit and component tests passed. The 17 gated database integration tests were skipped on this run. The compact booking change passed 25 focused browser checks. Earlier, all 12 services returned available slots in a read-only calendar check.
+Lint, type checking and the production build passed. The default suite passed 2,521 tests and skipped 18 gated tests. The new [account integration test](../apps/web/lib/server/__integration__/customer-account.test.ts) passed separately on a fresh disposable stack with 36 migrations. Two accounts sharing one mobile saw only their own visits. Cross-account cancellation was rejected and history persisted after signing back in. The 17 fake-clock tests were not rerun for this update.
+
+Mobile Chromium checks with simulated writes covered registration, sign-in, sign-out, guest confirmation, copying a private link and reopening it in another tab. After cleanup, the office server returned HTTP 200 for readiness, the booking page and the catalogue with 12 services.
 
 See [progress](PROGRESS.md) for the local test runs and [GitHub Actions](https://github.com/shyam-528/BladeBook/actions) for remote checks. Use a disposable Supabase project for integration and booking tests that create data. The existing demo is for local review.
 

@@ -1,3 +1,4 @@
+import { accountSession } from "@/lib/server/customer-account";
 import { rescheduleMyAppointment } from "@/lib/server/bookings";
 import { jsonError, jsonOk, sessionTokenFrom } from "@/lib/server/http";
 import { checkMeRequestLimit, clientIp } from "@/lib/server/rate-limit";
@@ -7,7 +8,7 @@ import { rescheduleBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  * POST /api/v1/me/appointments/[id]/reschedule
  *
  * Body: { startsAt, staffId? }. Authenticated by the customer session token
- * (`Authorization: Bearer <token>`), never by a manage token or OTP. The
+ * (`Authorization: Bearer <token>`), never by a manage token. The
  * appointment must belong to the signed-in customer; anything else is the same
  * 404 as an unknown id. Duration, buffer and price come from the server, and
  * the rules (free window, slot re-validation, exclusion-constraint race) are
@@ -15,7 +16,7 @@ import { rescheduleBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  const token = sessionTokenFrom(request);
+  const token = accountSession(request) ?? sessionTokenFrom(request);
 
   if (token === null) {
     return jsonError(401, "UNAUTHORIZED", "Sign in to change your booking.");
@@ -62,5 +63,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     );
   }
 
-  return jsonOk(result.data);
+  return jsonOk(result.data, 200, { "Cache-Control": "private, no-store" });
 }

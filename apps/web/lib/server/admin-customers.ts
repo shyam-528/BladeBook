@@ -45,6 +45,7 @@ export type CustomersActor = Pick<AdminStaffIdentity, "staffId" | "displayName" 
 
 export interface CustomerListRow {
   id: string;
+  loginId: string | null;
   fullName: string;
   /** Always masked; the raw mobile never reaches the list page. */
   mobileMasked: string;
@@ -113,6 +114,7 @@ export async function loadCustomersList(
     data: {
       rows: result.data.rows.map((row) => ({
         id: row.id,
+        loginId: row.loginId,
         fullName: row.fullName,
         mobileMasked: maskCustomerMobile(row.mobile),
         upcomingCount: row.upcomingCount,
@@ -148,6 +150,7 @@ export interface CustomerConsentState {
 
 export interface CustomerDetail {
   id: string;
+  loginId: string | null;
   fullName: string;
   mobileMasked: string;
   notes: string | null;
@@ -207,6 +210,7 @@ export async function loadCustomerDetail(
     status: "ok",
     data: {
       id: row.id,
+      loginId: row.loginId,
       fullName: row.fullName,
       mobileMasked: maskCustomerMobile(row.mobile),
       notes: row.notes,

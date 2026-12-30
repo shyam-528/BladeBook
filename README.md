@@ -144,7 +144,7 @@ prints `PASS` for every check and ends with `ROLLBACK`.
 `tests/phase3-acceptance/run.mjs` repeats the Phase 3 acceptance checks against
 the real local stack, with no mocks: 50 simultaneous holds for one slot must
 produce exactly one booking, the edge cases (lunch break, weekly off, holiday,
-buffer, closing time) and the OTP dev/prod rule. It needs the Supabase stack and
+buffer, closing time). It needs the Supabase stack and
 a production build of the app:
 
 ```powershell
@@ -162,12 +162,10 @@ $env:PORT = "3100"
 pnpm start *> prod-server.log
 
 $env:BASE_URL = "http://localhost:3100"
-$env:SERVER_LOG = "prod-server.log"   # optional; enables the OTP log checks
-node tests/phase3-acceptance/run.mjs   # or: --concurrency, --edges, --otp-prod
+node tests/phase3-acceptance/run.mjs   # or: --concurrency, --edges
 ```
 
-`--otp-dev` runs the development OTP check instead and needs a dev server
-(`pnpm dev`, `NODE_ENV=development`) on another port. The script cleans up its
+The script cleans up its
 own holds, holiday row and rate-limit rows.
 
 ## Environment variables

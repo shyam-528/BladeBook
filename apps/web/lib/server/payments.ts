@@ -317,9 +317,7 @@ async function initiateForRow(
         };
       }
 
-      const samePurpose = existingRows.data.filter(
-        (row) => row.purpose === input.decision.purpose,
-      );
+      const samePurpose = existingRows.data.filter((row) => row.purpose === input.decision.purpose);
       const attempt = samePurpose.length + 1;
       const baseKey = `booking:${input.appointment.id}:${input.decision.purpose}`;
       const idempotencyKey = attempt === 1 ? baseKey : `${baseKey}:r${attempt}`;
@@ -344,10 +342,7 @@ async function initiateForRow(
           amountPaise: input.decision.amountPaise,
           purpose: input.decision.purpose,
           idempotencyKey,
-          description:
-            input.decision.purpose === "deposit"
-              ? "Booking deposit"
-              : "Booking payment",
+          description: input.decision.purpose === "deposit" ? "Booking deposit" : "Booking payment",
           customer: {
             name: input.customer.fullName,
             mobile: input.customer.mobile,
@@ -384,7 +379,10 @@ async function initiateForRow(
 
       return {
         status: "ok",
-        data: { ...toSummary(inserted.data.payment, input.expiresAt), created: inserted.data.inserted },
+        data: {
+          ...toSummary(inserted.data.payment, input.expiresAt),
+          created: inserted.data.inserted,
+        },
       };
     },
   );
@@ -421,13 +419,13 @@ export async function resumePaymentForAppointment(
 
 export interface StartPaymentInput {
   appointment: AppointmentRecord;
-  /** The OTP-verified customer of this hold. */
+  /** The booking customer of this hold. */
   customer: CustomerDetails;
   now: Date;
 }
 
 /**
- * Called by confirm after the OTP verified the customer.
+ * Called by confirm after matching the customer.
  *
  * Returns null when no payment is due (the default "pay at shop"): confirm
  * then confirms the booking as before. Otherwise it extends the hold to the
@@ -492,9 +490,7 @@ export async function startPaymentForHeldAppointment(
     now,
   });
 
-  return initiated.status === "error"
-    ? initiated
-    : { status: "ok", data: initiated.data };
+  return initiated.status === "error" ? initiated : { status: "ok", data: initiated.data };
 }
 
 export interface InitiatePaymentRequest {
@@ -559,7 +555,7 @@ export async function initiatePaymentForAppointment(
     return internalError();
   }
 
-  // An anonymous hold has not passed OTP yet; it can never start a payment.
+  // An anonymous hold has no customer yet; it can never start a payment.
   if (customer.data.mobile === "0000000000") {
     return {
       status: "error",
@@ -815,12 +811,7 @@ export interface PaymentSettlementInput {
 }
 
 export type PaymentSettlementOutcome =
-  | "confirmed"
-  | "already_settled"
-  | "refunded"
-  | "refund_pending"
-  | "ignored"
-  | "failed";
+  "confirmed" | "already_settled" | "refunded" | "refund_pending" | "ignored" | "failed";
 
 export interface PaymentSettlementResult {
   outcome: PaymentSettlementOutcome;
@@ -945,12 +936,7 @@ export async function settlePaymentSuccess(
 
   // The slot is gone (expired hold taken by someone else, cancelled, ...):
   // refund automatically and offer other times (docs/SPEC.md §6).
-  return refundAndOfferAlternatives(
-    settled,
-    appointment,
-    input.now,
-    "slot_taken_after_payment",
-  );
+  return refundAndOfferAlternatives(settled, appointment, input.now, "slot_taken_after_payment");
 }
 
 async function refundAndOfferAlternatives(
@@ -1368,10 +1354,7 @@ export async function refundForCancellation(
  * already stored by then when the failure came after it; the same idempotency
  * key retries it.
  */
-function withRefundContext<T>(
-  result: ServiceResult<T>,
-  payment: PaymentRecord,
-): ServiceResult<T> {
+function withRefundContext<T>(result: ServiceResult<T>, payment: PaymentRecord): ServiceResult<T> {
   if (result.status === "ok") {
     return result;
   }

@@ -1,7 +1,6 @@
 import { connection } from "next/server";
 import { getBookingSettings } from "@/lib/data/booking";
 import { getPublishedServices } from "@/lib/data/catalogue";
-import { otpDeliveryAvailable } from "@/lib/integrations/notifier";
 import { getStaffCatalogue } from "@/lib/server/catalogue";
 
 // Check both the privileged settings read and anonymous catalogue visibility.
@@ -15,12 +14,7 @@ export async function GET() {
       getPublishedServices(),
       getStaffCatalogue(),
     ]);
-    if (
-      otpDeliveryAvailable() &&
-      settings.status === "ok" &&
-      services.status === "ok" &&
-      staff.status === "ok"
-    ) {
+    if (settings.status === "ok" && services.status === "ok" && staff.status === "ok") {
       const published = new Set(services.data.map(({ id }) => id));
       ready = staff.data.staff.some(({ serviceIds }) => serviceIds.some((id) => published.has(id)));
     }

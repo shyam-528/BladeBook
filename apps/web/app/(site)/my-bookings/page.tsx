@@ -11,12 +11,6 @@ export const metadata: Metadata = pageMetadata({
   path: "/my-bookings",
 });
 
-/**
- * My bookings (docs/SPEC.md §9): sign in with the mobile number, then see
- * upcoming and past visits, reschedule or cancel, and manage message
- * preferences. Everything after sign-in is fetched by the client from
- * /api/v1/me, authenticated by the short-lived session token.
- */
 export default function MyBookingsPage() {
   return (
     <main

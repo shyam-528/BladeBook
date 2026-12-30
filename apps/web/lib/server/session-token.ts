@@ -23,7 +23,7 @@ import { isUuid } from "@/lib/server/validation";
 
 export const SESSION_TOKEN_VERSION = "v1";
 export const SESSION_TOKEN_AUDIENCE = "customer_session";
-/** Short-lived by design: the UI asks for a code again when it expires. */
+/** Short-lived by design: the user signs in again when it expires. */
 export const SESSION_TOKEN_TTL_MINUTES = 60;
 
 /** Longest token accepted from a client, before any parsing work. */

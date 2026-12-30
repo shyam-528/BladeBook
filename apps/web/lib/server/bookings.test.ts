@@ -18,7 +18,7 @@ const data = vi.hoisted(() => ({
   listAppointmentServices: vi.fn(),
   findCustomerByMobile: vi.fn(),
   findCustomerById: vi.fn(),
-  createCustomer: vi.fn(),
+  createGuestCustomer: vi.fn(),
   confirmAppointmentWithConfirmation: vi.fn(),
   upsertConsent: vi.fn(),
   findStaffName: vi.fn(),
@@ -53,10 +53,6 @@ const queueData = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/data/queue", () => queueData);
-
-const otp = vi.hoisted(() => ({ checkOtpCode: vi.fn(), consumeOtpCode: vi.fn() }));
-
-vi.mock("@/lib/server/otp", () => otp);
 
 const session = vi.hoisted(() => ({ requireSession: vi.fn() }));
 
@@ -145,7 +141,6 @@ const VALID: ConfirmBookingRequest = {
   holdId: HOLD_ID,
   manageToken: TOKEN,
   mobile: "9876543210",
-  otpCode: "123456",
   fullName: "Test Customer",
   consent: { bookingMessages: true, marketingMessages: false },
 };
@@ -196,7 +191,10 @@ beforeEach(() => {
     status: "ok",
     data: { id: CUSTOMER_ID, fullName: "Test Customer", mobile: "+919876543210" },
   });
-  data.createCustomer.mockResolvedValue({ status: "ok", data: CUSTOMER_ID });
+  data.createGuestCustomer.mockResolvedValue({
+    status: "ok",
+    data: { id: CUSTOMER_ID, created: true },
+  });
   data.confirmAppointmentWithConfirmation.mockResolvedValue({ status: "ok", data: true });
   data.upsertConsent.mockResolvedValue({ status: "ok", data: true });
   data.findStaffName.mockResolvedValue({ status: "ok", data: "Barber A" });
@@ -211,8 +209,6 @@ beforeEach(() => {
   queueData.expireStaleWaitlistOffers.mockResolvedValue({ status: "ok", data: 0 });
   queueData.listWaitlistCandidates.mockResolvedValue({ status: "ok", data: [] });
   queueData.markWaitlistOffered.mockResolvedValue({ status: "ok", data: true });
-  otp.checkOtpCode.mockResolvedValue({ status: "ok", data: { otpId: "otp-1", maxAttempts: 5 } });
-  otp.consumeOtpCode.mockResolvedValue(true);
   session.requireSession.mockResolvedValue({
     status: "ok",
     data: {
@@ -298,7 +294,7 @@ describe("confirmBooking", () => {
     );
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
   });
-  it("confirms a live hold, records consents and consumes the OTP", async () => {
+  it("confirms a live hold, records consents", async () => {
     data.findAppointmentById
       .mockResolvedValueOnce({ status: "ok", data: appointment() })
       .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
@@ -311,9 +307,7 @@ describe("confirmBooking", () => {
         customerId: CUSTOMER_ID,
         nowIso: NOW.toISOString(),
         manageUrl: expect.stringContaining("/my-bookings"),
-        calendarLine: expect.stringContaining(
-          `/api/v1/bookings/${HOLD_ID}/calendar.ics?token=${TOKEN}`,
-        ),
+        calendarLine: "",
       }),
     );
     expect(data.upsertConsent).toHaveBeenCalledWith(
@@ -322,7 +316,6 @@ describe("confirmBooking", () => {
     expect(data.upsertConsent).toHaveBeenCalledWith(
       expect.objectContaining({ type: "marketing_messages", granted: false }),
     );
-    expect(otp.consumeOtpCode).toHaveBeenCalledWith("otp-1", 5, NOW);
     expect(booking).toMatchObject({
       id: HOLD_ID,
       status: "confirmed",
@@ -336,7 +329,7 @@ describe("confirmBooking", () => {
     expect(automation.enqueueBookingConfirmation).not.toHaveBeenCalled();
   });
 
-  it("answers 500 and consumes no OTP when the transactional confirm fails", async () => {
+  it("answers 500 when the transactional confirm fails", async () => {
     data.confirmAppointmentWithConfirmation.mockResolvedValue({ status: "error" });
 
     const result = await confirmBooking(VALID, NOW);
@@ -344,8 +337,7 @@ describe("confirmBooking", () => {
     expect(result.status === "error" ? result.error.code : null).toBe("INTERNAL_ERROR");
     expect(result.status === "error" ? result.error.status : null).toBe(500);
     // The booking transaction rolled back in the database; here the service
-    // contract is that nothing after it runs: no OTP consumption, no enqueue.
-    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
+    // contract is that nothing after it runs: no enqueue.
     expect(automation.enqueueBookingConfirmation).not.toHaveBeenCalled();
   });
 
@@ -358,7 +350,7 @@ describe("confirmBooking", () => {
     );
   });
 
-  it("re-checks an expired hold before the OTP and answers 409 with alternatives", async () => {
+  it("re-checks an expired hold and answers 409 with alternatives", async () => {
     data.findAppointmentById.mockResolvedValue({
       status: "ok",
       data: appointment({ holdExpiresAt: "2026-12-13T23:59:00.000Z" }),
@@ -375,11 +367,10 @@ describe("confirmBooking", () => {
     }
 
     expect(data.expireHoldRow).toHaveBeenCalledWith(HOLD_ID);
-    expect(otp.checkOtpCode).not.toHaveBeenCalled();
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
   });
 
-  it("returns an already-confirmed booking unchanged on retry, without a second OTP", async () => {
+  it("returns an already-confirmed booking unchanged on retry", async () => {
     data.findAppointmentById.mockResolvedValue({
       status: "ok",
       data: appointment({ status: "confirmed" }),
@@ -388,8 +379,9 @@ describe("confirmBooking", () => {
     const booking = ok(await confirmBooking(VALID, NOW));
 
     expect(booking.manageToken).toBe(TOKEN);
-    expect(otp.checkOtpCode).not.toHaveBeenCalled();
-    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
+    expect(automation.enqueueBookingConfirmation).toHaveBeenCalledWith(
+      expect.not.objectContaining({ manageToken: TOKEN }),
+    );
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
   });
 
@@ -398,32 +390,37 @@ describe("confirmBooking", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("HOLD_NOT_FOUND");
     expect(result.status === "error" ? result.error.status : null).toBe(404);
-    expect(otp.checkOtpCode).not.toHaveBeenCalled();
   });
 
   it("still succeeds when a concurrent confirm won the claim", async () => {
     data.confirmAppointmentWithConfirmation.mockResolvedValue({ status: "ok", data: false });
     data.findAppointmentById
       .mockResolvedValueOnce({ status: "ok", data: appointment() })
-      .mockResolvedValue({ status: "ok", data: appointment({ status: "confirmed" }) });
+      .mockResolvedValue({
+        status: "ok",
+        data: appointment({ status: "confirmed", customerId: CUSTOMER_ID }),
+      });
 
     const booking = ok(await confirmBooking(VALID, NOW));
 
     expect(booking.status).toBe("confirmed");
-    expect(otp.consumeOtpCode).toHaveBeenCalledTimes(1);
   });
 
-  it("propagates an OTP failure and confirms nothing", async () => {
-    otp.checkOtpCode.mockResolvedValue({
-      status: "error",
-      error: { code: "OTP_INVALID", message: "That code is not correct.", status: 401 },
-    });
-
-    const result = await confirmBooking(VALID, NOW);
-
-    expect(result.status === "error" ? result.error.code : null).toBe("OTP_INVALID");
-    expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
-    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
+  it("books for the verified customer and never matches a shared mobile to another profile", async () => {
+    data.findAppointmentById
+      .mockResolvedValueOnce({ status: "ok", data: appointment() })
+      .mockResolvedValue({
+        status: "ok",
+        data: appointment({ status: "confirmed", customerId: CUSTOMER_ID }),
+      });
+    const account = { id: CUSTOMER_ID, fullName: "Account customer", mobile: "+919876543210" };
+    const confirmed = ok(await confirmBooking({ ...VALID, account }, NOW));
+    expect(confirmed.status).toBe("confirmed");
+    expect(data.findCustomerByMobile).not.toHaveBeenCalled();
+    expect(data.createGuestCustomer).not.toHaveBeenCalled();
+    expect(data.confirmAppointmentWithConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: account.id }),
+    );
   });
 
   it("reuses an existing customer for the mobile", async () => {
@@ -432,15 +429,25 @@ describe("confirmBooking", () => {
       data: { id: CUSTOMER_ID, fullName: "Existing Customer" },
     });
 
-    await confirmBooking(VALID, NOW);
+    const confirmed = ok(await confirmBooking(VALID, NOW));
+    expect(confirmed).not.toHaveProperty("customer");
+    expect(data.upsertConsent).not.toHaveBeenCalled();
+    expect(data.createGuestCustomer).not.toHaveBeenCalled();
+  });
 
-    expect(data.createCustomer).not.toHaveBeenCalled();
+  it("preserves consent when a concurrent request inserted the number first", async () => {
+    data.createGuestCustomer.mockResolvedValue({
+      status: "ok",
+      data: { id: CUSTOMER_ID, created: false },
+    });
+    expect((await confirmBooking(VALID, NOW)).status).toBe("ok");
+    expect(data.upsertConsent).not.toHaveBeenCalled();
   });
 
   it("creates the customer when the mobile is new", async () => {
     await confirmBooking(VALID, NOW);
 
-    expect(data.createCustomer).toHaveBeenCalledWith({
+    expect(data.createGuestCustomer).toHaveBeenCalledWith({
       fullName: "Test Customer",
       mobile: "+919876543210",
     });
@@ -473,7 +480,6 @@ describe("confirmBooking", () => {
     }
 
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
-    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
   });
 
   it("allows the booking that exactly reaches the limit", async () => {
@@ -516,7 +522,11 @@ describe("confirmBooking", () => {
   it("looks the limit up for the verified mobile customer", async () => {
     await confirmBooking(VALID, NOW);
 
-    expect(data.listUpcomingAppointments).toHaveBeenCalledWith(CUSTOMER_ID, NOW.toISOString());
+    expect(data.listUpcomingAppointments).toHaveBeenCalledWith(
+      CUSTOMER_ID,
+      NOW.toISOString(),
+      "+919876543210",
+    );
     expect(data.confirmAppointmentWithConfirmation).toHaveBeenCalledWith(
       expect.objectContaining({
         appointmentId: HOLD_ID,
@@ -576,7 +586,6 @@ describe("confirmBooking", () => {
     const booking = ok(await confirmBooking(VALID, NOW));
 
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
-    expect(otp.consumeOtpCode).toHaveBeenCalledWith("otp-1", 5, NOW);
     expect(booking.status).toBe("held");
     expect(booking.payment).toEqual(PAYMENT);
     expect(payments.startPaymentForHeldAppointment).toHaveBeenCalledWith({
@@ -598,18 +607,17 @@ describe("confirmBooking", () => {
     expect(booking.payment).toBeUndefined();
   });
 
-  it("returns the pending payment on retry without checking a second OTP", async () => {
+  it("returns the pending payment on retry", async () => {
     payments.resumePaymentForAppointment.mockResolvedValue({ status: "ok", data: PAYMENT });
 
     const booking = ok(await confirmBooking(VALID, NOW));
 
-    expect(otp.checkOtpCode).not.toHaveBeenCalled();
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
     expect(booking.status).toBe("held");
     expect(booking.payment).toEqual(PAYMENT);
   });
 
-  it("propagates a payment failure and leaves the OTP usable", async () => {
+  it("propagates a payment failure", async () => {
     payments.startPaymentForHeldAppointment.mockResolvedValue({
       status: "error",
       error: {
@@ -623,7 +631,6 @@ describe("confirmBooking", () => {
 
     expect(result.status === "error" ? result.error.code : null).toBe("PAYMENT_UNAVAILABLE");
     expect(data.confirmAppointmentWithConfirmation).not.toHaveBeenCalled();
-    expect(otp.consumeOtpCode).not.toHaveBeenCalled();
   });
 });
 
@@ -631,7 +638,8 @@ describe("getBooking", () => {
   it("returns the booking when the manage token matches", async () => {
     const booking = ok(await getBooking(HOLD_ID, TOKEN));
 
-    expect(booking).toMatchObject({ id: HOLD_ID, customer: { mobile: "+919876543210" } });
+    expect(booking).toMatchObject({ id: HOLD_ID });
+    expect(booking).not.toHaveProperty("customer");
     expect(booking).not.toHaveProperty("manageToken");
   });
 

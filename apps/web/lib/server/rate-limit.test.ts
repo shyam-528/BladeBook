@@ -6,7 +6,7 @@ const data = vi.hoisted(() => ({
   getSecuritySettings: vi.fn(),
 }));
 
-vi.mock("@/lib/data/otp", () => data);
+vi.mock("@/lib/data/rate-limit", () => data);
 
 import {
   ADMIN_LOGIN_EMAIL_ACTION,

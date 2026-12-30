@@ -162,6 +162,11 @@ export default async function AdminCustomersPage({ searchParams }: PageProps<"/a
                     <h2 className="font-heading text-h3 break-words text-foreground">
                       {customer.fullName}
                     </h2>
+                    {customer.loginId && (
+                      <p className="break-all font-mono text-small text-muted-foreground">
+                        @{customer.loginId}
+                      </p>
+                    )}
                     <p className="text-small text-muted-foreground">
                       {t("admin.customers.list.mobile", { mobile: customer.mobileMasked })}
                     </p>

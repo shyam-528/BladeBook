@@ -808,7 +808,7 @@ export async function expireHoldRow(id: string): Promise<DataResult<boolean>> {
 
 /**
  * The placeholder customer for anonymous holds. T3 replaces it with the
- * OTP-verified customer; a single sentinel row avoids junk customer rows.
+ * booking customer; a single sentinel row avoids junk customer rows.
  * Handles the race where two requests create it at once.
  */
 export async function ensureGuestCustomer(): Promise<DataResult<string>> {
@@ -1041,6 +1041,7 @@ export async function findCustomerByMobile(
       .from("customers")
       .select("id, full_name")
       .eq("mobile", mobile)
+      .is("login_id", null)
       .maybeSingle();
 
     if (error) {
@@ -1092,6 +1093,7 @@ export async function findConfirmedBookingForCustomerAt(
       .from("customers")
       .select("id, full_name, mobile")
       .eq("mobile", mobile)
+      .is("login_id", null)
       .maybeSingle();
 
     if (customer.error) {
@@ -1184,13 +1186,22 @@ export async function findCustomerById(id: string): Promise<DataResult<CustomerD
 }
 
 /**
- * Creates the OTP-verified customer. A unique-mobile race is resolved by
+ * Creates the booking customer. A unique-mobile race is resolved by
  * reading the row the other request created.
  */
 export async function createCustomer(input: {
   fullName: string;
   mobile: string;
 }): Promise<DataResult<string>> {
+  const result = await createGuestCustomer(input);
+  return result.status === "ok" ? ok(result.data.id) : FAILED;
+}
+
+/** Only the request that inserted this customer can set initial preferences. */
+export async function createGuestCustomer(input: {
+  fullName: string;
+  mobile: string;
+}): Promise<DataResult<{ id: string; created: boolean }>> {
   const admin = getSupabaseAdminClient();
 
   if (!admin) {
@@ -1205,7 +1216,7 @@ export async function createCustomer(input: {
       .single();
 
     if (!created.error) {
-      return ok((created.data as { id: string }).id);
+      return ok({ id: (created.data as { id: string }).id, created: true });
     }
 
     if (created.error.code === "23505") {
@@ -1213,10 +1224,11 @@ export async function createCustomer(input: {
         .from("customers")
         .select("id")
         .eq("mobile", input.mobile)
+        .is("login_id", null)
         .maybeSingle();
 
       if (!again.error && again.data) {
-        return ok((again.data as { id: string }).id);
+        return ok({ id: (again.data as { id: string }).id, created: false });
       }
     }
 
@@ -1331,7 +1343,7 @@ export async function confirmAppointmentWithConfirmation(
 // ---------------------------------------------------------------------------
 
 /**
- * Points a held appointment at the OTP-verified customer without confirming it.
+ * Points a held appointment at the booking customer without confirming it.
  * Used when a payment is due: the row stays `held` (still blocking the chair)
  * until the verified webhook confirms the payment.
  */
@@ -1847,6 +1859,7 @@ type UpcomingRow = {
 export async function listUpcomingAppointments(
   customerId: string,
   sinceIso: string,
+  contactMobile?: string,
 ): Promise<DataResult<UpcomingAppointmentRecord[]>> {
   const admin = getSupabaseAdminClient();
 
@@ -1855,10 +1868,15 @@ export async function listUpcomingAppointments(
   }
 
   try {
-    const { data, error } = await admin
+    // The upcoming limit applies across contacts sharing a mobile. History stays scoped to one ID.
+    const query = admin
       .from("appointments")
-      .select("id, status, starts_at, hold_expires_at")
-      .eq("customer_id", customerId)
+      .select("id, status, starts_at, hold_expires_at, customers!inner(mobile)");
+    const { data, error } = await (
+      contactMobile
+        ? query.eq("customers.mobile", contactMobile)
+        : query.eq("customer_id", customerId)
+    )
       .in("status", [...UPCOMING_BOOKING_STATUSES])
       .gte("starts_at", sinceIso)
       .order("starts_at", { ascending: true });

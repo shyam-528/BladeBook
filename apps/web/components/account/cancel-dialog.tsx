@@ -13,14 +13,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { accountHeaders } from "@/lib/customer-account";
 import { apiPost, bearer, isUnauthorized } from "@/lib/api-client";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
 import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
-import type { MyAppointment } from "@/lib/server/me";
+import type { GuestAppointment as MyAppointment } from "@/lib/guest-bookings";
 
 export interface CancelDialogProps {
   appointment: MyAppointment;
-  token: string;
+  token: string | null;
+  username?: string;
   timeZone: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -46,6 +48,7 @@ interface CancelResponse {
 export function CancelDialog({
   appointment,
   token,
+  username,
   timeZone,
   open,
   onOpenChange,
@@ -62,9 +65,9 @@ export function CancelDialog({
     setSubmitting(true);
     setError(null);
     const result = await apiPost<CancelResponse>(
-      `/api/v1/me/appointments/${appointment.id}/cancel`,
+      `/api/v1/${token ? "bookings" : "me/appointments"}/${appointment.id}/cancel`,
       {},
-      { headers: bearer(token) },
+      { headers: token ? bearer(token) : accountHeaders(username ?? "") },
     );
     setSubmitting(false);
 

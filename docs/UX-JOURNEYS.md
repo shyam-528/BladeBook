@@ -52,9 +52,9 @@ Proposed route names are design suggestions; the API surface in SPEC §11 is the
 | 3.5 | Contact and policies | `/contact`, `/policies/[slug]` | 2 | public | §9 Pages |
 | 4.1 | Book, step 1: service | `/book` | 3 | public | §6, §9 |
 | 4.2 | Book, step 2: barber, time, hold | `/book` | 3 | public | §6, §9 |
-| 4.3 | Book, step 3: OTP, summary, consent, payment | `/book` | 3 | public | §6, §9 |
-| 4.4 | Booking confirmed | `/book/confirmed/[token]` | 3 | customer | §6 |
-| 5.1 | My bookings | `/account` | 3 | customer | §9 Pages |
+| 4.3 | Book, step 3: contact details, summary, consent, payment | `/book` | 3 | public | §6, §9 |
+| 4.4 | Booking confirmed | `/book` | 3 | customer | §6 |
+| 5.1 | My bookings | `/my-bookings` | 3 | customer | §9 Pages |
 | 5.2 | Queue and shop display | `/queue`, `/queue/display` | 3 | customer, shop screen | §6, §9 |
 | 5.3 | Reschedule and cancel dialogs | within `/account` | 3 | customer | §6 |
 | 6.1 | Admin shell, Today | `/admin` | 6 | owner, receptionist, barber | §10 |
@@ -213,7 +213,7 @@ than English, wants a haircut and maybe a beard trim, and books while outside th
 | 3 | Choose path | Taps **Book a slot** or **Join walk-in queue** | Home | Both paths are visible in the hero. |
 | 4 | Book, step 1 | Picks one or more services | 4.1 | Server returns price and total duration. |
 | 5 | Book, step 2 | Picks "any available" or a barber, a date and a time | 4.2 | Server generates slots, creates a 5-minute hold, returns the hold expiry. |
-| 6 | Book, step 3 | Enters mobile, verifies OTP, checks the summary, chooses reminder and marketing consent, chooses payment | 4.3 | Server owns the price, hold, deposit rule and booking creation. |
+| 6 | Book, step 3 | Enters mobile, checks the summary, chooses reminder and marketing consent, chooses payment | 4.3 | Server owns the price, hold, deposit rule and booking creation. |
 | 7 | Confirm | Sees the confirmation and saves the manage link | 4.4 | A booking confirmation message is sent only if the customer opted in. |
 | 8 | Remember | Gets a day-before and a 2-hour reminder, with manage buttons | WhatsApp / My bookings | A2, A3, A4. Skipped if not opted in or if booked later than the reminder. |
 | 9 | Arrive | Checks in at the counter, or watches the queue | Queue / admin Today | Check-in moves the status. Queue estimate uses real service durations. |
@@ -225,7 +225,7 @@ than English, wants a haircut and maybe a beard trim, and books while outside th
 
 - Not knowing the price, the wait or whether the shop is open (Tuesday).
 - Being double-booked or arriving to a taken chair.
-- An OTP screen that loses the slot or the form on error.
+- A confirmation screen that loses the slot or the form on error.
 - No confirmation, or reminders arriving after the appointment.
 - Being pushed marketing messages after a booking.
 - Having to create an account or remember a password.
@@ -233,7 +233,7 @@ than English, wants a haircut and maybe a beard trim, and books while outside th
 **Success state:** the customer arrives to a reserved chair, pays the expected price, gets the
 service, and can rebook in a few taps. No call was needed and no slot was double-booked.
 
-**Moments that must not fail:** hold creation, OTP verification, confirm, payment webhook, and the
+**Moments that must not fail:** hold creation, confirm, payment webhook, and the
 manage link. Each needs an explicit error and recovery path in §4.5.
 
 ### 2.2 Barber journey
@@ -486,8 +486,7 @@ right; policy bodies max 720 px.
 ### 4.0 Flow model
 
 - Three steps, matching SPEC §9: **1 Service → 2 Time → 3 Confirm**.
-- No account or password. The mobile number plus OTP is the identity for this booking and for the
-  manage link later.
+- Account sign-in is optional. A mobile number is for contact only. A private link grants access to one appointment.
 - Entry points: Home **Book a slot** (no preselection), Services **Book** (service preselected),
   Home **Choose a time** (service, optional barber and date), and a WhatsApp bot link (A11).
 - The URL may carry step and preselection, but never price, duration or availability. Those come
@@ -601,7 +600,7 @@ No times left today.
   disabled; slots refresh; "Pick a time again to continue."
 - **Hold limit:** if the server refuses a new hold (rate limit), explain and offer waitlist.
 
-### 4.3 Book, step 3: OTP, summary, consent, payment
+### 4.3 Book, step 3: contact details, summary, consent, payment
 
 One scrollable screen, three visual groups. The step indicator stays at ③.
 
@@ -613,11 +612,7 @@ Step 3 of 3 · Confirm
 ⏱ Held 03:41 · expires [SERVER]
 ──────────────────────────────────────────────────────────
 Mobile number
-[+91] [ ______________ ]                [ Send OTP ]
-──────────────────────────────────────────────────────────
-OTP
-[ _ ][ _ ][ _ ][ _ ][ _ ][ _ ]        Resend 0:24
-[ Verify ]
+[+91] [ ______________ ]
 ──────────────────────────────────────────────────────────
 Summary
 Haircut + Beard trim
@@ -634,16 +629,11 @@ Payment
 (•) Pay at shop
 ( ) Pay ₹100 deposit now        ← only when required
 ──────────────────────────────────────────────────────────
-[ Confirm booking ]             ← disabled until OTP verified
+[ Confirm booking ]             ← disabled until mobile is valid
 ```
 
 - Mobile field: `type="tel"`, `autocomplete="tel-national"`, 16 px text, +91 fixed, accepts 10
-  digits. Send OTP shows a spinner inline, then the OTP group.
-- OTP: six single boxes (or one 6-digit input styled as boxes), `inputmode="numeric"`,
-  `autocomplete="one-time-code"`, paste supported, auto-advance, backspace moves back. Resend has a
-  30-second cooldown and a rate limit message. Errors are inline and specific: wrong code,
-  expired code, too many attempts, wait before resending.
-- After verification the number is shown as `+91 ••••• ••••• ✓ Change`.
+  digits.
 - Summary values are server values, including the assigned barber, date/time in Asia/Kolkata,
   duration, price and deposit. A policy line links to cancellation/refund.
 - Consent: two separate checkboxes, both unticked. Marketing is never bundled with booking
@@ -652,7 +642,7 @@ Payment
 - Payment: pay at shop is the default. If the deposit is required, the deposit option is shown
   with the reason ("A ₹100 deposit is required after 2 no-shows in 90 days"), and the booking is
   not confirmed until the deposit is paid and the webhook confirms it.
-- Confirm is disabled until OTP is verified and, when required, the deposit is paid. It shows an
+- Confirm is disabled until the mobile is valid and, when required, the deposit is paid. It shows an
   inline spinner while creating the booking.
 
 **Payment pending (after Razorpay returns):**
@@ -670,18 +660,17 @@ screen offers other times (SPEC §6).
 
 **States**
 
-- **Loading:** OTP send/verify and confirm buttons have inline busy states; the summary keeps its
+- **Loading:** The confirm button has inline busy states; the summary keeps its
   last server values.
-- **Empty:** if the hold expired before OTP verification, the summary is shown read-only with
+- **Empty:** if the hold expired before confirmation, the summary is shown read-only with
   "Your hold expired. Pick a time again." and a button back to step 2.
-- **Error, OTP:** invalid, expired, too many attempts, rate-limited resend. The phone number is
-  kept.
+- **Error, mobile** Show an inline validation message and keep the phone number.
 - **Error, booking:** slot taken → offer times; upcoming limit reached (2 per mobile) → link to
   My bookings; shop closed → call; network lost → "Check your connection" with retry, no double
   booking thanks to the idempotency key.
 - **Error, payment:** failed, cancelled, pending too long → "Payment not confirmed. Try again or
   call 95383 29732." The booking is not confirmed and no slot is shown as paid.
-- **Permission/validation:** missing phone, invalid OTP format, deposit required but not paid.
+- **Permission/validation:** missing phone, invalid mobile format, deposit required but not paid.
 
 ### 4.4 Booking confirmed
 
@@ -691,18 +680,11 @@ screen offers other times (SPEC §6).
 Code: [SERVER]
 [day, date] · [time] · Barber A
 Haircut + Beard trim · [SERVER price]
-[ Add to calendar ]      [ Directions ]
-[ Manage booking ]                ← secret link
-WhatsApp updates: on / off
-[ Book another ]     [ Back to home ]
+[ Manage booking ]    [ Copy private link ]
+[ Book another ]      [ Back to home ]
 ```
 
-- This page is reachable only with an unguessable token; it must not leak other bookings.
-- The manage link is also sent in the WhatsApp message when consented. It can be copied.
-- "Add to calendar" downloads an `.ics` file.
-- If the customer did not consent, the page says "Save this link to manage your booking. We won't message you."
-- **States:** loading (verifying the token), error "This link is invalid or has expired" with a
-  path to request a new OTP link, and a cancelled/expired booking variant that offers rebook.
+Save the private link before closing the tab. Anyone with the link can change or cancel that visit. Guest booking messages omit private links and tokenized calendar URLs. If copying is blocked, select and copy the link manually.
 
 ### 4.5 Error and recovery matrix
 
@@ -711,8 +693,7 @@ WhatsApp updates: on / off
 | Availability request fails | Step 2 | Inline error, no stale slots marked bookable | **Retry** |
 | Slot taken before hold | Step 2 | "That time was just taken." | Refreshed slots |
 | Hold expires | Steps 2–3 | Text and icon, Continue disabled | Pick a time again |
-| OTP wrong | Step 3 | Inline field error | Retry |
-| OTP expired or too many attempts | Step 3 | Specific message | Resend after cooldown / wait |
+| Invalid mobile | Step 3 | Inline field error | Check the number |
 | Payment fails or is cancelled | Step 3 | "Payment not confirmed." | Retry or call |
 | Payment succeeds but slot is gone | Step 3 | "That time was taken. We refunded your payment." | Other times |
 | Duplicate confirm (double tap, retry) | Step 3 | Same confirmation | Idempotency key |
@@ -726,60 +707,13 @@ WhatsApp updates: on / off
 
 ### 5.1 My bookings
 
-**Purpose:** see upcoming and past visits, reschedule or cancel, check loyalty and message
-preferences, and export or delete personal data. No password: mobile plus OTP.
+Sign in with a user ID and password for account history. Create an account from My bookings or the confirmation form. Shared phone numbers do not combine histories. For guest bookings, see the visits saved in this tab. Open the private link for another appointment, including on a different device. The browser removes the link fragment from the address bar after reading it.
 
-```
-── My bookings · 360 px ───────────────────────────────
-HoneyGlow         My bookings                     ☰
-──────────────────────────────────────────────────────────
-See your bookings
-Enter the mobile number you booked with.
-[+91] [ ______________ ]          [ Send code ]
-A one-time code is sent by WhatsApp or SMS.
-No password needed.
-──────────────────────────────────────────────────────────
-After sign-in
-+91 ••••• •••••                              Change
-Upcoming
-┌ Confirmed · Wed 10 Dec · 10:30 ──────────────────────┐
-│ Barber A · Haircut + Beard trim                      │
-│ [SERVER price] · Pay at shop                         │
-│ [ Reschedule ]        [ Cancel ]                     │
-└──────────────────────────────────────────────────────┘
-History
-› Completed · [date] · Haircut · [SERVER price]   [Book again]
-› Cancelled · [date] · Beard trim
-Loyalty
-Stamps: [SERVER] · Reward on your 10th visit
-[OWNER INPUT NEEDED: reward details]
-Messages
-Booking updates   [ on ]
-Offers            [ off ]
-Reply STOP to any marketing message to stop it.
-Privacy
-[ Export my data ]     [ Request deletion ]
-──────────────────────────────────────────────────────────
-[ Book ]          [ Call ]          [ Directions ]
-```
-
-- The manage link from WhatsApp opens this page already signed in with a short-lived token.
-- **Book again** preselects all past services and the barber if still eligible. Missing services require a new selection. Show the current price and the next opening before asking the customer to choose a fresh time. Never carry forward the old appointment, payment or consent.
-- The same mobile can have at most 2 upcoming bookings (SPEC §6); the page explains the limit
-  when the customer tries to book again.
-- Loyalty is an append-only ledger; the UI shows the server count, not a locally computed one.
-- Export and deletion requests are confirmed and audited; deletion policy is in §3.5 privacy.
-
-**States**
-
-- **Loading:** OTP buttons show inline busy; the list shows card skeletons.
-- **Empty:** upcoming: "No upcoming bookings." + **Book a slot**. History: "No past visits yet."
-- **Error:** OTP wrong/expired/rate-limited inline; list: "Your bookings couldn't load." +
-  **Retry**; expired session: "Please sign in again."
-- **Post-action:** after cancel, a banner shows "Cancelled" and the refund status from the server
-  (only when a deposit was paid). After reschedule, the new time is shown with a fresh hold-free
-  confirmation.
-- **Invalid manage link:** "This link is invalid or has expired." + request a new code.
+- **Upcoming** allows rescheduling or cancelling a confirmed visit.
+- **History** allows repeat booking with fresh availability and pricing.
+- **Clear this tab** removes local access. Copies of links still work.
+- **Empty** offers a new booking. If a link fails, retry or call the salon.
+- Keep profile settings, loyalty and referrals private. A mobile number grants no access.
 
 ### 5.2 Queue and shop display
 
@@ -1210,7 +1144,6 @@ Target: **WCAG 2.1 AA** on every customer and admin screen.
 | Date strip | Keyboard scrollable, `aria-current` on the selected day, disabled Tuesdays labelled "Closed" |
 | Time slot | 44 px button, accessible name "10:30 AM, available" / "10:30 AM, unavailable", selected state exposed |
 | Hold timer | Visible text, `role="timer"` with no live announcements every second; a separate status region announces "1 minute left" and "Hold expired" |
-| OTP input | `inputmode="numeric"`, `autocomplete="one-time-code"`, paste supported, each box labelled "Digit 1 of 6", error text tied to the group |
 | Consent boxes | Real checkboxes, unticked, label plus policy link, marketing separate |
 | Sticky summary / CTA | Does not cover the focused field or the on-screen keyboard; summary is not only visual |
 | Bottom bar | `nav` landmark, labelled actions, active state not colour-only, 44 px each |
@@ -1225,7 +1158,6 @@ Target: **WCAG 2.1 AA** on every customer and admin screen.
 
 - The 5-minute hold is a time limit: warn at one minute, state clearly what happens on expiry, and
   offer a one-tap restart (pick the time again). Nothing the customer typed is lost.
-- OTP expiry has a visible countdown only if useful, plus a resend path.
 - Session expiry in admin returns to sign-in without losing the intended page.
 - Reduced motion: no slides or transforms; opacity-only transitions or none. The queue display
   never scrolls or flashes rapidly.
@@ -1306,7 +1238,7 @@ team, never text a customer sees. Missing content never becomes invented content
 |---|---|---|---|
 | A1 | Multiple services per booking | `appointment_services` is plural in the schema | Use radio rows; layout unchanged |
 | A2 | The fixed bottom bar is hidden during the booking flow | The sticky summary and hold timer need the space | Keep a compact Call action only |
-| A3 | Booking-update consent is optional and unticked | Consent must be explicit; the on-screen confirmation and manage link always exist | If messages are mandatory, the consent gate must be explained before the OTP |
+| A3 | Booking-update consent is optional and unticked | Consent must be explicit; the on-screen confirmation and manage link always exist | If messages are mandatory, the consent gate must be explained before confirmation |
 | A4 | Walk-ins join the queue by the shop QR/link | SPEC §6 says QR; SPEC §9 says the Queue page has Join | Restrict the join form to the shop network or a staff token |
 | A5 | Admin mobile navigation is Today / Manage / Money / More | Six areas do not fit in a 360 px bottom bar | Use a drawer for everything |
 | A6 | The shop display shows ticket numbers only | Protects personal data in a public screen | First name plus initial if the owner prefers |
@@ -1329,5 +1261,5 @@ team, never text a customer sees. Missing content never becomes invented content
 | Q10 | English is the default in 8B. Is the Tamil wording approved? | Review translated customer text before release |
 | Q11 | What is the barber's display name and photo? | Booking summary |
 | Q12 | Should a public email or social links be shown? | Contact page completeness |
-| Q13 | Is a 5-minute hold enough for OTP plus a UPI payment, or should the hold extend during an active payment? | UX risk on slow connections; the server already handles the expired-hold refund case |
+| Q13 | Is a 5-minute hold enough for confirmation and a UPI payment, or should the hold extend during an active payment? | UX risk on slow connections; the server already handles the expired-hold refund case |
 

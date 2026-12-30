@@ -2,7 +2,15 @@
 
 Phase 8C is ready for local review. The developer approved 8B. Stop for approval before 8D. No production release or soft launch.
 
-## GitHub handoff · 29 December 2026
+## Phase 8C account update · 30 December 2026
+
+Customers now have optional username and password accounts with private booking history. Shared mobile numbers are supported. See [setup and account testing](HANDOFF-8C.md#customer-accounts). Guest booking replaces customer OTP. A private link authorizes one visit. Staff login stays separate. See [current guest flow](HANDOFF-8C.md#guest-booking-update). No database reset or new environment variables are needed.
+
+Existing installations need migration `20261230090000_customer_logins.sql`. Run `pnpm exec supabase migration up --local` after starting the local database. The [office demo cleanup](HANDOFF-8C.md#local-demo-cleanup) preserved staff access, the catalogue and both later bookings. Other machines retain their own data.
+
+The [latest verification](HANDOFF-8C.md#verification) covers 2,521 passing tests, the separate shared-phone account integration run and mobile browser checks. Password recovery remains open. No public release or Phase 8D work has started.
+
+## Previous GitHub handoff · 29 December 2026
 
 [Resume Phase 8C on another computer](HANDOFF-8C.md). The final local build and 2,573 unit and component tests passed. The 17 database integration tests remained gated. Review GitHub Actions separately. Approval for 8D is pending.
 

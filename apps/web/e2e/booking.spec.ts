@@ -1,13 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
-
-async function enterDemoCode(page: Page, mobile: string) {
-  await page.getByLabel("Mobile number").fill(mobile);
-  await page.getByRole("button", { name: "Send code" }).click();
-  const devLine = page.getByText(/The code is \d{6}/);
-  await expect(devLine).toBeVisible({ timeout: 15_000 });
-  const code = (await devLine.innerText()).match(/\d{6}/)?.[0] ?? "";
-  await page.getByLabel("One-time code").fill(code);
-}
+import { expect, test } from "@playwright/test";
 
 /**
  * Booking flow entry states. Without a configured Supabase environment the
@@ -64,7 +55,7 @@ for (const combined of [false, true]) {
     async ({ page, baseURL }) => {
       test.skip(
         !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(baseURL ?? ""),
-        "Local fake OTP only",
+        "Local bookings only",
       );
       test.setTimeout(90_000);
       await page.goto("/book");
@@ -120,7 +111,7 @@ for (const combined of [false, true]) {
       // A fresh number per run: the same mobile would hit the upcoming-booking limit.
       const mobile = `9${String(Date.now()).slice(-9)}`;
 
-      await enterDemoCode(page, mobile);
+      await page.getByLabel("Mobile number").fill(mobile);
 
       // Both consents start unticked (SPEC §2 rule 4).
       await expect(
@@ -137,15 +128,11 @@ for (const combined of [false, true]) {
       });
       await expect(page.getByRole("link", { name: "Manage booking" })).toHaveAttribute(
         "href",
-        "/my-bookings",
+        /^\/my-bookings#id=/,
       );
-      // Two confirmations and one account login use the normal three local
-      // requests per hour. Exercise account management on the combined visit.
       if (!combined) return;
       await expect(page.getByText("₹320", { exact: true }).first()).toBeVisible();
       await page.getByRole("link", { name: "Manage booking" }).click();
-      await enterDemoCode(page, mobile);
-      await page.getByRole("button", { name: "Sign in", exact: true }).click();
       await page.getByRole("button", { name: "Reschedule" }).click();
       const dialog = page.getByRole("dialog");
       const newTimes = page.waitForResponse((res) => {

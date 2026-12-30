@@ -87,8 +87,9 @@ const booking: BookingDetails = {
   discountPaise: 0,
   couponCode: null,
   durationMinutes: 30,
-  services: [{ name: "Haircut", pricePaise: 20000, durationMinutes: 30, quantity: 1 }],
-  customer: { fullName: "Customer", mobile: "9876543210" },
+  services: [
+    { serviceId: haircut.id, name: "Haircut", pricePaise: 20000, durationMinutes: 30, quantity: 1 },
+  ],
   depositRequired: false,
   depositPaise: 0,
   manageToken: "manage-token-123",
@@ -107,7 +108,6 @@ type Routes = Record<string, Route>;
 interface Deferred {
   holdExpiresAt?: string;
   availabilityError?: boolean;
-  otpDevCode?: string | null;
   bookingError?: { status: number; code: string; message: string; details?: unknown };
   couponError?: { status: number; code: string; message: string };
 }
@@ -115,6 +115,7 @@ interface Deferred {
 function mockFetch(options: Deferred = {}) {
   const calls: { url: string; init?: RequestInit }[] = [];
   const routes: Routes = {
+    "/api/v1/account": () => json({ data: null }),
     "/api/v1/availability/next": (url) =>
       json({
         data: {
@@ -134,17 +135,6 @@ function mockFetch(options: Deferred = {}) {
       init?.method === "DELETE"
         ? json({ data: { id: holdId, status: "expired" } })
         : json({ data: holdResponse(options.holdExpiresAt) }, 201),
-    "/api/v1/otp": () =>
-      json(
-        {
-          data: {
-            sent: true,
-            expiresAt: "2026-12-16T04:40:00.000Z",
-            ...(options.otpDevCode === null ? {} : { devCode: options.otpDevCode ?? "123456" }),
-          },
-        },
-        201,
-      ),
     "/api/v1/coupons/validate": () =>
       options.couponError
         ? json(
@@ -221,8 +211,6 @@ async function goToConfirmStep() {
   fireEvent.change(screen.getByLabelText("Mobile number"), {
     target: { value: "9876543210" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
-  await screen.findByLabelText("One-time code");
 }
 
 afterEach(() => {
@@ -374,21 +362,15 @@ describe("Booking flow", () => {
     expect(screen.getByRole("button", { name: "Pick another time" })).toBeInTheDocument();
   });
 
-  it("shows the dev OTP box only when the API returns a dev code", async () => {
+  it("accepts a valid mobile immediately and disables confirmation for invalid numbers", async () => {
     mockFetch();
     renderFlow();
     await goToConfirmStep();
 
-    expect(screen.getByText("[DEV] Your code")).toBeInTheDocument();
-    expect(screen.getByText(/The code is 123456/)).toBeInTheDocument();
-  });
-
-  it("never shows a dev box when the API returns no dev code", async () => {
-    mockFetch({ otpDevCode: null });
-    renderFlow();
-    await goToConfirmStep();
-
-    expect(screen.queryByText("[DEV] Your code")).not.toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Confirm booking" });
+    expect(button).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Mobile number"), { target: { value: "1234567890" } });
+    expect(button).toBeDisabled();
   });
 
   it("keeps the two consents separate and unticked by default", async () => {
@@ -415,9 +397,6 @@ describe("Booking flow", () => {
     renderFlow();
     await goToConfirmStep();
 
-    fireEvent.change(screen.getByLabelText("One-time code"), {
-      target: { value: "123456" },
-    });
     fireEvent.click(screen.getByRole("checkbox", { name: "WhatsApp booking updates" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm booking" }));
 
@@ -425,6 +404,11 @@ describe("Booking flow", () => {
       await screen.findByRole("heading", { level: 2, name: "Booking confirmed" }),
     ).toBeInTheDocument();
     expect(screen.getByText(holdId)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy private link" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Manage booking" })).toHaveAttribute(
+      "href",
+      "/my-bookings#id=" + holdId + "&token=manage-token-123",
+    );
     expect(screen.getAllByText("₹200").length).toBeGreaterThan(0);
 
     const confirmCall = calls.find(
@@ -436,7 +420,6 @@ describe("Booking flow", () => {
       holdId,
       manageToken: "manage-token-123",
       mobile: "9876543210",
-      otpCode: "123456",
       consent: { bookingMessages: true, marketingMessages: false },
     });
   });
@@ -463,9 +446,6 @@ describe("Booking flow", () => {
       code: "SAVE10",
     });
 
-    fireEvent.change(screen.getByLabelText("One-time code"), {
-      target: { value: "123456" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Confirm booking" }));
     await screen.findByRole("heading", { level: 2, name: "Booking confirmed" });
 
@@ -504,9 +484,6 @@ describe("Booking flow", () => {
     renderFlow();
     await goToConfirmStep();
 
-    fireEvent.change(screen.getByLabelText("One-time code"), {
-      target: { value: "123456" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Confirm booking" }));
 
     expect(

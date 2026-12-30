@@ -46,3 +46,14 @@ export function getSupabaseServerClient(): SupabaseClient | null {
 
   return client;
 }
+
+/** Auth mutates the client session. Never sign a user into the shared storefront client. */
+export function createLoginClient(): SupabaseClient | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  return url && key
+    ? createClient(url, key, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      })
+    : null;
+}

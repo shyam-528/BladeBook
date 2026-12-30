@@ -30,7 +30,7 @@ const INDIAN_NATIONAL_MOBILE = /^[6-9]\d{9}$/;
  *
  * Accepts the national 10-digit form, a leading 0 (STD trunk) and the 91 /
  * +91 country code. Spaces, dashes, dots and brackets are ignored. Storing one
- * canonical form keeps OTP lookup and customer matching consistent.
+ * canonical form keeps customer matching consistent.
  */
 export function normalizeIndianMobile(value: string): string | null {
   const compact = value.replace(/[\s().-]/g, "");

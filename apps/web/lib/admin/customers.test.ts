@@ -37,6 +37,9 @@ describe("customers role matrix", () => {
 });
 
 describe("customer search mapping", () => {
+  it("searches for an exact ID even when contacts share a phone", () => {
+    expect(planCustomerSearch("@Alex_2")).toMatchObject({ filter: "login_id.eq.alex_2" });
+  });
   it("trims and caps the typed query", () => {
     expect(cleanCustomerQuery("  Priya  ")).toBe("Priya");
     expect(cleanCustomerQuery(undefined)).toBe("");

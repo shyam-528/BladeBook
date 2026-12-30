@@ -7,7 +7,7 @@ import { cancelBookingSchema, zodFieldErrors } from "@/lib/server/schemas";
  * POST /api/v1/bookings/[id]/cancel
  *
  * Body: { reason? } (optional). Authenticated by the manage token
- * (`Authorization: Bearer <token>` or `X-Manage-Token`), never by OTP.
+ * (`Authorization: Bearer <token>` or `X-Manage-Token`).
  * Cancels any time before the start; inside the free window a paid booking is
  * refunded, after it the response says `late: true` and nothing is refunded by
  * default. Cancelling twice is a success. Rate limited per IP with the

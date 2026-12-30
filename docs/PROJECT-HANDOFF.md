@@ -1,6 +1,6 @@
 # BladeBook - full project handoff
 
-Last updated 2026-12-29. [Resume Phase 8C](HANDOFF-8C.md). See `docs/PROGRESS.md` for the current phase and verification results.
+Last updated 2026-12-30. [Resume Phase 8C](HANDOFF-8C.md). See `docs/PROGRESS.md` for the current phase and verification results.
 
 ## 1. Status overview
 
@@ -17,7 +17,7 @@ Eight phases are defined in `docs/PHASES.md`.
 | 7 | Retention, bot and operations | Approved, known gaps in BACKLOG.md |
 | 8 | Testing and launch | 8B approved, 8C ready for local review. Production and pilot on hold. |
 
-The automated checks used a separate local Supabase project. The developer's original database has all 35 migrations and the existing demo fixtures. For this workspace, start Docker Desktop, run `pnpm db:start` and then `pnpm dev`. Skip the reset and seed steps.
+The office database has all 36 migrations. See the [local cleanup record](HANDOFF-8C.md#local-demo-cleanup). Start Docker Desktop, run `pnpm db:start`, apply pending changes with `pnpm exec supabase migration up --local`, then run `pnpm dev`. Skip reset and seed on an existing installation.
 
 ## 2. Product context
 
@@ -48,8 +48,8 @@ BladeBook is a mobile-first barber shop website: storefront, booking engine and 
 - Fixes: hero contrast, 44 px touch targets, production policy markers, CLS reservation.
 
 ### Phase 3 - Booking engine
-- Pure slot engine (`lib/domain/slots.ts`), availability API, 5-minute holds, any-barber assignment (earliest slot, ties by fewest bookings), OTP (hashed, expiring, attempt-limited), confirm (idempotent, re-checks the hold), reschedule/cancel, hold-expiry sweep, no-show deposit policy (flag only), waitlist and walk-in queue with real-duration estimates.
-- Public catalogue and OTP-verified customer session APIs (HMAC-signed, 60 min).
+- The slot engine supports availability, five-minute holds, any-barber assignment, idempotent confirmation, rescheduling, cancellation, hold expiry, waitlist and walk-in estimates.
+- Customer accounts use Supabase password authentication with a unique user ID and an HTTP-only cookie lasting up to one hour. Guests can manage a single appointment with a private link.
 - The 50-request concurrency test against the real database exposed 5xx storms under contention; fixed with an advisory-lock insert trigger, in-process single-flight, bounded retries and shared clients - now consistently one 201 + 49 SLOT_TAKEN.
 - Customer booking UI: `/book` (3 steps, hold countdown), `/my-bookings` (session, reschedule/cancel, preferences), `/queue` + `/queue/display`.
 
@@ -88,7 +88,7 @@ BladeBook is a mobile-first barber shop website: storefront, booking engine and 
 
 ### Phase 8 - Local verification in progress
 
-The developer chose to stay local and confirmed there is no approved OTP provider. [Launch evidence](LAUNCH.md) covers the security review, slot race, browser flows, payment checks, mobile Lighthouse results and outstanding risks. [Operations](RUNBOOK.md) covers recovery and [the staff guide](STAFF-GUIDE.md) covers rehearsal. Production OTP and readiness now fail closed. All automated database writes used a disposable project, which has been removed.
+The developer chose to stay local. [Launch evidence](LAUNCH.md) covers the earlier release rehearsal and outstanding risks. [Operations](RUNBOOK.md) covers recovery and [the staff guide](STAFF-GUIDE.md) covers rehearsal. The new account test used a disposable database that has been removed.
 
 ### Phase 8A - Walk-in entry and appointment changes
 
@@ -106,9 +106,9 @@ The Tamil catalogue lives in `apps/web/lib/messages/ta.ts`. The public layout us
 
 `POST /api/v1/holds` keeps `serviceId` and accepts an optional array of `additionalServices`. Each selection allows up to ten distinct services, one of each. The server resolves active published rows, checks every skill, adds the durations and prices and applies one cleanup buffer. The appointment exclusion constraint still protects the full interval. A single insert saves every service snapshot. Failed snapshot writes trigger hold cleanup. Fresh confirmation rechecks the snapshot, staff and slot before payment or confirmation. Replays of already confirmed bookings and pending payment links keep their existing handling.
 
-History passes only public service and staff IDs and a repeat flag to `/book`. No old booking ID, price, time, consent, discount, session or payment details are copied. If any service cannot be matched, the customer chooses again. An unavailable barber falls back to any eligible barber with a notice. Reschedules use booked durations and prices and require every service. No migration or demo refresh is required.
+History passes only public service and staff IDs and a repeat flag to `/book`. No old booking ID, price, time, consent, discount, session or payment details are copied. If any service cannot be matched, the customer chooses again. An unavailable barber falls back to any eligible barber with a notice. Reschedules use booked durations and prices and require every service. The later account update requires migration 20261230090000.
 
-Run `e2e/booking.spec.ts` against a disposable seeded project. The single and combined scenarios share the normal three fake OTP requests per IP per hour. A full rerun needs fresh test fixtures or the next rate-limit window. The admin day test can add working hours on the weekly day off in the disposable project.
+Run `e2e/booking.spec.ts` against a disposable seeded project. Booking and account tests consume local rate limits. The admin day test can add working hours on the weekly day off in the disposable project.
 
 ### Storefront reference update
 
@@ -167,7 +167,7 @@ pnpm dev            # http://localhost:3000
 Open [admin sign-in](http://127.0.0.1:3000/admin/login) and use the owner account below for full dashboard access. [Inventory](http://127.0.0.1:3000/admin/manage/inventory) is under Manage and [Shop reports](http://127.0.0.1:3000/admin/insights/reports) is under Insights. The receptionist and barber accounts have restricted access. These accounts are for local demo data only.
 
 - Demo admin logins (development only): `demo.owner@example.test`, `demo.receptionist@example.test`, `demo.barber.a@example.test`, password `demo-password-123`.
-- Development OTPs are shown in the local UI only. The notifier omits the code from logs. Production OTP requires an approved delivery adapter.
+- Customer OTP has been removed. Password recovery is pending. Keep live notifications off.
 
 ### Verification
 

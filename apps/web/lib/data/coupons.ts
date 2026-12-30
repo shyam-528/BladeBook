@@ -5,7 +5,7 @@ import type { CouponDiscountType } from "@/lib/domain/coupons";
  * Coupon persistence (Phase 7 T2).
  *
  * Reads are service-role: the public booking flow validates a code on the
- * server before OTP, and `coupons` has no anon RLS policy. The two writes are
+ * server before confirmation, and `coupons` has no anon RLS policy. The two writes are
  * database functions so they stay atomic:
  *
  * - `apply_booking_coupon` snapshots the coupon and the server-computed

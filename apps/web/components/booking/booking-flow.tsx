@@ -12,6 +12,7 @@ import { TimeStep } from "@/components/booking/time-step";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
+import { rememberBooking } from "@/lib/guest-bookings";
 import { apiDelete, apiGet, apiPost, bearer } from "@/lib/api-client";
 import { useOpening, OpeningText } from "./next-opening";
 import { BOOKING_DAYS, MAX_SERVICES } from "@/lib/booking-options";
@@ -46,7 +47,7 @@ export interface BookingFlowProps {
 
 /**
  * Customer booking flow (docs/UX-JOURNEYS.md §4): service → barber and time
- * (with a server hold) → OTP, summary and consent → confirmation.
+ * (with a server hold) → contact details, summary and consent → confirmation.
  *
  * Prices, durations, availability and the assigned barber all come from the
  * API; this component only collects choices and displays server answers
@@ -556,6 +557,8 @@ export function BookingFlow({
           onBackToTime={pickAgain}
           onBack={() => setStep(2)}
           onConfirmed={(booking, consent) => {
+            if (booking.manageToken)
+              rememberBooking({ id: booking.id, token: booking.manageToken });
             setConfirmation(booking);
             setConfirmationConsent(consent);
             setStep(4);

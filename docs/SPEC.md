@@ -15,7 +15,7 @@ Three systems work together: the **Storefront** (attract and inform), the **Book
 5. **Idempotent automations.** A retry or duplicate webhook must never double-send, double-charge or double-book.
 6. **Payments are confirmed only by a verified webhook** (signature checked), never by the browser redirect. Never store card or UPI credentials.
 7. **Minimal personal data.** Name and mobile are enough to book. Customers can export or delete their data. Follow India’s Digital Personal Data Protection Act and Rules, checking which duties are in force at launch.
-8. **Secure by default.** No secrets in the frontend or repository, validated inputs, rate-limited OTP and booking, role-based access, audit log.
+8. **Secure by default.** No secrets in the frontend or repository, validated inputs, rate-limited booking, role-based access, audit log.
 9. **Owner stays in control.** Every automation has an on/off switch, editable timing, a message preview and a delivery log.
 
 ## 3. Stack (fixed unless you justify a change)
@@ -36,7 +36,7 @@ Three systems work together: the **Storefront** (attract and inform), the **Book
 ```
 apps/web/
   app/(site)/        public pages and booking flow
-  app/(account)/     my bookings, loyalty, preferences
+  app/(account)/     my bookings by private link
   app/admin/         role-guarded dashboard
   app/api/           route handlers, webhooks, job worker
   lib/domain/        pure logic: slots, pricing, policies, loyalty
@@ -84,7 +84,7 @@ Status flow: **held → confirmed → checked_in → in_service → completed**.
 | Deposit | ₹100, required after 2 no-shows in 90 days |
 | Upcoming bookings per mobile number | 2 |
 
-- Flow: service → barber or “any available” → time → mobile OTP → confirm. No account or password needed.
+- Flow: service → barber or “any available” → time → mobile number → confirm → save private link. Customers can book as guests or sign in with a unique user ID and password. Each account owns a distinct customer record and history even if several use one mobile. Enforce the upcoming limit across all records sharing that mobile. A mobile number is contact information only. For a new contact, both optional opt-ins start unchecked. Guest submissions preserve existing preferences. Signed-in customers can update their own choices. Guests should save a private link before closing the tab.
 - If a payment succeeds after its hold expired, re-check the slot. If it is taken, refund automatically and offer other times.
 - Walk-ins join by QR code. Estimated wait uses real service durations and never pushes back a booked appointment.
 
@@ -173,7 +173,7 @@ Order: navigation with Book now; hero with Book a slot and Join walk-in queue be
 
 ### **Mobile booking flow** (placeholder content)
 
-Screen 1: choose service. Screen 2: barber and time, then hold the slot. Screen 3: mobile OTP, summary, reminder opt-in, payment choice, confirm.
+Screen 1: choose service. Screen 2: barber and time, then hold the slot. Screen 3: mobile number, summary, reminder opt-in, payment choice, confirm.
 
 ## Pages
 
@@ -184,7 +184,7 @@ Screen 1: choose service. Screen 2: barber and time, then hold the slot. Screen 
 | Former Barbers link | Redirect to Services. Keep barber selection in booking. |
 | Gallery | Labelled sample carousel and a separate filterable gallery of customer photos published only with consent |
 | Book | Step indicator, live slots, price summary, hold timer |
-| My bookings | Upcoming, history, reschedule, cancel, loyalty, message preferences |
+| My bookings | Private account history or guest visits in this tab, reschedule, cancel, repeat and clear local access |
 | Queue | Join, position, estimated wait, shop display screen |
 | Contact and policies | Call and WhatsApp buttons, directions, privacy, cancellation, refund, terms |
 
@@ -210,8 +210,9 @@ Roles: **owner** (everything), **receptionist** (bookings, queue, payments), **b
 
 | Access | Endpoints under /api/v1 |
 |---|---|
-| Public | services, staff, availability, holds, otp, bookings, queue |
-| Customer | me, appointments (reschedule, cancel), loyalty, preferences |
+| Public | services, staff, availability, holds, bookings, queue |
+| Guest | A private bearer token authorizes one appointment. No phone lookup or profile access. |
+| Customer account | Supabase password login through the account endpoint. An HTTP-only session cookie identifies the user. Appointment reads and changes require ownership. |
 | Admin | calendar, catalogue, customers, automations, payments, reports, audit |
 | Webhooks | razorpay, whatsapp (signatures verified, events de-duplicated) |
 | Internal | jobs/run (secret-protected) |

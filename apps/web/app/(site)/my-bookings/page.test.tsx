@@ -5,16 +5,14 @@ import { t } from "@/lib/messages";
 import MyBookingsPage, { metadata } from "./page";
 
 describe("My bookings page", () => {
-  it("renders one h1 and the sign-in heading", () => {
+  it("renders one h1 and private link guidance", () => {
     render(<MyBookingsPage />);
 
     const headings = screen.getAllByRole("heading", { level: 1 });
 
     expect(headings).toHaveLength(1);
     expect(headings[0]).toHaveTextContent(t("myBookings.title"));
-    expect(
-      screen.getByRole("heading", { level: 2, name: t("myBookings.signIn.heading") }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: t("account.title") })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
   });
 

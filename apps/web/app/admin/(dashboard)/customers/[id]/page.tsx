@@ -173,6 +173,11 @@ export default async function AdminCustomerDetailPage({
         <h1 className="font-heading text-h1 break-words text-foreground sm:text-display">
           {customer.fullName}
         </h1>
+        {customer.loginId && (
+          <p className="break-all font-mono text-small text-muted-foreground">
+            @{customer.loginId}
+          </p>
+        )}
         <CustomerMobileReveal
           customerId={customer.id}
           maskedMobile={customer.mobileMasked}

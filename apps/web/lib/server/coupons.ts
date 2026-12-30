@@ -185,7 +185,7 @@ async function quoteCoupon(
 
 /**
  * Stores the coupon on a held appointment before it is confirmed (called by
- * the confirm flow, after OTP). Null when no code was sent. Idempotent: an
+ * the confirm flow, after contact details). Null when no code was sent. Idempotent: an
  * appointment that already carries a coupon returns the stored quote.
  */
 export async function applyCouponToBooking(input: {

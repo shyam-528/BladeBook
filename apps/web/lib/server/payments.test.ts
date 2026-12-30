@@ -303,9 +303,7 @@ describe("initiatePaymentForAppointment", () => {
       noShowsInWindow: 2,
     });
 
-    const first = ok(
-      await initiatePaymentForAppointment(TOKEN, { appointmentId: HOLD_ID }, NOW),
-    );
+    const first = ok(await initiatePaymentForAppointment(TOKEN, { appointmentId: HOLD_ID }, NOW));
 
     expect(first.created).toBe(true);
 
@@ -313,9 +311,7 @@ describe("initiatePaymentForAppointment", () => {
 
     paymentData.listPaymentsByAppointment.mockResolvedValue({ status: "ok", data: [stored] });
 
-    const second = ok(
-      await initiatePaymentForAppointment(TOKEN, { appointmentId: HOLD_ID }, NOW),
-    );
+    const second = ok(await initiatePaymentForAppointment(TOKEN, { appointmentId: HOLD_ID }, NOW));
 
     expect(second.created).toBe(false);
     expect(second.paymentId).toBe(stored.id);
@@ -357,7 +353,7 @@ describe("initiatePaymentForAppointment", () => {
     expect(result.status).toBe("ok");
   });
 
-  it("refuses an anonymous hold that has not passed OTP", async () => {
+  it("refuses an anonymous hold that has no customer", async () => {
     bookingData.findCustomerById.mockResolvedValue({
       status: "ok",
       data: { ...CUSTOMER, mobile: "0000000000" },
@@ -403,9 +399,7 @@ describe("provider failure handling", () => {
       ...fake,
       createPaymentLink: vi
         .fn()
-        .mockRejectedValue(
-          new PaymentProviderError("network_error", "down", { retryable: true }),
-        ),
+        .mockRejectedValue(new PaymentProviderError("network_error", "down", { retryable: true })),
     });
 
     const result = await initiatePaymentForAppointment(TOKEN, { appointmentId: HOLD_ID }, NOW);

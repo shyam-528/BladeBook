@@ -48,12 +48,8 @@ import {
  *
  * ## Links
  *
- * There is no tokenized manage page in this product phase: the manage path is
- * My bookings (/my-bookings), signed in with the same mobile and OTP. Every
- * message therefore carries that link. The calendar file link can only be
- * built while the raw manage token is known (the confirm response); later
- * messages (the due scan, the payment webhook) only have its hash and leave
- * the calendar line empty.
+ * Messages point to My bookings. Guest confirmations never pass their private
+ * token into the outbox, even on retry. The customer saves it on screen.
  *
  * ## Raw manage token at rest (residual risk)
  *

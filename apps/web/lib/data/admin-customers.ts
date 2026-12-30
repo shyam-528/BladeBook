@@ -46,7 +46,7 @@ export const CUSTOMER_UPCOMING_LIMIT = 10;
 // Shared row shapes
 // ---------------------------------------------------------------------------
 
-type CustomerBaseRow = { id: string; full_name: string; mobile: string };
+type CustomerBaseRow = { id: string; login_id: string | null; full_name: string; mobile: string };
 
 type AppointmentSummaryRow = {
   customer_id: string;
@@ -69,6 +69,7 @@ export interface CustomerConsentRow {
 
 export interface CustomerListRowData {
   id: string;
+  loginId: string | null;
   fullName: string;
   mobile: string;
   upcomingCount: number;
@@ -107,7 +108,9 @@ export async function searchCustomerRows(
   }
 
   try {
-    let query = client.from("customers").select("id, full_name, mobile", { count: "exact" });
+    let query = client
+      .from("customers")
+      .select("id, login_id, full_name, mobile", { count: "exact" });
 
     if (input.filter !== null) {
       query = query.or(input.filter);
@@ -199,6 +202,7 @@ export async function searchCustomerRows(
 
         return {
           id: row.id,
+          loginId: row.login_id,
           fullName: row.full_name,
           mobile: row.mobile,
           upcomingCount: summary?.upcoming ?? 0,
@@ -229,6 +233,7 @@ export interface CustomerAppointmentData {
 
 export interface CustomerDetailData {
   id: string;
+  loginId: string | null;
   fullName: string;
   mobile: string;
   notes: string | null;
@@ -278,7 +283,7 @@ export async function findCustomerDetailRow(
   try {
     const { data: customer, error } = await client
       .from("customers")
-      .select("id, full_name, mobile, notes, created_at")
+      .select("id, login_id, full_name, mobile, notes, created_at")
       .eq("id", id)
       .maybeSingle();
 
@@ -398,6 +403,7 @@ export async function findCustomerDetailRow(
 
     return ok({
       id: row.id,
+      loginId: row.login_id,
       fullName: row.full_name,
       mobile: row.mobile,
       notes: row.notes,

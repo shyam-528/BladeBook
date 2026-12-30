@@ -21,7 +21,6 @@ describe("Privacy policy page", () => {
     render(<PrivacyPolicyPage />);
 
     expect(screen.getByText(t("site.policies.privacy.collect.name"))).toBeInTheDocument();
-    expect(screen.getByText(t("site.policies.privacy.collect.otp"))).toBeInTheDocument();
     expect(screen.getByText(t("site.policies.privacy.rights.export"))).toBeInTheDocument();
     expect(screen.getByText(t("site.policies.privacy.rights.delete"))).toBeInTheDocument();
     expect(screen.getByText(/Digital Personal Data Protection Act/)).toBeInTheDocument();

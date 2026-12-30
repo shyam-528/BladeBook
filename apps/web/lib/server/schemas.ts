@@ -1,7 +1,6 @@
 import { MAX_SERVICES } from "@/lib/booking-options";
 import { z } from "zod";
 import { MAX_FEEDBACK_COMMENT_LENGTH } from "@/lib/automation/retention";
-import { OTP_PURPOSES } from "@/lib/server/otp-purpose";
 import {
   MAX_AVAILABILITY_DAYS,
   isLocalDate,
@@ -29,25 +28,6 @@ const mobile = z
     message: "Enter a valid Indian mobile number.",
   })
   .transform((value) => normalizeIndianMobile(value) ?? value);
-
-const otpCode = z
-  .string()
-  .trim()
-  .regex(/^\d{6}$/, "The code is 6 digits.");
-
-export { OTP_PURPOSES };
-
-export const otpRequestSchema = z.object({
-  mobile,
-  /**
-   * `booking` (default) confirms a hold; `session` signs in to My bookings.
-   * The purpose is not a client freedom beyond these two values, and the
-   * verifier always asks for the matching one.
-   */
-  purpose: z.enum(OTP_PURPOSES).optional(),
-});
-
-export type OtpRequestBody = z.infer<typeof otpRequestSchema>;
 
 /** Trims a query value, treating anything that is not a string as absent. */
 function queryText(value: unknown): string {
@@ -278,9 +258,7 @@ export const consentSchema = z.object({
 export const confirmBookingSchema = z.object({
   holdId: z.uuid(),
   manageToken: z.string().trim().min(1).max(200),
-  // The OTP is bound to the mobile, so confirm must know which one to check.
   mobile,
-  otpCode,
   fullName: z.string().trim().min(1).max(120).optional(),
   // Optional coupon from the confirm step; the server validates and prices it.
   couponCode: z.string().trim().min(1).max(40).optional(),
@@ -390,15 +368,6 @@ export const claimWaitlistSchema = z.object({
 });
 
 export type ClaimWaitlistBody = z.infer<typeof claimWaitlistSchema>;
-
-/**
- * `POST /api/v1/me/session`: prove the mobile with a `session`-purpose code.
- * A booking code does not satisfy this schema's service check, because the OTP
- * service looks up the `session` purpose only.
- */
-export const sessionRequestSchema = z.object({ mobile, otpCode });
-
-export type SessionRequestBody = z.infer<typeof sessionRequestSchema>;
 
 /**
  * `PATCH /api/v1/me/preferences`.

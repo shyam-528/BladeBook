@@ -5,8 +5,6 @@ import {
   createHoldSchema,
   joinQueueSchema,
   joinWaitlistSchema,
-  otpRequestSchema,
-  sessionRequestSchema,
   updatePreferencesSchema,
   zodFieldErrors,
 } from "./schemas";
@@ -23,38 +21,6 @@ function fieldErrors(result: { success: boolean; error?: ZodError }): Record<str
 
   return zodFieldErrors(result.error);
 }
-
-describe("otpRequestSchema", () => {
-  it("keeps the old call shape: purpose is optional and normalises the mobile", () => {
-    const parsed = otpRequestSchema.parse({ mobile: "98765 43210" });
-
-    expect(parsed).toEqual({ mobile: "+919876543210" });
-    expect(parsed).not.toHaveProperty("purpose");
-  });
-
-  it("accepts booking and session purposes", () => {
-    expect(otpRequestSchema.parse({ mobile: "9876543210", purpose: "booking" }).purpose).toBe(
-      "booking",
-    );
-    expect(otpRequestSchema.parse({ mobile: "9876543210", purpose: "session" }).purpose).toBe(
-      "session",
-    );
-  });
-
-  it("rejects any other purpose and a bad mobile", () => {
-    const purpose = otpRequestSchema.safeParse({ mobile: "9876543210", purpose: "admin" });
-    const mobile = otpRequestSchema.safeParse({ mobile: "12345" });
-
-    expect(purpose.success).toBe(false);
-    expect(mobile.success).toBe(false);
-  });
-
-  it("strips unknown client fields", () => {
-    expect(otpRequestSchema.parse({ mobile: "9876543210", isAdmin: true })).toEqual({
-      mobile: "+919876543210",
-    });
-  });
-});
 
 describe("availabilityQuerySchema", () => {
   it("expands a single date into an inclusive range", () => {
@@ -250,27 +216,6 @@ describe("createHoldSchema", () => {
   });
 });
 
-describe("sessionRequestSchema", () => {
-  it("normalises the mobile and accepts a six-digit code", () => {
-    expect(sessionRequestSchema.parse({ mobile: "98765 43210", otpCode: "123456" })).toEqual({
-      mobile: "+919876543210",
-      otpCode: "123456",
-    });
-  });
-
-  it("rejects anything that is not six digits", () => {
-    for (const otpCode of ["12345", "1234567", "abcdef", " 12345 "]) {
-      expect(sessionRequestSchema.safeParse({ mobile: "9876543210", otpCode }).success).toBe(false);
-    }
-  });
-
-  it("strips a purpose sent by a client: the session route ignores it", () => {
-    expect(
-      sessionRequestSchema.parse({ mobile: "9876543210", otpCode: "123456", purpose: "session" }),
-    ).toEqual({ mobile: "+919876543210", otpCode: "123456" });
-  });
-});
-
 describe("updatePreferencesSchema", () => {
   it("accepts a name, one consent or both", () => {
     expect(updatePreferencesSchema.parse({ fullName: " Asha Rao " })).toEqual({
@@ -335,9 +280,9 @@ describe("queue and waitlist consent", () => {
   });
 
   it("rejects a non-boolean consent on both joins", () => {
-    expect(
-      joinQueueSchema.safeParse({ ...queueBody, consentBookingMessages: "yes" }).success,
-    ).toBe(false);
+    expect(joinQueueSchema.safeParse({ ...queueBody, consentBookingMessages: "yes" }).success).toBe(
+      false,
+    );
     expect(
       joinWaitlistSchema.safeParse({ ...waitlistBody, consentBookingMessages: 1 }).success,
     ).toBe(false);

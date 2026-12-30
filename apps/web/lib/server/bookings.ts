@@ -6,10 +6,9 @@ import { countUpcomingBookings } from "@/lib/domain/policies";
 import {
   cancelAppointmentWithChangeNotices,
   confirmAppointmentWithConfirmation,
-  createCustomer,
+  createGuestCustomer,
   expireHoldRow,
   findAppointmentById,
-  findCustomerById,
   findCustomerByMobile,
   findStaffName,
   getBookingSettings,
@@ -37,7 +36,6 @@ import { loadBookingContext } from "@/lib/server/booking-context";
 import { depositForCustomer } from "@/lib/server/deposit";
 import { serviceError, type ServiceResult } from "@/lib/server/errors";
 import { verifyManageToken } from "@/lib/server/manage-token";
-import { checkOtpCode, consumeOtpCode } from "@/lib/server/otp";
 import {
   refundForCancellation,
   resumePaymentForAppointment,
@@ -56,14 +54,14 @@ import { isUuid, normalizeIndianMobile, parseInstant } from "@/lib/server/valida
  *
  * Confirming is the only place a hold becomes a real booking. It re-checks
  * everything: the manage token hash, that the row is still held and not
- * expired (otherwise 409 with alternatives), and the mobile OTP. The database
+ * expired (otherwise 409 with alternatives). The database
  * does the final serialisation: the confirm RPC only updates a row that is
  * still `held` with a live expiry, so two concurrent confirms cannot both
  * win - and it writes the A1 confirmation row in the same transaction, so a
  * booking is never confirmed without its message (or rolled back by a failed
  * one). Cancel and reschedule are transactional the same way (A4 notices
  * included; migration 20261219090000). A retry of an already-confirmed
- * booking returns the same details without checking or consuming a second OTP.
+ * booking returns the same details.
  *
  * Reschedule and cancel share rules across the front desk, per-booking
  * manage links and signed-in customer sessions. The manage token is compared in constant time
@@ -84,10 +82,11 @@ export interface ConfirmConsent {
 }
 
 export interface ConfirmBookingRequest {
+  /** Resolved from a verified session. Never accepted in the request body. */
+  account?: CustomerDetails;
   holdId: string;
   manageToken: string;
   mobile: string;
-  otpCode: string;
   fullName?: string;
   /** Optional coupon typed on the confirm step; validated on the server. */
   couponCode?: string;
@@ -95,6 +94,7 @@ export interface ConfirmBookingRequest {
 }
 
 export interface BookingServiceLine {
+  serviceId: string;
   name: string;
   pricePaise: number;
   durationMinutes: number;
@@ -102,6 +102,7 @@ export interface BookingServiceLine {
 }
 
 export interface BookingDetails {
+  savedToAccount?: boolean;
   id: string;
   status: string;
   startsAt: string;
@@ -115,7 +116,6 @@ export interface BookingDetails {
   couponCode: string | null;
   durationMinutes: number;
   services: BookingServiceLine[];
-  customer: { fullName: string; mobile: string };
   /** A8: true when the no-show policy requires a deposit before this visit. */
   depositRequired: boolean;
   /** Deposit amount in paise when required, 0 otherwise. */
@@ -230,8 +230,8 @@ export async function confirmBooking(
   const appointment = loaded.data;
 
   // Idempotent retry: the booking already exists, so return it unchanged.
-  // No OTP is checked or consumed twice.
   if (appointment.status === "confirmed") {
+    if (request.account && request.account.id !== appointment.customerId) return bookingNotFound();
     // A coupon booked earlier may still need its redemption counted; the
     // database function is a no-op once it was.
     await redeemCouponAfterConfirm(appointment.id, now);
@@ -251,8 +251,6 @@ export async function confirmBooking(
   }
 
   // A payment was already started for this hold (the first confirm created it).
-  // Return the same payment link without checking or consuming a second OTP:
-  // the OTP was consumed when the payment row was created.
   const pending = await resumePaymentForAppointment(appointment, now);
 
   if (pending.status === "error") {
@@ -260,6 +258,7 @@ export async function confirmBooking(
   }
 
   if (pending.data !== null) {
+    if (request.account && appointment.customerId !== request.account.id) return bookingNotFound();
     const details = await detailsFor(appointment, undefined, now);
 
     if (details.status === "error") {
@@ -272,16 +271,12 @@ export async function confirmBooking(
     };
   }
 
-  const otp = await checkOtpCode(mobile, request.otpCode, now);
-
-  if (otp.status === "error") {
-    return otp;
-  }
-
   const current = await verifyHeldSelection(appointment, now);
   if (current.status === "error") return current;
 
-  const customer = await findOrCreateCustomer(mobile, request.fullName);
+  const customer = request.account
+    ? { status: "ok" as const, data: { ...request.account, created: false } }
+    : await findOrCreateCustomer(mobile, request.fullName);
 
   if (customer.status === "error") {
     return customer;
@@ -294,7 +289,7 @@ export async function confirmBooking(
   // row), so this is the first place the limit can be checked. The current
   // hold is excluded by id.
   const [upcoming, limitSettings] = await Promise.all([
-    listUpcomingAppointments(customer.data.id, nowIso),
+    listUpcomingAppointments(customer.data.id, nowIso, mobile),
     getBookingSettings(),
   ]);
 
@@ -317,29 +312,32 @@ export async function confirmBooking(
     };
   }
 
-  const bookingConsent = await upsertConsent({
-    customerId: customer.data.id,
-    type: "booking_messages",
-    granted: request.consent.bookingMessages,
-    source: "booking",
-    nowIso,
-  });
-
-  if (bookingConsent.status === "error") {
-    return internalError();
-  }
-
-  if (request.consent.marketingMessages !== undefined) {
-    const marketingConsent = await upsertConsent({
+  // A phone number alone never authorizes changes to a returning customer’s preferences.
+  if (customer.data.created || request.account) {
+    const bookingConsent = await upsertConsent({
       customerId: customer.data.id,
-      type: "marketing_messages",
-      granted: request.consent.marketingMessages,
+      type: "booking_messages",
+      granted: request.consent.bookingMessages,
       source: "booking",
       nowIso,
     });
 
-    if (marketingConsent.status === "error") {
+    if (bookingConsent.status === "error") {
       return internalError();
+    }
+
+    if (request.consent.marketingMessages !== undefined) {
+      const marketingConsent = await upsertConsent({
+        customerId: customer.data.id,
+        type: "marketing_messages",
+        granted: request.consent.marketingMessages,
+        source: "booking",
+        nowIso,
+      });
+
+      if (marketingConsent.status === "error") {
+        return internalError();
+      }
     }
   }
 
@@ -385,10 +383,6 @@ export async function confirmBooking(
   }
 
   if (started.data !== null) {
-    // The OTP is consumed once the payment exists: a retry is answered by
-    // resumePaymentForAppointment above, without a second code.
-    await consumeOtpCode(otp.data.otpId, otp.data.maxAttempts, now);
-
     const latest = await findAppointmentById(appointment.id);
     const heldRow = latest.status === "ok" && latest.data !== null ? latest.data : appointment;
     const details = await detailsFor(heldRow, customer.data, now);
@@ -406,15 +400,14 @@ export async function confirmBooking(
   // Transactional confirm: the held -> confirmed update and the A1 outbox
   // row commit together (confirm_booking_with_confirmation). If the A1 row
   // cannot be queued the appointment stays held, this answers 500 below and
-  // the OTP is not consumed, so the customer can simply retry once the
-  // missing rule/template is fixed. The manage/calendar URLs are built here
-  // because only the server knows the site origin and the raw token.
+  // the customer can retry. An unverified number must never receive the
+  // management token, including through a calendar URL.
   const confirmed = await confirmAppointmentWithConfirmation({
     appointmentId: appointment.id,
     customerId: customer.data.id,
     nowIso,
     manageUrl: absoluteUrl("/my-bookings"),
-    calendarLine: calendarLineFor(appointment.id, request.manageToken),
+    calendarLine: "",
   });
 
   if (confirmed.status === "error") {
@@ -429,7 +422,7 @@ export async function confirmBooking(
     const again = await findAppointmentById(appointment.id);
 
     if (again.status === "ok" && again.data?.status === "confirmed") {
-      // Fall through to consume; the code may already be used by the winner.
+      if (again.data.customerId !== customer.data.id) return bookingNotFound();
     } else if (again.status === "ok" && again.data?.status === "held") {
       await expireHoldRow(appointment.id);
       return holdExpired(again.data, now);
@@ -437,10 +430,6 @@ export async function confirmBooking(
       return notConfirmable();
     }
   }
-
-  // Consumed after the booking exists. If a concurrent request consumed it
-  // first, the booking is still confirmed and this returns false harmlessly.
-  await consumeOtpCode(otp.data.otpId, otp.data.maxAttempts, now);
 
   const latest = await findAppointmentById(appointment.id);
   const confirmedRow = latest.status === "ok" && latest.data !== null ? latest.data : appointment;
@@ -1289,7 +1278,7 @@ function slotTaken(
 async function findOrCreateCustomer(
   mobile: string,
   fullName: string | undefined,
-): Promise<ServiceResult<CustomerDetails>> {
+): Promise<ServiceResult<CustomerDetails & { created: boolean }>> {
   const existing = await findCustomerByMobile(mobile);
 
   if (existing.status === "error") {
@@ -1299,29 +1288,18 @@ async function findOrCreateCustomer(
   if (existing.data !== null) {
     return {
       status: "ok",
-      data: { id: existing.data.id, fullName: existing.data.fullName, mobile },
+      data: { id: existing.data.id, fullName: fullName ?? "Customer", mobile, created: false },
     };
   }
 
   const name = fullName ?? "Customer";
-  const created = await createCustomer({ fullName: name, mobile });
+  const created = await createGuestCustomer({ fullName: name, mobile });
 
   if (created.status === "error") {
     return internalError();
   }
 
-  return { status: "ok", data: { id: created.data, fullName: name, mobile } };
-}
-
-/**
- * The A1 calendar line for a raw manage token. Mirrors the payload built by
- * enqueueBookingConfirmation (lib/server/booking-automation.ts) so the
- * transactional confirm writes exactly the row the enqueue path would have.
- */
-function calendarLineFor(appointmentId: string, manageToken: string): string {
-  return `Add to calendar: ${absoluteUrl(
-    `/api/v1/bookings/${appointmentId}/calendar.ics?token=${encodeURIComponent(manageToken)}`,
-  )}`;
+  return { status: "ok", data: { ...created.data, fullName: name, mobile } };
 }
 
 /** Booking details plus the manage token, without queueing anything. */
@@ -1365,7 +1343,6 @@ async function managedDetails(
   await enqueueBookingConfirmation({
     appointmentId: appointment.id,
     customerId: appointment.customerId,
-    manageToken,
     now,
   });
 
@@ -1378,25 +1355,13 @@ async function detailsFor(
   now: Date = new Date(),
 ): Promise<ServiceResult<BookingDetails>> {
   const personId = customer?.id ?? appointment.customerId;
-  const [services, staffName, customerRow, deposit] = await Promise.all([
+  const [services, staffName, deposit] = await Promise.all([
     listAppointmentServices(appointment.id),
     findStaffName(appointment.staffId),
-    customer === undefined ? findCustomerById(appointment.customerId) : Promise.resolve(null),
     depositForCustomer(personId, now),
   ]);
 
   if (services.status === "error" || staffName.status === "error") {
-    return internalError();
-  }
-
-  if (customer === undefined && (customerRow === null || customerRow.status === "error")) {
-    return internalError();
-  }
-
-  const person =
-    customer ?? (customerRow !== null && customerRow.status === "ok" ? customerRow.data : null);
-
-  if (person === null) {
     return internalError();
   }
 
@@ -1415,12 +1380,12 @@ async function detailsFor(
       couponCode: appointment.couponCode ?? null,
       durationMinutes: appointment.durationMinutes,
       services: services.data.map((line) => ({
+        serviceId: line.serviceId,
         name: line.serviceName,
         pricePaise: line.pricePaise,
         durationMinutes: line.durationMinutes,
         quantity: line.quantity,
       })),
-      customer: { fullName: person.fullName, mobile: person.mobile },
       depositRequired: deposit.depositRequired,
       depositPaise: deposit.depositPaise,
     },

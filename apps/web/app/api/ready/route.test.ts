@@ -26,10 +26,10 @@ describe("GET /api/ready", () => {
     expect(await response.json()).toEqual({ ready: true });
   });
 
-  it("does not advertise production readiness until OTP delivery exists", async () => {
+  it("checks the booking dependencies in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     try {
-      expect((await GET()).status).toBe(503);
+      expect((await GET()).status).toBe(200);
     } finally {
       vi.unstubAllEnvs();
     }
