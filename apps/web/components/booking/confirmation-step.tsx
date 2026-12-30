@@ -1,15 +1,28 @@
 "use client";
 
-import { privatePath } from "@/lib/guest-bookings";
 import { useState, type RefObject } from "react";
-import { CheckCircle2 } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  CalendarPlus,
+  Check,
+  Clock3,
+  Copy,
+  Hourglass,
+  Link2,
+  Scissors,
+  Store,
+  UserRound,
+} from "lucide-react";
 import Link from "next/link";
-
 import { Button } from "@/components/ui/button";
+import { buildCalendarEvent } from "@/lib/automation/calendar";
+import { privatePath } from "@/lib/guest-bookings";
 import type { BookingDetails } from "@/lib/server/bookings";
 import { formatDateInZone, formatTimeInZone } from "@/lib/datetime";
 import { useLanguage, useCatalogueLabel, useT } from "@/lib/messages/customer";
 import { formatPaise } from "@/lib/money";
+import { shop } from "@/lib/shop";
 
 export interface ConfirmationStepProps {
   booking: BookingDetails;
@@ -30,6 +43,8 @@ export function ConfirmationStep({
   const t = useT();
   const catalogueLabel = useCatalogueLabel();
   const [copy, setCopy] = useState<"idle" | "copied" | "manual">("idle");
+  const [refCopied, setRefCopied] = useState(false);
+  const [calendarError, setCalendarError] = useState(false);
   const path = booking.manageToken
     ? privatePath({ id: booking.id, token: booking.manageToken })
     : null;
@@ -43,97 +58,171 @@ export function ConfirmationStep({
       setCopy("manual");
     }
   }
+
+  async function copyReference() {
+    try {
+      await navigator.clipboard.writeText(booking.id);
+      setRefCopied(true);
+    } catch {
+      const node = document.getElementById("visit-reference");
+      if (node) window.getSelection()?.selectAllChildren(node);
+    }
+  }
+
+  function addToCalendar() {
+    // Use the server's service duration, excluding the chair's cleanup buffer.
+    // Both account and guest downloads omit login and private link information.
+    const calendar = buildCalendarEvent({
+      uid: booking.id + "@bladebook",
+      startsAt: booking.startsAt,
+      durationMinutes: booking.durationMinutes,
+      summary:
+        shop.name + " · " + booking.services.map((line) => catalogueLabel(line.name)).join(", "),
+      location: shop.name + ", " + shop.address,
+      now: new Date(),
+    });
+    if (!calendar) {
+      setCalendarError(true);
+      return;
+    }
+    try {
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(
+        new Blob([calendar], { type: "text/calendar;charset=utf-8" }),
+      );
+      link.href = url;
+      link.download = "HoneyGlow-" + booking.id.slice(0, 8) + ".ics";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setCalendarError(false);
+    } catch {
+      setCalendarError(true);
+    }
+  }
+
   return (
-    <section className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <CheckCircle2 aria-hidden="true" className="size-10 text-foreground" />
-        <h2
-          ref={headingRef}
-          tabIndex={-1}
-          className="font-heading text-h1 text-foreground sm:text-display"
-        >
+    <section className="visit-confirmed">
+      <header className="visit-success">
+        <div className="visit-stamp" aria-hidden="true">
+          <span>
+            <Check size={27} strokeWidth={2.4} />
+          </span>
+        </div>
+        <h2 ref={headingRef} tabIndex={-1}>
           {t("booking.done.heading")}
         </h2>
-        <p className="text-body text-muted-foreground">{t("booking.done.intro")}</p>
-      </div>
-
-      <dl className="flex flex-col gap-2 rounded-lg border border-border px-4 py-3 text-small">
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-muted-foreground">{t("booking.done.referenceLabel")}</dt>
-          <dd className="break-all font-mono text-caption">{booking.id}</dd>
-        </div>
-        <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">
-            {formatDateInZone(booking.startsAt, timeZone, language)}
+        <p>{t("booking.done.intro")}</p>
+      </header>
+      <dl className="visit-facts">
+        <div>
+          <dt>
+            <CalendarDays aria-hidden />
+            {t("booking.time.dateLabel")}
           </dt>
-          <dd>{formatTimeInZone(booking.startsAt, timeZone, language)}</dd>
+          <dd>{formatDateInZone(booking.startsAt, timeZone, language)}</dd>
         </div>
-        <div className="flex justify-between gap-4">
-          <dt className="text-muted-foreground">
-            {booking.staffName === null
-              ? t("booking.done.barberFallback")
-              : t("booking.done.barberNamed", { barber: booking.staffName })}
+        <div>
+          <dt>
+            <Clock3 aria-hidden />
+            {t("booking.done.timeLabel")}
+          </dt>
+          <dd>
+            <time dateTime={booking.startsAt}>
+              {formatTimeInZone(booking.startsAt, timeZone, language)}
+            </time>
+          </dd>
+        </div>
+        <div>
+          <dt>
+            <UserRound aria-hidden />
+            {t("booking.time.barberLabel")}
+          </dt>
+          <dd>{booking.staffName ?? t("booking.time.anyBarber")}</dd>
+        </div>
+        <div>
+          <dt>
+            <Hourglass aria-hidden />
+            {t("booking.done.durationLabel")}
           </dt>
           <dd>{t("booking.done.duration", { minutes: booking.durationMinutes })}</dd>
         </div>
       </dl>
-
-      <section aria-labelledby="confirmed-services" className="flex flex-col gap-2">
-        <h3 id="confirmed-services" className="font-heading text-h3 text-foreground">
-          {t("booking.done.servicesHeading")}
-        </h3>
-        <ul className="flex flex-col gap-1 text-small">
+      <section aria-labelledby="confirmed-services" className="visit-services">
+        <h3 id="confirmed-services">{t("booking.done.servicesHeading")}</h3>
+        <ul>
           {booking.services.map((line, index) => (
-            <li
-              key={`${catalogueLabel(line.name)}-${index}`}
-              className="flex justify-between gap-4"
-            >
+            <li key={index}>
               <span>
+                <Scissors size={17} aria-hidden />
                 {catalogueLabel(line.name)}
-                {line.quantity > 1 ? ` ×${line.quantity}` : ""}
+                {line.quantity > 1 ? " ×" + line.quantity : ""}
               </span>
-              <span className="tabular-nums">{formatPaise(line.pricePaise * line.quantity)}</span>
+              <span>{formatPaise(line.pricePaise * line.quantity)}</span>
             </li>
           ))}
         </ul>
-        {booking.discountPaise > 0 ? (
-          <p className="flex justify-between gap-4 text-small text-oxblood">
+        {booking.discountPaise > 0 && (
+          <p className="visit-discount">
             <span>
               {booking.couponCode === null
                 ? t("booking.done.discountFallback")
                 : t("booking.done.discount", { code: booking.couponCode })}
             </span>
-            <span className="tabular-nums">-{formatPaise(booking.discountPaise)}</span>
-          </p>
-        ) : null}
-        <p className="flex justify-between gap-4 border-t border-border pt-2 text-label font-medium">
-          <span>{t("booking.done.total")}</span>
-          <span className="tabular-nums">{formatPaise(booking.pricePaise)}</span>
-        </p>
-        <p className="text-small text-muted-foreground">{t("booking.done.payAtShop")}</p>
-      </section>
-
-      <div className="flex flex-col gap-1 text-small">
-        {!booking.savedToAccount && (
-          <p>
-            {consent.bookingMessages ? t("booking.done.updatesOn") : t("booking.done.updatesOff")}
+            <span>−{formatPaise(booking.discountPaise)}</span>
           </p>
         )}
-        <p className="text-muted-foreground">
-          {t(booking.savedToAccount ? "account.saved" : "booking.done.saveNote")}
-        </p>
+        <div className="visit-total">
+          <div>
+            <strong>{t("booking.done.total")}</strong>
+            <span>
+              <Store size={15} aria-hidden />
+              {t("booking.done.payAtShop")}
+            </span>
+          </div>
+          <strong>{formatPaise(booking.pricePaise)}</strong>
+        </div>
+      </section>
+      <div className="visit-reference">
+        <div>
+          <span>{t(refCopied ? "booking.done.copiedRef" : "booking.done.referenceLabel")}</span>
+          <p className="font-mono" id="visit-reference">
+            {booking.id}
+          </p>
+        </div>
+        <button type="button" onClick={copyReference} aria-label={t("booking.done.copyRef")}>
+          {refCopied ? <Check size={18} /> : <Copy size={17} />}
+        </button>
+        <span role="status" className="sr-only">
+          {refCopied ? t("booking.done.copiedRef") : ""}
+        </span>
       </div>
-
-      <div className="flex flex-wrap gap-2">
+      <div className="visit-actions">
         <Button asChild>
-          <a href={path ?? "/my-bookings"}>{t("booking.done.manage")}</a>
+          <a href={path ?? "/my-bookings"}>
+            {t("booking.done.manage")}
+            <ArrowRight aria-hidden />
+          </a>
         </Button>
-        {path ? (
-          <Button variant="outline" onClick={copyLink} aria-live="polite">
+        <Button variant="outline" onClick={addToCalendar}>
+          <CalendarPlus aria-hidden />
+          {t("booking.done.calendar")}
+        </Button>
+      </div>
+      {calendarError && (
+        <p role="alert" className="text-small text-destructive">
+          {t("booking.done.calendarError")}
+        </p>
+      )}
+      <div className="visit-note">
+        {!booking.savedToAccount && consent.bookingMessages && <p>{t("booking.done.updatesOn")}</p>}
+        <p>{t(booking.savedToAccount ? "account.saved" : "booking.done.saveNote")}</p>
+        {path && (
+          <Button variant="ghost" onClick={copyLink} aria-live="polite">
+            <Link2 aria-hidden />
             {t(copy === "copied" ? "booking.done.copied" : "booking.done.copyLink")}
           </Button>
-        ) : null}
-        {copy === "manual" && path ? (
+        )}
+        {copy === "manual" && path && (
           <input
             className="w-full rounded-md border p-3"
             aria-label={t("booking.done.copyLink")}
@@ -141,13 +230,13 @@ export function ConfirmationStep({
             readOnly
             onFocus={(event) => event.target.select()}
           />
-        ) : null}
-        <Button variant="outline" onClick={onBookAnother}>
+        )}
+      </div>
+      <div className="visit-more">
+        <button type="button" onClick={onBookAnother}>
           {t("booking.done.bookAnother")}
-        </Button>
-        <Button asChild variant="ghost">
-          <Link href="/">{t("booking.done.home")}</Link>
-        </Button>
+        </button>
+        <Link href="/">{t("booking.done.home")}</Link>
       </div>
     </section>
   );

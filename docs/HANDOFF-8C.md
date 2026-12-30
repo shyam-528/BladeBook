@@ -4,7 +4,15 @@
 
 ## Current checkpoint
 
-Customer OTP has been removed. A customer can sign in with a user ID and password or book as a guest. Existing checkouts need the [local migration step](#resume-on-another-computer) before running the updated app. Staff still sign in through the [admin portal](http://127.0.0.1:3000/admin/login).
+This checkpoint brings together shared sign-in, customer signup and the redesigned booking flow. Start at [Sign in](http://127.0.0.1:3000/login). Active staff use their email and go to the dashboard. Customers use their user ID and return to the storefront. Guests can book without an account or OTP. The [admin portal](http://127.0.0.1:3000/admin/login) is also available to staff.
+
+If your laptop already has migration `20261230090000`, this update needs no further database changes. Otherwise follow the [local migration steps](#resume-on-another-computer).
+
+### Booking and confirmation
+
+Open [/book](http://127.0.0.1:3000/book) or [My bookings](http://127.0.0.1:3000/my-bookings) to review the updated layout. The shop card includes directions, hours and a call link. On phones it follows the booking panel.
+
+Confirmation replaces the step tracker with the visit details, itemized total and actions to manage the booking, copy its reference or download a calendar event. The calendar file includes the service duration and shop address. It excludes the cleanup buffer and private guest link. No migration or new configuration is needed for this UI update.
 
 ### Local demo cleanup
 
@@ -14,17 +22,21 @@ Git carries the application and migration files. The cleanup affected only the o
 
 ## Customer accounts
 
+The profile icon in the storefront header opens [Sign in](http://127.0.0.1:3000/login). Choose [Create account](http://127.0.0.1:3000/signup) for a new customer. Successful signup or customer sign-in on these pages opens the homepage. Signed-in customers can open My bookings from the profile icon. The inline customer forms in booking and My bookings keep the current task open.
+
+Owners and other active staff use their existing staff email and password on the same sign-in page. The server checks the staff record before redirecting to `/admin`, where existing role permissions apply. Public signup only creates customer profiles. The original staff login remains available for protected admin links. No additional schema change is required for the new screens.
+
 Apply pending migrations to an existing checkout with `pnpm exec supabase migration up --local` after starting Docker and the local database. Migration 20261230090000 preserves existing rows and creates separate login identities. Never reset the demo. No new credentials are needed.
 
 Open [My bookings](http://127.0.0.1:3000/my-bookings) or the final booking step and choose **Create account**. Each person chooses a unique, case-insensitive user ID and a password of at least 10 characters. Use 4–24 English letters, digits or underscores for the ID and start with a letter. Several accounts can share a phone. The existing limit of two upcoming appointments per mobile still applies across those accounts. Search for an exact @user_id in Admin → Customers.
 
-Bookings made while signed in appear on that account across devices. Sign out on a shared device. The customer cookie lasts up to one hour. Guest bookings remain separate and require their original private links. There is no account recovery by phone or email. Save the user ID and password securely. Staff login is unchanged.
+Bookings made while signed in appear on that account across devices. Sign out on a shared device. The customer cookie lasts up to one hour. Guest bookings remain separate and require their original private links. There is no account recovery by phone or email. Save the user ID and password securely.
 
 ## Guest booking update
 
 Confirm with a valid Indian mobile number. The number is unverified and grants no account access. The two optional opt-ins apply only to new contacts. Returning customers keep their settings. Keep live messaging off.
 
-Choose **Copy private link** before closing the tab. Anyone with it can manage that one visit. My bookings keeps up to 20 links in session storage. **Clear this tab** forgets them locally. Saved links remain valid. For a lost link contact the salon. Guests have no access to loyalty, referrals or account settings. Staff login is unchanged.
+Choose **Copy private link** before closing the tab. Anyone with it can manage that one visit. My bookings keeps up to 20 links in session storage. **Clear this tab** forgets them locally. Saved links remain valid. For a lost link contact the salon. Guests have no access to loyalty, referrals or account settings.
 
 No OTP provider is required. The former OTP and mobile sign-in routes are retired. Account authentication now uses `/api/v1/account`. Phone numbers alone never grant access to booking history. Private guest links stay separate from account history.
 
@@ -34,6 +46,7 @@ Use the [BladeBook repository](https://github.com/shyam-528/BladeBook) on `main`
 
 ```powershell
 git pull --ff-only origin main
+git log -1 --oneline
 pnpm install --frozen-lockfile
 pnpm db:start
 pnpm exec supabase migration up --local
@@ -60,6 +73,12 @@ Run `pnpm dev` from the repository root. Open [the storefront](http://127.0.0.1:
 6. [Gallery](http://127.0.0.1:3000/gallery) uses an original tilting carousel with seven labelled Pexels samples. Check arrows, swipes, enlargement and Escape. Customer work stays separate and requires consent. The licensed React Bits component was unavailable. The current gallery needs no license key. See [asset and registry notes](PROJECT-HANDOFF.md#storefront-reference-update).
 
 ## Verification
+
+The booking redesign passed lint, type checking and a production build. The default suite passed 2,529 tests with 18 skipped. Nine Chromium checks passed in `account.spec.ts` and `booking.spec.ts`, including the 360 px layout checks. The two tests that create appointments were excluded on the office database.
+
+Separate Chromium checks used simulated booking writes to verify guest and signed-in confirmations, calendar downloads, copying the reference and switching to Tamil. For a visual check on a disposable database, confirm a visit and compare the service prices and total with the previous step. Check that the amount stays on one line in Tamil and that **Manage booking** opens the appropriate visit or account history.
+
+### Earlier account checks
 
 Lint, type checking and the production build passed. The default suite passed 2,521 tests and skipped 18 gated tests. The new [account integration test](../apps/web/lib/server/__integration__/customer-account.test.ts) passed separately on a fresh disposable stack with 36 migrations. Two accounts sharing one mobile saw only their own visits. Cross-account cancellation was rejected and history persisted after signing back in. The 17 fake-clock tests were not rerun for this update.
 

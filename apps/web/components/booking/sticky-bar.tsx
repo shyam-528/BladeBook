@@ -13,7 +13,7 @@ export function StickyBar({ className, children }: { className?: string; childre
   return (
     <div
       className={cn(
-        "sticky bottom-0 z-30 -mx-gutter mt-4 border-t border-border bg-background px-gutter py-3 sm:-mx-gutter-md sm:px-gutter-md",
+        "visit-sticky sticky bottom-0 z-30 -mx-gutter mt-4 border-t border-border bg-background px-gutter py-3 sm:-mx-gutter-md sm:px-gutter-md",
         className,
       )}
     >

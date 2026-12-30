@@ -1,4 +1,4 @@
-import { Message } from "@/lib/messages/customer";
+import { VisitLayout } from "@/components/booking/visit-layout";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -31,22 +31,11 @@ const FALLBACK_TIME_ZONE = "Asia/Kolkata";
  */
 export default function BookPage({ searchParams }: PageProps<"/book">) {
   return (
-    <main
-      id="main-content"
-      tabIndex={-1}
-      className="mx-auto flex w-full max-w-booking flex-1 flex-col gap-6 px-gutter py-8 sm:px-gutter-md sm:py-12"
-    >
-      <header className="flex flex-col gap-2">
-        <h1 className="font-heading text-h1 text-foreground sm:text-display">
-          {<Message id="booking.title" />}
-        </h1>
-        <p className="text-body text-muted-foreground">{<Message id="booking.intro" />}</p>
-      </header>
-
+    <VisitLayout>
       <Suspense fallback={<BookingSkeleton />}>
         <BookingSection searchParams={searchParams} />
       </Suspense>
-    </main>
+    </VisitLayout>
   );
 }
 

@@ -31,24 +31,36 @@ const icons: Record<string, string> = {
     "M19 40 47 6 21 34M34 37 7 6 31 39M18 42A5 5 0 1 0 8 42A5 5 0 1 0 18 42M46 42A5 5 0 1 0 36 42A5 5 0 1 0 46 42M18 40 23 42M36 40 31 42M27 30V31",
 };
 
+export function ServiceIcon({
+  slug,
+  className = "groom-icon",
+}: {
+  slug: string;
+  className?: string;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={className}
+      viewBox="0 0 54 54"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={Object.hasOwn(icons, slug) ? icons[slug] : icons.haircut} />
+    </svg>
+  );
+}
+
 export function ServiceItem({ service }: { service: ServiceSummary }) {
   const t = useT();
   const label = useCatalogueLabel();
   const name = label(service.name);
   return (
     <li className="menu-card salon-card">
-      <svg
-        aria-hidden="true"
-        className="groom-icon"
-        viewBox="0 0 54 54"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d={Object.hasOwn(icons, service.slug) ? icons[service.slug] : icons.haircut} />
-      </svg>
+      <ServiceIcon slug={service.slug} />
       <h3>{name}</h3>
       <Link
         className="menu-book"

@@ -404,6 +404,11 @@ describe("Booking flow", () => {
       await screen.findByRole("heading", { level: 2, name: "Booking confirmed" }),
     ).toBeInTheDocument();
     expect(screen.getByText(holdId)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy booking reference" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add to calendar" })).toBeVisible();
+    expect(screen.getByText("10:00 AM")).toBeVisible();
+    expect(screen.getByText("30 min")).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Booking steps" })).toBeNull();
     expect(screen.getByRole("button", { name: "Copy private link" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Manage booking" })).toHaveAttribute(
       "href",

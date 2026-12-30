@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { useCustomerAccount } from "@/components/account/customer-access";
+import { Menu, UserRound, X } from "lucide-react";
 import Link from "next/link";
 import { ShopMark } from "@/components/site/shop-mark";
 import { chooseLanguage, useLanguage, useT } from "@/lib/messages/customer";
@@ -10,6 +11,7 @@ import { cn } from "@/lib/utils";
 
 export function SiteHeader() {
   const t = useT();
+  const { account } = useCustomerAccount();
   const tamil = useLanguage() === "ta";
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -37,6 +39,17 @@ export function SiteHeader() {
           >
             {tamil ? "English" : "தமிழ்"}
           </button>
+          <Link
+            href={account ? "/my-bookings" : "/login"}
+            onClick={() => setOpen(false)}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 text-sm font-semibold hover:text-[#dab898]"
+            aria-label={account ? t("account.title") : t("account.login")}
+          >
+            <UserRound aria-hidden="true" size={19} />
+            <span className="hidden max-w-24 truncate min-[1420px]:inline">
+              {account?.username ?? t("account.login")}
+            </span>
+          </Link>
           <Link className="classic-action header-cta" href="/book">
             {t("site.actions.bookNow")}
           </Link>

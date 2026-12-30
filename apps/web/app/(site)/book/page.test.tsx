@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { shop } from "@/lib/shop";
 import { t } from "@/lib/messages";
 import BookPage, { metadata } from "./page";
 
@@ -30,6 +31,19 @@ describe("Book page", () => {
     expect(headings[0]).toHaveTextContent(t("booking.title"));
     expect(screen.getByText(t("booking.intro"))).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
+  });
+
+  it("shows the shop address, contact number and directions", async () => {
+    await renderPage();
+    expect(screen.getByText(shop.address)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Directions" })).toHaveAttribute(
+      "href",
+      shop.directionsHref,
+    );
+    expect(screen.getByRole("link", { name: shop.phoneDisplay })).toHaveAttribute(
+      "href",
+      shop.phoneHref,
+    );
   });
 
   it("announces the loading state while the catalogue streams", async () => {

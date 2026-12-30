@@ -35,6 +35,11 @@ describe("Site header", () => {
     ]);
   });
 
+  it("links to the shared sign-in page", () => {
+    render(<SiteHeader />);
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
+  });
+
   it("offers Book now to the booking route", () => {
     render(<SiteHeader />);
 

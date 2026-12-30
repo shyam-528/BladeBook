@@ -4,6 +4,7 @@ import type { MessageKey } from "@/lib/messages";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
+import { ServiceIcon } from "@/components/services/service-item";
 import { ConfirmationStep } from "@/components/booking/confirmation-step";
 import { ConfirmStep } from "@/components/booking/confirm-step";
 import { StepIndicator, type BookingStep } from "@/components/booking/step-indicator";
@@ -165,7 +166,8 @@ export function BookingFlow({
   useEffect(() => {
     if (previousStep.current !== step) {
       previousStep.current = step;
-      headingRef.current?.focus();
+      headingRef.current?.focus({ preventScroll: true });
+      headingRef.current?.closest(".visit-sheet")?.scrollIntoView?.({ block: "start" });
     }
   }, [step]);
 
@@ -326,8 +328,8 @@ export function BookingFlow({
       : (staff.find((member) => member.id === hold.staffId)?.displayName ?? null);
 
   return (
-    <div className="flex flex-col gap-6">
-      <StepIndicator step={step} />
+    <div className="visit-process flex flex-col gap-5" data-step={step}>
+      {step !== 4 && <StepIndicator step={step} />}
 
       {step === 1 ? (
         <section className="flex flex-col gap-6">
@@ -418,6 +420,7 @@ export function BookingFlow({
                       >
                         {selected ? <Check className="size-4 text-primary-foreground" /> : null}
                       </span>
+                      <ServiceIcon slug={service.slug} className="visit-service-icon" />
                       <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                         <span className="text-label font-medium text-foreground">
                           {catalogueLabel(service.name)}

@@ -22,7 +22,7 @@ export function MobileBottomBar() {
   const t = useT();
   const pathname = usePathname();
 
-  if (pathname?.startsWith("/book")) {
+  if (pathname?.startsWith("/book") || pathname === "/login" || pathname === "/signup") {
     return null;
   }
 

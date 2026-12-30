@@ -2,13 +2,19 @@
 
 Phase 8C is ready for local review. The developer approved 8B. Stop for approval before 8D. No production release or soft launch.
 
+## Phase 8C booking screens
+
+The [booking and confirmation update](HANDOFF-8C.md#booking-and-confirmation) adds a responsive shop card, service icons, date navigation and an itemized confirmation with calendar download. The default suite passed 2,529 tests with 18 skipped. Nine read-only Chromium checks passed. [Confirmation checks](HANDOFF-8C.md#verification) used simulated writes.
+
 ## Phase 8C account update · 30 December 2026
 
-Customers now have optional username and password accounts with private booking history. Shared mobile numbers are supported. See [setup and account testing](HANDOFF-8C.md#customer-accounts). Guest booking replaces customer OTP. A private link authorizes one visit. Staff login stays separate. See [current guest flow](HANDOFF-8C.md#guest-booking-update). No database reset or new environment variables are needed.
+The shared [sign-in and registration pages](HANDOFF-8C.md#customer-accounts) now route staff to the dashboard and customers to the storefront. A browser check on a disposable Supabase stack verified registration, owner sign-in, switching back to a customer and denial of further dashboard access. Nine focused Chromium checks passed on the local site, including the three mobile routing cases with simulated account responses.
+
+Customers now have optional username and password accounts with private booking history. Shared mobile numbers are supported. See [setup and account testing](HANDOFF-8C.md#customer-accounts). Guest booking replaces customer OTP. A private link authorizes one visit. The dedicated staff portal remains available. See [current guest flow](HANDOFF-8C.md#guest-booking-update). No database reset or new environment variables are needed.
 
 Existing installations need migration `20261230090000_customer_logins.sql`. Run `pnpm exec supabase migration up --local` after starting the local database. The [office demo cleanup](HANDOFF-8C.md#local-demo-cleanup) preserved staff access, the catalogue and both later bookings. Other machines retain their own data.
 
-The [latest verification](HANDOFF-8C.md#verification) covers 2,521 passing tests, the separate shared-phone account integration run and mobile browser checks. Password recovery remains open. No public release or Phase 8D work has started.
+The [earlier account checks](HANDOFF-8C.md#earlier-account-checks) covered 2,521 passing tests, the separate shared-phone account integration run and mobile browser checks. Password recovery remains open. No public release or Phase 8D work has started.
 
 ## Previous GitHub handoff · 29 December 2026
 

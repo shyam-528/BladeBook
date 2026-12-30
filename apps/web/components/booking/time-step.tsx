@@ -1,7 +1,7 @@
 "use client";
 
-import type { RefObject } from "react";
-import { ArrowLeft, Check } from "lucide-react";
+import { useRef, type RefObject } from "react";
+import { ArrowLeft, Check, ChevronLeft, ChevronRight } from "lucide-react";
 
 import { HoldCountdown } from "@/components/booking/hold-countdown";
 import { StickyBar } from "@/components/booking/sticky-bar";
@@ -114,6 +114,11 @@ export function TimeStep({
 }: TimeStepProps) {
   const language = useLanguage();
   const t = useT();
+  const dateStrip = useRef<HTMLDivElement>(null);
+  function scrollDates(direction: number) {
+    const strip = dateStrip.current;
+    if (strip) strip.scrollBy({ left: direction * (strip.clientWidth - 28) });
+  }
   const catalogueLabel = useCatalogueLabel();
   const facts = useShopText();
   const qualified = staff.filter((member) => member.serviceIds.includes(service.id));
@@ -193,10 +198,29 @@ export function TimeStep({
       </fieldset>
 
       <div className="flex flex-col gap-2">
-        <p id="date-label" className="text-label font-medium text-foreground">
-          {t("booking.time.dateLabel")}
-        </p>
+        <div className="flex items-center justify-between">
+          <p id="date-label" className="text-label font-medium text-foreground">
+            {t("booking.time.dateLabel")}
+          </p>
+          <div className="visit-date-controls">
+            <button
+              type="button"
+              onClick={() => scrollDates(-1)}
+              aria-label={t("booking.time.earlierDates")}
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollDates(1)}
+              aria-label={t("booking.time.laterDates")}
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        </div>
         <div
+          ref={dateStrip}
           role="group"
           aria-labelledby="date-label"
           aria-label={t("booking.time.dateStripLabel")}

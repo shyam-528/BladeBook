@@ -232,7 +232,12 @@ export function ConfirmStep({
           </AlertDescription>
         </Alert>
       ) : (
-        <HoldCountdown expiresAt={hold.expiresAt} timeZone={timeZone} onExpire={onHoldExpire} />
+        <HoldCountdown
+          className="visit-countdown"
+          expiresAt={hold.expiresAt}
+          timeZone={timeZone}
+          onExpire={onHoldExpire}
+        />
       )}
 
       {error !== null ? (
@@ -266,7 +271,10 @@ export function ConfirmStep({
               {t("booking.confirm.mobileLabel")}
             </label>
             <div className="flex items-center gap-2">
-              <span aria-hidden="true" className="text-body text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="shrink-0 whitespace-nowrap text-body text-muted-foreground"
+              >
                 +91
               </span>
               <Input

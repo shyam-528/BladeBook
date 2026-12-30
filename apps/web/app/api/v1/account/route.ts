@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { createSupabaseAuthServerClient } from "@/lib/supabase/auth-server";
+import { findStaffIdentityByAuthUserId } from "@/lib/data/staff-auth";
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createLoginClient } from "@/lib/supabase/server";
@@ -8,7 +11,7 @@ import {
   customerCookie,
   type VerifiedCustomer,
 } from "@/lib/server/customer-account";
-import { checkSessionAttemptLimit, clientIp } from "@/lib/server/rate-limit";
+import { checkAdminLoginLimit, checkSessionAttemptLimit, clientIp } from "@/lib/server/rate-limit";
 import { jsonError } from "@/lib/server/http";
 
 function profile(account: VerifiedCustomer | null) {
@@ -56,6 +59,14 @@ export async function POST(request: Request) {
     response.cookies.set(CUSTOMER_COOKIE, "", cookieOptions(request, 0));
     return response;
   }
+  const staff = staffCredentials.safeParse(body);
+  if (staff.success) {
+    try {
+      return await staffLogin(request, staff.data);
+    } catch {
+      return unavailable();
+    }
+  }
   const parsed = credentials.safeParse(body);
   if (!parsed.success) return jsonError(400, "VALIDATION_ERROR", "Check your account details.");
   const limit = await checkSessionAttemptLimit(clientIp(request) ?? "127.0.0.1");
@@ -91,6 +102,12 @@ export async function POST(request: Request) {
       return jsonError(401, "INVALID_LOGIN", "Check your user ID and password.");
     const account = await accountFromToken(data.session.access_token);
     if (!account || account.username !== input.username) return unavailable();
+    // A shared browser must not retain the previous staff member’s dashboard access.
+    if (/(?:^|;\s*)sb-[^=;]+-auth-token(?:\.\d+)?=/.test(request.headers.get("cookie") ?? "")) {
+      const previous = await createSupabaseAuthServerClient();
+      if (!previous || (await previous.auth.signOut({ scope: "local" })).error)
+        return unavailable();
+    }
     const response = profile(account);
     response.cookies.set(
       CUSTOMER_COOKIE,
@@ -101,4 +118,42 @@ export async function POST(request: Request) {
   } catch {
     return unavailable();
   }
+}
+
+// An email selects the staff authentication provider. Only the active staff
+// record associated with the verified Auth user can open the dashboard.
+const staffCredentials = z.object({
+  action: z.literal("login"),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.email())
+    .refine((value) => !value.endsWith("@customers.honeyglow.invalid")),
+  password: z.string().min(1).max(256),
+});
+
+async function staffLogin(request: Request, input: z.infer<typeof staffCredentials>) {
+  const limit = await checkAdminLoginLimit(clientIp(request), input.username);
+  if (limit.status === "error")
+    return jsonError(limit.error.status, limit.error.code, limit.error.message);
+  const client = await createSupabaseAuthServerClient();
+  if (!client) return unavailable();
+  const rejected = () => jsonError(401, "INVALID_LOGIN", "Check your login details.");
+  const { data, error } = await client.auth.signInWithPassword({
+    email: input.username,
+    password: input.password,
+  });
+  if (error || !data.user) return rejected();
+  const staff = await findStaffIdentityByAuthUserId(client, data.user.id);
+  if (staff.status === "error" || !staff.data) {
+    await client.auth.signOut({ scope: "local" });
+    return staff.status === "error" ? unavailable() : rejected();
+  }
+  const response = NextResponse.json(
+    { data: { destination: "/admin" } },
+    { headers: { "Cache-Control": "private, no-store" } },
+  );
+  response.cookies.set(CUSTOMER_COOKIE, "", cookieOptions(request, 0));
+  return response;
 }
