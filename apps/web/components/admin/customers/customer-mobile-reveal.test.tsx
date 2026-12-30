@@ -55,6 +55,9 @@ describe("CustomerMobileReveal", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Hide number" }));
     expect(screen.queryByText("+919876543210")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show full number" }));
+    expect(await screen.findByText("+919876543210")).toBeVisible();
+    expect(actions.revealCustomerMobileAction).toHaveBeenCalledTimes(2);
   });
 
   it("explains a forbidden reveal without showing a number", async () => {

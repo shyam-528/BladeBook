@@ -1,9 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 
 import { updateAutomationTimingAction } from "@/app/admin/automations-actions";
-import { initialAutomationActionState } from "@/app/admin/automations-action-state";
+import {
+  initialAutomationActionState,
+  type AutomationActionState,
+} from "@/app/admin/automations-action-state";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -41,17 +44,15 @@ export function TimingDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
-    updateAutomationTimingAction,
+    async (previous: AutomationActionState, form: FormData) => {
+      const result = await updateAutomationTimingAction(previous, form);
+      if (result.outcome === "success") setOpen(false);
+      return result;
+    },
     initialAutomationActionState,
   );
   const fieldId = `timing-${ruleId}`;
   const error = state.fieldErrors?.offsetMinutes;
-
-  useEffect(() => {
-    if (state.outcome === "success") {
-      setOpen(false);
-    }
-  }, [state]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

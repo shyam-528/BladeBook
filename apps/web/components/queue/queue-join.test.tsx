@@ -219,6 +219,15 @@ describe("Queue join", () => {
     expect(window.sessionStorage.getItem("bladebook.queueEntry")).toContain(joinResponse.id);
   });
 
+  it("restores a saved ticket on reload and checks its position without joining again", async () => {
+    window.sessionStorage.setItem("bladebook.queueEntry", JSON.stringify(joinResponse));
+    const api = mockFetch();
+    render(<QueueJoin />);
+    expect(await screen.findByText("You are #1 in line")).toBeVisible();
+    expect(screen.getByText("Ticket A03")).toBeVisible();
+    expect(api.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
   it("refreshes the position on demand", async () => {
     let entryCalls = 0;
     mockFetch({

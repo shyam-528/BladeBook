@@ -31,10 +31,8 @@ type Visit = GuestAppointment & { access: Access | null };
 export function MyBookings({ notice }: { notice?: string } = {}) {
   const t = useT();
   const auth = useCustomerAccount();
-  const [guest, setGuest] = useState(false);
-  useEffect(() => {
-    if (window.location.hash) setGuest(true);
-  }, []);
+  // The guest link is consumed when Visits mounts after account lookup.
+  const [guest, setGuest] = useState(() => typeof window !== "undefined" && !!window.location.hash);
   const username = guest ? undefined : auth.account?.username;
   return (
     <div className="flex flex-col gap-5">
@@ -69,6 +67,7 @@ function Visits({ username, notice }: { username?: string; notice?: string }) {
   const [links, setLinks] = useState<Access[] | null>(null);
   const [invalid, setInvalid] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [banner, setBanner] = useState<string | null>(null);
@@ -112,6 +111,7 @@ function Visits({ username, notice }: { username?: string; notice?: string }) {
         signal,
       }).then((result) => {
         if (signal.aborted) return;
+        setNow(Date.now());
         setFailed(!result.ok);
         setVisits(
           result.ok
@@ -138,6 +138,7 @@ function Visits({ username, notice }: { username?: string; notice?: string }) {
       if (signal.aborted) return;
       const loaded = results.filter((item): item is Visit & { access: Access } => item !== null);
       for (const visit of [...loaded].reverse()) rememberBooking(visit.access);
+      setNow(Date.now());
       setFailed(loaded.length !== links?.length);
       setVisits(loaded.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)));
     });
@@ -172,7 +173,7 @@ function Visits({ username, notice }: { username?: string; notice?: string }) {
   }
 
   const timeZone = "Asia/Kolkata";
-  const now = Date.now();
+
   const upcoming = (visit: Visit) =>
     visit.status === "confirmed" && Date.parse(visit.startsAt) > now;
   const appointments = visits && {

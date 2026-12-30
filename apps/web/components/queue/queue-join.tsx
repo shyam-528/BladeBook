@@ -1,7 +1,7 @@
 "use client";
 import type { MessageKey } from "@/lib/messages";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,11 @@ interface StoredQueueEntry {
   joinedAt: string;
 }
 
+// Only show a tab-specific ticket after the shared server HTML has hydrated.
+const subscribeToHydration = () => () => {};
+
 function readStoredEntry(): StoredQueueEntry | null {
+  if (typeof window === "undefined") return null;
   try {
     const raw = window.sessionStorage.getItem(QUEUE_KEY);
 
@@ -109,7 +113,13 @@ export function QueueJoin() {
   const [joinError, setJoinError] = useState<MessageKey | null>(null);
   const [mobileError, setMobileError] = useState<MessageKey | null>(null);
   const [serviceError, setServiceError] = useState<MessageKey | null>(null);
-  const [queueEntry, setQueueEntry] = useState<StoredQueueEntry | null>(null);
+  const hydrated = useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
+  const [storedEntry, setQueueEntry] = useState(readStoredEntry);
+  const queueEntry = hydrated ? storedEntry : null;
   const [entryStatus, setEntryStatus] = useState<QueueEntryStatus | null>(null);
   const [entryLost, setEntryLost] = useState(false);
   const [pollError, setPollError] = useState(false);
@@ -117,8 +127,6 @@ export function QueueJoin() {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
 
   useEffect(() => {
-    setQueueEntry(readStoredEntry());
-
     void Promise.all([
       apiGet<{ services: CatalogueService[]; timeZone: string }>("/api/v1/services"),
       apiGet<{ staff: StaffMember[] }>("/api/v1/staff"),
@@ -141,8 +149,6 @@ export function QueueJoin() {
     const controller = new AbortController();
     const query = serviceSlug === "" ? "" : `?service=${encodeURIComponent(serviceSlug)}`;
 
-    setStatusError(false);
-
     void apiGet<QueuePublicStatus>(`/api/v1/queue${query}`, {
       signal: controller.signal,
     }).then((result) => {
@@ -151,6 +157,7 @@ export function QueueJoin() {
       }
 
       if (result.ok) {
+        setStatusError(false);
         setStatus(result.data);
       } else {
         setStatus(null);
@@ -161,35 +168,37 @@ export function QueueJoin() {
     return () => controller.abort();
   }, [serviceSlug]);
 
-  const refreshEntry = useCallback(async () => {
-    if (queueEntry === null) {
-      return;
-    }
+  const refreshEntry = useCallback(
+    async (signal?: AbortSignal) => {
+      if (queueEntry === null) {
+        return;
+      }
 
-    setRefreshing(true);
-    const result = await apiGet<QueuePublicStatus>(
-      `/api/v1/queue?entry=${encodeURIComponent(queueEntry.id)}`,
-      { headers: bearer(queueEntry.accessToken) },
-    );
-    setRefreshing(false);
+      const result = await apiGet<QueuePublicStatus>(
+        `/api/v1/queue?entry=${encodeURIComponent(queueEntry.id)}`,
+        { headers: bearer(queueEntry.accessToken), signal },
+      );
+      if (signal?.aborted) return;
 
-    if (result.ok) {
-      setEntryStatus(result.data.entry);
-      setLastUpdated(new Date().toISOString());
-      setPollError(false);
-      return;
-    }
+      if (result.ok) {
+        setEntryStatus(result.data.entry);
+        setLastUpdated(new Date().toISOString());
+        setPollError(false);
+        return;
+      }
 
-    if (isUnauthorized(result) || result.code === "QUEUE_NOT_FOUND") {
-      storeEntry(null);
-      setQueueEntry(null);
-      setEntryStatus(null);
-      setEntryLost(true);
-      return;
-    }
+      if (isUnauthorized(result) || result.code === "QUEUE_NOT_FOUND") {
+        storeEntry(null);
+        setQueueEntry(null);
+        setEntryStatus(null);
+        setEntryLost(true);
+        return;
+      }
 
-    setPollError(true);
-  }, [queueEntry]);
+      setPollError(true);
+    },
+    [queueEntry],
+  );
 
   // Poll every 30 s while a place in line is shown; the estimate is only ever
   // the server's.
@@ -198,10 +207,14 @@ export function QueueJoin() {
       return;
     }
 
-    void refreshEntry();
-    const id = window.setInterval(() => void refreshEntry(), 30_000);
-
-    return () => window.clearInterval(id);
+    const controller = new AbortController();
+    const poll = () => void refreshEntry(controller.signal);
+    poll();
+    const id = window.setInterval(poll, 30_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(id);
+    };
   }, [queueEntry, refreshEntry]);
 
   const selectedService = services.find((service) => service.slug === serviceSlug) ?? null;
@@ -344,7 +357,14 @@ export function QueueJoin() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void refreshEntry()}
+            onClick={async () => {
+              setRefreshing(true);
+              try {
+                await refreshEntry();
+              } finally {
+                setRefreshing(false);
+              }
+            }}
             disabled={refreshing}
           >
             {refreshing ? <Spinner label="" /> : null}
@@ -432,6 +452,8 @@ export function QueueJoin() {
             aria-invalid={serviceError !== null}
             aria-describedby={serviceError === null ? undefined : "queue-service-error"}
             onChange={(event) => {
+              setStatusError(false);
+              setStatus(null);
               setServiceSlug(event.target.value);
               setStaffId("");
               setServiceError(null);

@@ -51,7 +51,13 @@ export interface RescheduleDialogProps {
  *
  * Missing services get an explicit fallback. Never offer a partial visit.
  */
-export function RescheduleDialog({
+export function RescheduleDialog(props: RescheduleDialogProps) {
+  // Each opening reads a fresh shop date, even after leaving the page open overnight.
+  if (!props.open) return null;
+  return <RescheduleForm key={props.appointment.id + props.timeZone} {...props} />;
+}
+
+function RescheduleForm({
   appointment,
   token,
   username,
@@ -65,8 +71,8 @@ export function RescheduleDialog({
   const language = useLanguage();
   const t = useT();
   const catalogueLabel = useCatalogueLabel();
-  const [today, setToday] = useState("");
-  const [date, setDate] = useState("");
+  const [today] = useState(() => todayKey(timeZone));
+  const [date, setDate] = useState(() => nextOpenDate(today, shop.closedWeekday));
   const [availability, setAvailability] = useState<AvailabilityResponse | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -87,20 +93,6 @@ export function RescheduleDialog({
     .map((line) => line.serviceId)
     .join(",");
 
-  // A fresh dialog for each opening: "today" is read when it opens, so a page
-  // left open overnight cannot reschedule into the past, and the date starts
-  // at the first open day.
-  useEffect(() => {
-    if (open) {
-      const key = todayKey(timeZone);
-
-      setToday(key);
-      setDate(nextOpenDate(key, shop.closedWeekday));
-      setSelected(null);
-      setError(null);
-    }
-  }, [open, timeZone]);
-
   useEffect(() => {
     if (!open || !date || service === null) {
       return;
@@ -113,8 +105,6 @@ export function RescheduleDialog({
       date,
       staff: appointment.staffId,
     });
-
-    setState("loading");
 
     void apiGet<AvailabilityResponse>(`/api/v1/availability?${params.toString()}`, {
       signal: controller.signal,
@@ -140,6 +130,12 @@ export function RescheduleDialog({
       ? []
       : (availability.barbers.find((barber) => barber.staffId === appointment.staffId)?.slots ??
         availability.anyBarber.map((entry) => entry.startsAt));
+
+  function retryAvailability() {
+    setSelected(null);
+    setState("loading");
+    setRefreshKey((key) => key + 1);
+  }
 
   async function submit() {
     if (selected === null) {
@@ -178,7 +174,7 @@ export function RescheduleDialog({
         break;
       case "SLOT_TAKEN":
         setError(t("myBookings.rescheduleDialog.errorSlotTaken"));
-        setRefreshKey((key) => key + 1);
+        retryAvailability();
         break;
       default:
         setError(t("myBookings.rescheduleDialog.errorGeneric"));
@@ -216,6 +212,9 @@ export function RescheduleDialog({
                 min={today === "" ? undefined : today}
                 max={today === "" ? undefined : addDays(today, 30)}
                 onChange={(event) => {
+                  if (event.target.value === date) return;
+                  setState(event.target.value ? "loading" : "ok");
+                  setAvailability(null);
                   setDate(event.target.value);
                   setSelected(null);
                 }}
@@ -242,11 +241,7 @@ export function RescheduleDialog({
                   <p className="text-small text-destructive">
                     {t("myBookings.rescheduleDialog.error")}
                   </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setRefreshKey((key) => key + 1)}
-                  >
+                  <Button variant="outline" size="sm" onClick={retryAvailability}>
                     {t("myBookings.rescheduleDialog.retry")}
                   </Button>
                 </div>

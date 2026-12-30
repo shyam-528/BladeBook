@@ -1,7 +1,7 @@
 "use client";
 import type { MessageKey } from "@/lib/messages";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
 import { ServiceIcon } from "@/components/services/service-item";
@@ -117,14 +117,14 @@ export function BookingFlow({
   // Creating a hold and confirming a visit share the same server limit.
   const [retryAt, setRetryAt] = useState<number | null>(null);
 
-  function startRetryTimer(details: unknown): boolean {
+  const startRetryTimer = useCallback((details: unknown): boolean => {
     if (!details || typeof details !== "object" || !("retryAfterSeconds" in details)) return false;
     const seconds = details.retryAfterSeconds;
     if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > 3601)
       return false;
     setRetryAt(Date.now() + seconds * 1000);
     return true;
-  }
+  }, []);
 
   useEffect(() => {
     if (retryAt === null) return;

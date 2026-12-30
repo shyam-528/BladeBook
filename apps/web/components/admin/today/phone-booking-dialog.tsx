@@ -1,9 +1,9 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 
 import { phoneBookingAction } from "@/app/admin/today-actions";
-import { initialTodayActionState } from "@/app/admin/today-action-state";
+import { initialTodayActionState, type TodayActionState } from "@/app/admin/today-action-state";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { CheckboxField } from "@/components/ui/checkbox-field";
@@ -65,20 +65,19 @@ export function PhoneBookingDialog({
   dateKey: string;
   catalogueAvailable: boolean;
 }) {
-  const [state, formAction, pending] = useActionState(phoneBookingAction, initialTodayActionState);
+  // Keep the same key for retries. Rotate on a fresh opening or a successful submission.
+  const [idempotencyKey, setIdempotencyKey] = useState("");
+  const [state, formAction, pending] = useActionState(
+    async (previous: TodayActionState, form: FormData) => {
+      const result = await phoneBookingAction(previous, form);
+      if (result.outcome === "success") setIdempotencyKey(newIdempotencyKey());
+      return result;
+    },
+    initialTodayActionState,
+  );
   const [serviceId, setServiceId] = useState("");
   const [staffId, setStaffId] = useState("");
   const [consent, setConsent] = useState(false);
-  // One key per submission: a retry of this form (double click, resubmitted
-  // action) sends the same key and the server returns the first booking. A
-  // success starts a new key so the next booking is not mistaken for a retry.
-  const [idempotencyKey, setIdempotencyKey] = useState("");
-
-  useEffect(() => {
-    if (state.outcome === "success") {
-      setIdempotencyKey(newIdempotencyKey());
-    }
-  }, [state]);
 
   const usable = catalogueAvailable && services.length > 0;
   const qualifiedBarbers =

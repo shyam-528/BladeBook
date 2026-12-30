@@ -1,9 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useId, useState } from "react";
+import { useActionState, useId, useState } from "react";
 
 import { setAutomationEnabledAction } from "@/app/admin/automations-actions";
-import { initialAutomationActionState } from "@/app/admin/automations-action-state";
+import {
+  initialAutomationActionState,
+  type AutomationActionState,
+} from "@/app/admin/automations-action-state";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -43,19 +46,17 @@ export function RuleSwitch({
   isEnabled: boolean;
   isCritical: boolean;
 }) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
-    setAutomationEnabledAction,
+    async (previous: AutomationActionState, form: FormData) => {
+      const result = await setAutomationEnabledAction(previous, form);
+      if (result.outcome === "success") setConfirmOpen(false);
+      return result;
+    },
     initialAutomationActionState,
   );
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const formId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const nextEnabled = !isEnabled;
-
-  useEffect(() => {
-    if (state.outcome === "success") {
-      setConfirmOpen(false);
-    }
-  }, [state]);
 
   const face = (
     <>

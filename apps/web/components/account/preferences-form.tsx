@@ -16,7 +16,11 @@ export interface PreferencesFormProps {
   onSessionInvalid: () => void;
 }
 
-export function PreferencesForm({ token, onSessionInvalid }: PreferencesFormProps) {
+export function PreferencesForm(props: PreferencesFormProps) {
+  return <PreferencesEditor key={props.token} {...props} />;
+}
+
+function PreferencesEditor({ token, onSessionInvalid }: PreferencesFormProps) {
   const t = useT();
   const [preferences, setPreferences] = useState<MyPreferences | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "error">("loading");
@@ -30,8 +34,6 @@ export function PreferencesForm({ token, onSessionInvalid }: PreferencesFormProp
 
   useEffect(() => {
     const controller = new AbortController();
-
-    setState("loading");
 
     void apiGet<MyPreferences>("/api/v1/me/preferences", {
       headers: bearer(token),
@@ -102,7 +104,14 @@ export function PreferencesForm({ token, onSessionInvalid }: PreferencesFormProp
       ) : state === "error" ? (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-small text-destructive">{t("myBookings.preferences.errorTitle")}</p>
-          <Button variant="outline" size="sm" onClick={() => setRefreshKey((key) => key + 1)}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setState("loading");
+              setRefreshKey((key) => key + 1);
+            }}
+          >
             {t("myBookings.preferences.retry")}
           </Button>
         </div>

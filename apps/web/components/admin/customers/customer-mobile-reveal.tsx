@@ -1,9 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useState } from "react";
 
 import { revealCustomerMobileAction } from "@/app/admin/customers-actions";
-import { initialCustomerActionState } from "@/app/admin/customers-action-state";
+import {
+  initialCustomerActionState,
+  type CustomerActionState,
+} from "@/app/admin/customers-action-state";
 import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/messages";
@@ -24,18 +27,15 @@ export function CustomerMobileReveal({
   maskedMobile: string;
   canReveal: boolean;
 }) {
+  const [showNumber, setShowNumber] = useState(false);
   const [state, formAction, pending] = useActionState(
-    revealCustomerMobileAction,
+    async (previous: CustomerActionState, form: FormData) => {
+      const result = await revealCustomerMobileAction(previous, form);
+      setShowNumber(result.revealedMobile !== undefined);
+      return result;
+    },
     initialCustomerActionState,
   );
-  const [showNumber, setShowNumber] = useState(false);
-
-  // A new action result (a fresh reveal) shows the number again after a hide.
-  useEffect(() => {
-    if (state.revealedMobile !== undefined) {
-      setShowNumber(true);
-    }
-  }, [state]);
 
   const revealed = showNumber ? state.revealedMobile : undefined;
   const error = actionErrorMessage(state);
